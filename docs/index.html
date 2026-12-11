@@ -438,22 +438,16 @@
   .enterprise-wrap .sec-kicker { color: #E88B68; }
   .enterprise-wrap .sec-desc { color: #C9BFAF; }
 
-  .ent-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 24px;
-  }
-  .ent-card {
+  .ent-single {
+    max-width: 760px;
     background: #23201C;
-    border: 1.5px solid #443D34;
-    padding: 32px 28px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  }
-  .ent-card.flagship {
-    border-color: var(--vermilion);
-    box-shadow: 6px 6px 0 var(--vermilion);
+    border: 1.5px solid var(--vermilion);
+    box-shadow: 7px 7px 0 var(--vermilion);
+    padding: 36px 34px;
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+    gap: 32px;
+    align-items: center;
   }
   .ent-kicker {
     font-family: var(--mono);
@@ -524,7 +518,7 @@
 
   @media (max-width: 900px) {
     .proof-strip { grid-template-columns: repeat(2, 1fr); }
-    .pillar-nav, .bench-grid, .indie-grid, .ent-grid { grid-template-columns: 1fr; }
+    .pillar-nav, .bench-grid, .indie-grid, .ent-single { grid-template-columns: 1fr; }
     .hero-sheet { padding: 30px 20px; }
     .nav-links { display: none; }
     .schematic-frame { height: 500px; }
@@ -543,11 +537,11 @@
     <div class="nav-links">
       <a href="#physics">The Physics</a>
       <a href="#indie">Indie Devs</a>
-      <a href="#enterprise">Enterprise</a>
+      <a href="#teams">Teams</a>
     </div>
     <div class="nav-cta">
       <a class="btn btn-outline" href="https://github.com/" target="_blank" rel="noopener">GitHub</a>
-      <a class="btn btn-accent" href="#enterprise">Book a Demo</a>
+      <a class="btn btn-accent" href="#teams">Book Setup</a>
     </div>
   </div>
 </nav>
@@ -568,7 +562,7 @@
       </p>
 
       <div class="hero-actions">
-        <a class="btn btn-accent" href="#enterprise">Enterprise Setup &rarr;</a>
+        <a class="btn btn-accent" href="#teams">Teams Setup &rarr;</a>
         <a class="btn btn-primary" href="#indie">Free for Indie Devs</a>
         <a class="btn btn-outline" href="#physics">Read the Physics</a>
       </div>
@@ -614,11 +608,11 @@
         </div>
         <span class="pillar-arrow">&darr;</span>
       </a>
-      <a class="pillar-link" href="#enterprise">
+      <a class="pillar-link" href="#teams">
         <div>
-          <div class="pillar-num">03 &middot; TEAMS</div>
-          <div class="pillar-title">Enterprise</div>
-          <div class="pillar-sub">£2,500 setup &middot; Commercial licensing</div>
+          <div class="pillar-num">03 &middot; COMMERCIAL</div>
+          <div class="pillar-title">Teams</div>
+          <div class="pillar-sub">£2,500 setup &middot; £49 / seat / mo</div>
         </div>
         <span class="pillar-arrow">&darr;</span>
       </a>
@@ -780,56 +774,45 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   </div>
 </section>
 
-<!-- PILLAR 3: ENTERPRISE (DEDICATED EXECUTIVE SECTION) -->
-<section id="enterprise" class="enterprise-wrap">
+<!-- PILLAR 3: TEAMS (SINGLE CLEAR COMMERCIAL TIER) -->
+<section id="teams" class="enterprise-wrap">
   <div class="container">
     <div class="sec-head">
       <div>
-        <div class="sec-kicker">03 &middot; Enterprise &amp; Engineering Teams</div>
+        <div class="sec-kicker">03 &middot; Engineering Teams &amp; Organizations</div>
         <h2 style="color:#FBF8F1;">Private Frontier AI on Existing Hardware.</h2>
       </div>
     </div>
     <p class="sec-desc">
-      Deploy frontier coding intelligence across your team's existing GPUs &mdash; completely air-gapped, zero data leaving your network, and a fraction of cloud GPU spend.
+      Deploy frontier coding intelligence across your team's existing workstations or on-prem clusters &mdash; completely air-gapped, zero code leaving your network, and a fraction of cloud GPU spend.
     </p>
 
-    <div class="ent-grid">
-      <div class="ent-card">
-        <div>
-          <div class="ent-kicker">Engineering Teams &amp; Studios</div>
-          <div class="ent-title">Team License</div>
-          <div class="ent-price-box">
-            <div class="ent-setup">£2,500 <span>one-time setup</span></div>
-            <div class="ent-seat">+ £49 / seat / month</div>
-          </div>
-          <ul class="ent-list">
-            <li>Dedicated deployment &amp; environment setup</li>
-            <li>Commercial team license (no indie restrictions)</li>
-            <li>Drop-in IDE &amp; internal coding agent integration</li>
-            <li>Priority email &amp; release support</li>
-          </ul>
+    <div class="ent-single">
+      <div>
+        <div class="ent-kicker" style="color:#F08A5D;">Commercial Team License</div>
+        <div class="ent-title">OROCHI for Teams</div>
+        <div class="ent-price-box">
+          <div class="ent-setup">£2,500 <span>one-time setup</span></div>
+          <div class="ent-seat">+ £49 / seat / month</div>
         </div>
-        <a class="btn btn-light" href="mailto:hello@orochi.ai?subject=OROCHI%20Team%20Setup%20(%C2%A32,500)">Book Setup Call &rarr;</a>
+        <a class="btn btn-accent" style="width:100%;" href="mailto:hello@orochi.ai?subject=OROCHI%20Teams%20Setup%20(%C2%A32,500)">Book Team Setup &rarr;</a>
       </div>
 
-      <div class="ent-card flagship">
-        <div>
-          <div class="ent-kicker">Production &amp; Air-Gapped Fleets</div>
-          <div class="ent-title">Enterprise Fleet</div>
-          <div class="ent-price-box">
-            <div class="ent-setup">£2,500 <span>one-time setup</span></div>
-            <div class="ent-seat">+ £149 / seat / month</div>
-          </div>
-          <ul class="ent-list">
-            <li>Full air-gapped on-prem &amp; VPC deployment</li>
-            <li>Custom GPU architecture builds &amp; tuning</li>
-            <li>Multi-GPU cluster &amp; private model onboarding</li>
-            <li>Commercial redistribution rights &amp; dedicated SLA</li>
-          </ul>
-        </div>
-        <a class="btn btn-accent" href="mailto:hello@orochi.ai?subject=OROCHI%20Enterprise%20Fleet%20Inquiry">Book Enterprise Demo &rarr;</a>
+      <div>
+        <ul class="ent-list" style="margin-bottom:0;">
+          <li>End-to-end private workstation or cluster deployment</li>
+          <li>Full air-gapped on-prem &amp; VPC installation</li>
+          <li>Commercial team license (no indie restrictions)</li>
+          <li>Drop-in IDE &amp; internal coding agent integration</li>
+          <li>Custom GPU architecture builds &amp; tuning</li>
+          <li>Priority engineering support &amp; updates</li>
+        </ul>
       </div>
     </div>
+
+    <p style="margin:22px 0 0;font-family:var(--mono);font-size:12px;color:#9C9182;">
+      Need custom multi-region SLAs or OEM redistribution rights? <a href="mailto:hello@orochi.ai?subject=OROCHI%20Custom%20Enterprise" style="color:#F08A5D;text-decoration:underline;">Contact us directly &rarr;</a>
+    </p>
   </div>
 </section>
 
@@ -842,7 +825,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
     <div class="foot-links">
       <a href="#physics">The Physics</a>
       <a href="#indie">Indie Devs</a>
-      <a href="#enterprise">Enterprise</a>
+      <a href="#teams">Teams</a>
       <a href="https://github.com/" target="_blank" rel="noopener">GitHub</a>
       <a href="mailto:hello@orochi.ai">Contact</a>
     </div>
