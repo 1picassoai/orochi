@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>OROCHI 大蛇 — Frontier AI on the Hardware You Already Own</title>
 <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-<meta name="description" content="Run 55.6 GB frontier AI models on standard 8 GB GPUs at 20+ tok/s. Zero bloated frameworks. Built for indie developers and enterprise fleets." />
+<meta name="description" content="Run 48–55.6 GB full dense frontier AI models (not MoE) on standard 8 GB GPUs at 20–45 tok/s. Zero PyTorch. Built for indie developers and enterprise teams." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700;800&family=Yuji+Boku&display=swap" rel="stylesheet" />
@@ -594,7 +594,7 @@
 
       <h1 class="hero-tagline">Frontier AI on the hardware <em>you already own.</em></h1>
       <p class="hero-lead">
-        Legacy AI stacks strand your machine behind an artificial memory wall. OROCHI unifies your system to run massive <strong>55 GB</strong> frontier models smoothly on standard <strong>8 GB GPUs</strong> &mdash; private, fast, and free of bloated frameworks.
+        Legacy AI stacks strand your machine behind an artificial memory wall. OROCHI unifies your system to run massive <strong>48&ndash;55.6 GB full dense</strong> frontier models &mdash; not MoE shortcuts &mdash; smoothly on standard <strong>8 GB GPUs</strong> at <strong>20&ndash;45 tok/s</strong>, private and free of bloated frameworks.
       </p>
 
       <div class="hero-actions">
@@ -605,24 +605,24 @@
 
       <div class="proof-strip">
         <div class="proof-item">
-          <div class="proof-k">Model Size</div>
-          <div class="proof-v">55.6 GB</div>
-          <div class="proof-s">Qwen3.8-27B Dense</div>
+          <div class="proof-k">Full Dense Size</div>
+          <div class="proof-v">48&ndash;55.6 GB</div>
+          <div class="proof-s">24B &amp; 27B Full Dense (Not MoE)</div>
         </div>
         <div class="proof-item">
           <div class="proof-k">GPU Memory</div>
           <div class="proof-v pine">8 GB GPU</div>
-          <div class="proof-s">7.67 GiB active VRAM</div>
+          <div class="proof-s">7.50&ndash;7.67 GiB active VRAM</div>
         </div>
         <div class="proof-item">
-          <div class="proof-k">Live Speed</div>
-          <div class="proof-v vermilion">20.4 tok/s</div>
-          <div class="proof-s">Flat speed at long context</div>
+          <div class="proof-k">Live B=1 Speed</div>
+          <div class="proof-v vermilion">20&ndash;45 tok/s</div>
+          <div class="proof-s">45.3 tok/s Devstral &middot; 20.4 Qwen</div>
         </div>
         <div class="proof-item">
           <div class="proof-k">Verified Quality</div>
           <div class="proof-v pine">87.8%</div>
-          <div class="proof-s">Full HumanEval (144/164)</div>
+          <div class="proof-s">Full 164/164 HumanEval Audit</div>
         </div>
       </div>
     </div>
@@ -685,23 +685,31 @@
           </thead>
           <tbody>
             <tr>
-              <td><strong>Qwen3.8-27B</strong><br /><span style="font-size:11px;color:var(--ink-muted);">Hybrid Dense &middot; 128K ctx</span></td>
+              <td><strong>Qwen3.8-27B</strong><br /><span style="font-size:11px;color:var(--ink-muted);">Alibaba &middot; Hybrid Full Dense &middot; 128K ctx</span></td>
               <td>55.6 GB</td>
               <td><strong>7.67 / 8 GB</strong></td>
               <td><strong style="color:var(--vermilion);">20.36 tok/s</strong></td>
-              <td><span class="badge-hi">87.8% HumanEval</span> &middot; Rust 7/7</td>
+              <td><a href="./benchmarks.html?model=qwen" style="text-decoration:underline;"><span class="badge-hi">87.8% HumanEval</span></a> &middot; Rust 7/7</td>
               <td><span class="badge-pass">Verified Live</span></td>
             </tr>
             <tr>
-              <td><strong>Nanbeige4.3-33B</strong><br /><span style="font-size:11px;color:var(--ink-muted);">Pure Llama GQA &middot; 512K ctx</span></td>
-              <td>66.2 GB</td>
-              <td><strong>8 GB RTX 3070</strong></td>
-              <td><strong style="color:var(--vermilion);">20+ tok/s</strong> <span style="font-size:10.5px;color:var(--ink-muted);">(target)</span></td>
-              <td>SWE &amp; HumanEval running&hellip;</td>
-              <td><span class="badge-hi">Benchmarking</span></td>
+              <td><strong>Devstral Small 2 (24B)</strong><br /><span style="font-size:11px;color:var(--ink-muted);">Mistral AI &middot; Pure Full Dense GQA &middot; 3.31s boot</span></td>
+              <td>48.0 GB</td>
+              <td><strong>7.50 / 8 GB</strong></td>
+              <td><strong style="color:var(--vermilion);">45.32 tok/s</strong></td>
+              <td><a href="./benchmarks.html?model=devstral" style="text-decoration:underline;"><span class="badge-hi">70.7% HumanEval</span></a> &middot; 116/164</td>
+              <td><span class="badge-pass">Verified Live</span></td>
             </tr>
             <tr>
-              <td><strong>Google Gemma 4 31B</strong><br /><span style="font-size:11px;color:var(--ink-muted);">Gemma 4 Dense &middot; 256K ctx</span></td>
+              <td><strong>Nanbeige4.3-33B</strong><br /><span style="font-size:11px;color:var(--ink-muted);">Pure Llama Full Dense &middot; 52L &middot; 4.0s boot</span></td>
+              <td>66.2 GB</td>
+              <td><strong>7.63 / 8 GB</strong></td>
+              <td>DDR5 Tuning</td>
+              <td>Booted &amp; verified on 8 GB</td>
+              <td><span style="font-family:var(--mono);font-size:11px;color:var(--ink-muted);">Tuning</span></td>
+            </tr>
+            <tr>
+              <td><strong>Google Gemma 4 31B</strong><br /><span style="font-size:11px;color:var(--ink-muted);">Gemma 4 Full Dense &middot; 256K ctx</span></td>
               <td>62.0 GB</td>
               <td><strong>8 GB GPU</strong></td>
               <td>20+ tok/s <span style="font-size:10.5px;color:var(--ink-muted);">(target)</span></td>
@@ -739,7 +747,7 @@
     <div class="bench-grid">
       <div class="card">
         <h3>Verified Test Results</h3>
-        <p class="card-sub">Qwen3.8-27B (55.6 GB) on an 8 GB RTX 3070 (7.67 GiB VRAM) &middot; Single-user speed</p>
+        <p class="card-sub">Two distinct full-dense architectures verified live on a single 8 GB RTX 3070 &middot; Real B=1 speed</p>
         <div class="table-wrap">
         <table>
           <thead>
@@ -751,9 +759,14 @@
           </thead>
           <tbody>
             <tr>
-              <td><strong>OpenAI HumanEval</strong> (All 164/164)</td>
+              <td><strong>Qwen3.8-27B HumanEval</strong> (164/164)</td>
               <td><span class="badge-hi">87.80% (144/164)</span></td>
               <td><strong>20.36 tok/s</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Devstral Small 2 (24B) HumanEval</strong> (164/164)</td>
+              <td><span class="badge-hi">70.73% (116/164)</span></td>
+              <td><strong style="color:var(--vermilion);">45.32 tok/s</strong></td>
             </tr>
             <tr>
               <td><strong>Rust Systems Suite</strong> (<code>rustc --test</code>)</td>
@@ -774,8 +787,9 @@
         </table>
         </div>
         <div style="margin-top:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
-          <a class="btn btn-outline" href="./benchmarks.html">Full 164-Task Rubric &amp; Audit &rarr;</a>
-          <a class="btn btn-outline" href="./benchmarks/qwen38_27b_humaneval_164.csv" download>Download CSV &darr;</a>
+          <a class="btn btn-outline" href="./benchmarks.html">Full 164-Task Audit &amp; Rubric &rarr;</a>
+          <a class="btn btn-outline" href="./benchmarks/qwen38_27b_humaneval_164.csv" download>Qwen CSV &darr;</a>
+          <a class="btn btn-outline" href="./benchmarks/devstral24b_humaneval_164.csv" download>Devstral CSV &darr;</a>
         </div>
       </div>
 

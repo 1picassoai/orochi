@@ -323,9 +323,9 @@
       </p>
       <div class="filter-bar" role="group" aria-label="Filter models">
         <button class="filter-btn active" onclick="filterModels('all', this)">All Models (4)</button>
-        <button class="filter-btn" onclick="filterModels('verified', this)">Verified Live (1)</button>
-        <button class="filter-btn" onclick="filterModels('benchmarking', this)">Benchmarking Now (1)</button>
-        <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (2)</button>
+        <button class="filter-btn" onclick="filterModels('verified', this)">Verified Live (2)</button>
+        <button class="filter-btn" onclick="filterModels('tuning', this)">Tuning (1)</button>
+        <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (1)</button>
       </div>
     </div>
   </div>
@@ -340,13 +340,13 @@
         <div>
           <div class="model-top">
             <div>
-              <div class="model-family">Alibaba / Qwen &middot; Hybrid Dense</div>
+              <div class="model-family">Alibaba / Qwen &middot; Hybrid Full Dense</div>
               <h2 class="model-name">Qwen3.8-27B</h2>
             </div>
             <span class="pill pill-live">Verified Live</span>
           </div>
           <p class="model-desc">
-            Flagship 27B dense coding &amp; reasoning model. Verified end-to-end on a single 8 GB RTX 3070 with native thinking mode, OpenAI tool-calling, and flat long-context speed.
+            Flagship 27B full dense coding &amp; reasoning model (55.6 GB BF16). Verified end-to-end on a single 8 GB RTX 3070 with native thinking mode, OpenAI tool-calling, and flat long-context speed.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
@@ -369,22 +369,60 @@
         </div>
         <div class="model-foot">
           <span>Rust 7/7 &middot; Python 8/8 &middot; C++20 7/8 &middot; 128K ctx</span>
-          <span>Apache 2.0</span>
+          <a href="./benchmarks.html?model=qwen" style="color:var(--vermilion);font-weight:700;">164-Task CSV &rarr;</a>
         </div>
       </article>
 
-      <!-- 2. Nanbeige4.3-33B -->
-      <article class="model-card" data-status="benchmarking">
+      <!-- 2. Mistral Devstral Small 2 24B -->
+      <article class="model-card verified" data-status="verified">
         <div>
           <div class="model-top">
             <div>
-              <div class="model-family">Nanbeige Lab &middot; Pure Llama Architecture</div>
-              <h2 class="model-name">Nanbeige4.3-33B</h2>
+              <div class="model-family">Mistral AI &middot; Pure Full Dense GQA</div>
+              <h2 class="model-name">Devstral Small 2 (24B)</h2>
             </div>
-            <span class="pill pill-bench">Benchmarking Now</span>
+            <span class="pill pill-live">Verified Live</span>
           </div>
           <p class="model-desc">
-            Brand-new 33.1B dense software-engineering &amp; agentic model (66.2 GB BF16) built on standard <code>LlamaForCausalLM</code>. Proves OROCHI across pure Llama-family dense architectures with zero Qwen dependencies.
+            Mistral AI's dedicated 24B full dense software engineering model (48.0 GB BF16, 40 layers). Verified end-to-end on a single 8 GB RTX 3070 at 45.32 tok/s with zero PyTorch and a 3.31s cold boot.
+          </p>
+          <div class="spec-grid">
+            <div class="spec-cell">
+              <div class="spec-k">Native Size</div>
+              <div class="spec-v">48.0 GB (BF16)</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-k">Active VRAM</div>
+              <div class="spec-v pine">7.50 / 8 GB</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-k">Real B=1 Speed</div>
+              <div class="spec-v vermilion">45.32 tok/s</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-k">Verified Quality</div>
+              <div class="spec-v pine">70.7% HumanEval</div>
+            </div>
+          </div>
+        </div>
+        <div class="model-foot">
+          <span>116/164 pass@1 &middot; 3.31s boot &middot; Apache 2.0</span>
+          <a href="./benchmarks.html?model=devstral" style="color:var(--vermilion);font-weight:700;">164-Task CSV &rarr;</a>
+        </div>
+      </article>
+
+      <!-- 3. Nanbeige4.3-33B -->
+      <article class="model-card" data-status="tuning">
+        <div>
+          <div class="model-top">
+            <div>
+              <div class="model-family">Nanbeige Lab &middot; Pure Llama Full Dense</div>
+              <h2 class="model-name">Nanbeige4.3-33B</h2>
+            </div>
+            <span class="pill pill-bench">DDR5 Tuning</span>
+          </div>
+          <p class="model-desc">
+            33.1B full dense software-engineering &amp; agentic model (66.2 GB BF16) built on standard <code>LlamaForCausalLM</code>. Already booted and verified generating cleanly in 7.63 GiB on an 8 GB RTX 3070 (4.00s boot); tuning DDR5 / 12&ndash;16 GB profiles for 20+ tok/s.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
@@ -392,16 +430,16 @@
               <div class="spec-v">66.2 GB (BF16)</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Target VRAM</div>
-              <div class="spec-v pine">8 GB RTX 3070</div>
+              <div class="spec-k">Verified VRAM</div>
+              <div class="spec-v pine">7.63 / 8 GB</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Target B=1 Speed</div>
-              <div class="spec-v vermilion">20+ tok/s</div>
+              <div class="spec-k">Cold Boot</div>
+              <div class="spec-v">4.00s (0 PyTorch)</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">SWE / HumanEval</div>
-              <div class="spec-v">Running Suite&hellip;</div>
+              <div class="spec-k">Status</div>
+              <div class="spec-v vermilion">DDR5 Tuning</div>
             </div>
           </div>
         </div>
@@ -411,18 +449,18 @@
         </div>
       </article>
 
-      <!-- 3. Google Gemma 4 31B -->
+      <!-- 4. Google Gemma 4 31B -->
       <article class="model-card" data-status="queued">
         <div>
           <div class="model-top">
             <div>
-              <div class="model-family">Google DeepMind &middot; Gemma 4 Dense</div>
+              <div class="model-family">Google DeepMind &middot; Gemma 4 Full Dense</div>
               <h2 class="model-name">Gemma 4 31B</h2>
             </div>
             <span class="pill pill-next">Up Next</span>
           </div>
           <p class="model-desc">
-            Google DeepMind's 31B dense reasoning &amp; algorithmic coding powerhouse (62 GB BF16, 256K context). Scheduled next for bare-metal 8 GB GPU verification.
+            Google DeepMind's 31B full dense reasoning &amp; algorithmic coding powerhouse (62 GB BF16, 256K context). Scheduled next for bare-metal 8 GB GPU verification.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
@@ -445,44 +483,6 @@
         </div>
         <div class="model-foot">
           <span>Google DeepMind &middot; 256K ctx</span>
-          <span>Apache 2.0</span>
-        </div>
-      </article>
-
-      <!-- 4. Mistral Devstral Small 2 24B -->
-      <article class="model-card" data-status="queued">
-        <div>
-          <div class="model-top">
-            <div>
-              <div class="model-family">Mistral AI &middot; Agentic Coding Dense</div>
-              <h2 class="model-name">Devstral Small 2 (24B)</h2>
-            </div>
-            <span class="pill pill-next">Up Next</span>
-          </div>
-          <p class="model-desc">
-            Mistral AI's dedicated 24B dense software engineering agent (48 GB BF16) optimized for multi-file codebase navigation and tool use on consumer laptops and workstations.
-          </p>
-          <div class="spec-grid">
-            <div class="spec-cell">
-              <div class="spec-k">Native Size</div>
-              <div class="spec-v">48.0 GB (BF16)</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Target VRAM</div>
-              <div class="spec-v pine">8 GB GPU</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Target B=1 Speed</div>
-              <div class="spec-v vermilion">22+ tok/s</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Status</div>
-              <div class="spec-v">Queued Next</div>
-            </div>
-          </div>
-        </div>
-        <div class="model-foot">
-          <span>Mistral AI &middot; 128K ctx</span>
           <span>Apache 2.0</span>
         </div>
       </article>
