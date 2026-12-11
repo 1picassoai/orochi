@@ -1,0 +1,16 @@
+{
+  "routes": [
+    {
+      "route": "/stats",
+      "rewrite": "/stats.html"
+    },
+    {
+      "route": "/models",
+      "rewrite": "/models.html"
+    }
+  ],
+  "globalHeaders": {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin"
+  }
+}

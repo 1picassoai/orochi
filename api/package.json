@@ -1,0 +1,8 @@
+{
+  "name": "orochi-stats-api",
+  "version": "1.0.0",
+  "description": "Privacy-first auth-protected analytics for orochi.juvina.ai",
+  "dependencies": {
+    "@azure/data-tables": "^13.2.2"
+  }
+}
