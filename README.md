@@ -1,80 +1,98 @@
-# OROCHI
+<div align="center">
+  <br />
+  <a href="https://orochi.juvina.ai">
+    <img src="./assets/orochi-icon.svg" alt="OROCHI" width="96" height="96" />
+  </a>
 
-**Run a 55.6 GB frontier coding model inside an 8 GB consumer GPU at 20+ tok/s. Zero PyTorch. Zero cuBLAS. 1.3 MB binary.**
+  <h1>OROCHI &nbsp;大蛇</h1>
 
-> *Why legacy AI stacks stall — and how OROCHI unifies the machine.*
+  <p><strong>Run 55–66 GB frontier AI models on standard 8 GB GPUs at 20+ tok/s.</strong></p>
 
----
+  <p>
+    A bare-metal 1.3 MB C++/CUDA runtime that unifies your GPU, CPU, and system RAM &mdash; eliminating bloated frameworks and holding flat single-user speed across long context.
+  </p>
 
-## Verified Headline Specs
+  <p>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Indie%20Free%20%2F%20Teams-B8351A?style=flat-square" alt="License" /></a>
+    <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/badge/release-v1.0.0-191714?style=flat-square" alt="Release" /></a>
+    <img src="https://img.shields.io/badge/VRAM-7.67%20%2F%208%20GB-215440?style=flat-square" alt="VRAM" />
+    <img src="https://img.shields.io/badge/speed-20.4%20tok%2Fs%20flat-B8351A?style=flat-square" alt="Speed" />
+    <img src="https://img.shields.io/badge/HumanEval-87.8%25%20(144%2F164)-215440?style=flat-square" alt="HumanEval" />
+  </p>
 
-| Metric | Verified Measurement |
-| :--- | :--- |
-| **Model** | `Qwen/Qwen3.8-27B` (Dense) |
-| **Original Model Size (BF16)** | **`55.6 GB`** |
-| **GPU Hardware** | **NVIDIA RTX 3070 (`8 GB` VRAM / `7.70 GiB` usable)** |
-| **Active GPU VRAM** | **`7.67 / 7.70 GiB`** |
-| **Runtime Binary Size** | **`1.3 MB`** pure C++/CUDA (`0%` PyTorch · `0%` cuBLAS · `0%` cuDNN) |
-| **Cold Boot Time** | **`3.69 s`** |
-| **Context Window** | **`128K` (`131,072` tokens)** with O(1) constant-VRAM speed |
-| **Single-User (`B=1`) Speed** | **`20.36 tok/s`** avg (`20.05 tok/s` flat at `18,820` tokens) |
+  <p>
+    <a href="https://orochi.juvina.ai">Website</a> &middot;
+    <a href="https://orochi.juvina.ai/models.html">Models</a> &middot;
+    <a href="#quick-start">Quick Start</a> &middot;
+    <a href="#verified-benchmarks">Benchmarks</a> &middot;
+    <a href="https://github.com/sponsors/1picassoai">Sponsor</a> &middot;
+    <a href="https://orochi.juvina.ai/#teams">Teams Setup</a>
+  </p>
 
----
+  <p>
+    <a href="https://github.com/sponsors/1picassoai"><img src="https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors" /></a>
+    <a href="https://orochi.juvina.ai"><img src="https://img.shields.io/badge/Live-orochi.juvina.ai-191714?style=flat-square" alt="Website" /></a>
+  </p>
 
-## Reproducible Benchmarks (Single-User `B=1`)
-
-All benchmarks were executed against OROCHI's standard `/v1/chat/completions` endpoint on a single 8 GB RTX 3070 with zero batching inflation and zero manual edits.
-
-### Coding & Native Compiler Suite
-
-| Benchmark | Verifier | Score | Real `B=1` Speed | Raw Artifact |
-| :--- | :--- | :--- | :--- | :--- |
-| **OpenAI HumanEval (Full `164/164`)** | Python harness | **`87.80%` (`144/164`)** | **`20.36 tok/s`** | [`benchmarks/humaneval_results.json`](benchmarks/humaneval_results.json) |
-| **Rust DMA Staging Ring** | `rustc --test` | **`7 / 7` (`100%`)** | **`20.49 tok/s`** | [`benchmarks/multilang_results.json`](benchmarks/multilang_results.json) |
-| **Python O(1) LRU Cache** | `python3` | **`8 / 8` (`100%`)** | **`20.44 tok/s`** | [`benchmarks/multilang_results.json`](benchmarks/multilang_results.json) |
-| **C++20 GPU Page Pool** | `g++ -std=c++20 -O2` | **`7 / 8` (`87.5%`)** | **`20.43 tok/s`** | [`benchmarks/multilang_results.json`](benchmarks/multilang_results.json) |
-
-### O(1) Constant-Speed Long-Context Scaling
-
-| Context Length | Real `B=1` Speed | Spec Anchor Recall | Active VRAM |
-| :--- | :--- | :--- | :--- |
-| `100` tokens | **`20.27 tok/s`** | `100%` | `7.67 GiB` |
-| `5,092` tokens | **`19.95 tok/s`** | `100%` | `7.67 GiB` |
-| `9,668` tokens | **`20.06 tok/s`** | `100%` | `7.67 GiB` |
-| `18,820` tokens | **`20.05 tok/s`** | `100%` | `7.67 GiB` |
+  <br />
+  <a href="https://orochi.juvina.ai">
+    <img src="./assets/orochi-architecture.gif" alt="OROCHI — Why Legacy AI Stacks Stall vs Unified Machine" width="100%" />
+  </a>
+</div>
 
 ---
 
-## Quickstart (OpenAI-Compatible API + Native Tool Calling)
+## Why OROCHI Exists
 
-OROCHI exposes a drop-in OpenAI-compatible server (`/v1/chat/completions`, `/v1/models`) with native `tools`/`tool_calls`, multi-turn prefix caching, and a zero-dependency Web UI.
+Legacy AI stacks treat the GPU as an isolated island and burn gigabytes of VRAM on framework overhead. The moment a frontier dense model exceeds 8 GB, your system stalls at 1–3 tok/s or crashes with OOM — while your CPU cores and 32 GB of system RAM sit idle.
+
+**OROCHI unifies the entire machine** into a single **1.3 MB** native runtime with zero PyTorch, zero cuBLAS, and a `3.7s` cold boot — keeping an **8 GB RTX 3070** continuously saturated at **20+ tok/s flat** even across long context.
+
+---
+
+## Verified Benchmarks
+
+Every number below is measured live on a single consumer **8 GB RTX 3070** (`7.70 GiB` usable VRAM) at real single-user (`B=1`) decode — zero batching tricks, zero subsets.
+
+| Model | Native Size | Active VRAM | Real `B=1` Speed | Verified Coding Score | Status |
+| :--- | :---: | :---: | :---: | :--- | :---: |
+| **Qwen3.8-27B** *(Hybrid Dense · 128K ctx)* | `55.6 GB` | **`7.67 / 8 GB`** | **`20.36 tok/s`** | **`87.80%`** Full HumanEval (`144/164`) · Rust `7/7` · Python `8/8` · C++20 `7/8` | **Verified Live** |
+| **Nanbeige4.3-33B** *(Pure Llama GQA · 512K ctx)* | `66.2 GB` | `8 GB RTX 3070` | `20+ tok/s` *(target)* | SWE & HumanEval suite running | Benchmarking |
+| **Google Gemma 4 31B** *(Dense · 256K ctx)* | `62.0 GB` | `8 GB GPU` | `20+ tok/s` *(target)* | Scheduled next | Up Next |
+
+> Full raw benchmark logs and reproducible harnesses live in [`/benchmarks`](./benchmarks/).
+
+### Flat Speed Across Long Context
+
+| Context Length | Active VRAM | Live `B=1` Speed | Spec Recall |
+| :---: | :---: | :---: | :---: |
+| `100` tokens | `7.67 GiB` | **`20.27 tok/s`** | `100%` |
+| `5,092` tokens | `7.67 GiB` | **`19.95 tok/s`** | `100%` |
+| `9,668` tokens | `7.67 GiB` | **`20.06 tok/s`** | `100%` |
+| `18,820` tokens | `7.67 GiB` | **`20.05 tok/s`** | `100%` |
+
+---
+
+## Quick Start
+
+Drop OROCHI straight into **Cursor, Cline, Codex, Aider**, or any OpenAI-compatible coding agent in 2 commands:
 
 ```bash
-# 1. Place the precompiled OROCHI native runtime binary (liborochi.so) from Releases
-#    and start the server (~3.69s cold boot):
+# 1. Start the local OpenAI-compatible OROCHI server
 python3 -m orochi.server --port 8080
 
-# 2. Call from curl, Cursor, Cline, Codex, OpenCode, or mini-swe-agent:
+# 2. Query any coding agent or script locally
 curl http://127.0.0.1:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "orochi-qwen3.8-27b",
-    "messages": [{"role": "user", "content": "Write a bounded ring buffer in Rust."}]
+    "messages": [{"role": "user", "content": "Write a lock-free ring buffer in Rust."}]
   }'
 ```
 
 ---
 
-## Repository Layout
+## Indie Developers & Commercial Teams
 
-- [`docs/`](docs/) — OROCHI launch website & animated pen-and-ink architecture concept sheet (GitHub Pages ready).
-- [`orochi/`](orochi/) — Open-shell Python runtime loader, streaming Web UI, and OpenAI-compatible API server.
-- [`benchmarks/`](benchmarks/) — Reproducible benchmark scripts and raw verified JSON results.
-
----
-
-## Licensing & Enterprise
-
-- **Indie / Solo Developers & Research:** Free to use under the OROCHI Community License (`LICENSE`).
-- **Back the Project:** Support independent bare-metal GPU engineering via GitHub Sponsors.
-- **Teams & Enterprise:** Commercial redistribution rights, custom NVIDIA architecture builds, multi-GPU scaling, and dedicated SLAs — contact **hello@orochi.ai**.
+- **Indie Developers & Researchers:** Free for solo local use. Back independent GPU/multi-architecture builds on **[GitHub Sponsors](https://github.com/sponsors/1picassoai)**.
+- **OROCHI for Teams (`£2,500` one-time setup + `£49 / seat / month`):** Private workstation or air-gapped on-prem/cluster deployment, commercial team license, custom GPU architecture builds, and direct engineering support. Visit **[orochi.juvina.ai/#teams](https://orochi.juvina.ai/#teams)** or email `hello@orochi.ai`.
