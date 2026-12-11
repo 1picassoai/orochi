@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>OROCHI 大蛇 — Supported Models &amp; Benchmarks</title>
 <link rel="icon" type="image/png" href="./favicon.png" />
-<meta name="description" content="Explore frontier full dense models running on standard 8 GB GPUs via OROCHI. Model-agnostic bare-metal inference across Qwen, Mistral, and Gemma families." />
+<meta name="description" content="Explore frontier full dense models running on standard 8 GB GPUs via OROCHI. Model-agnostic bare-metal inference starting with Qwen3.8-27B and Gemma 4 31B." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700;800&family=Yuji+Boku&display=swap" rel="stylesheet" />
@@ -322,8 +322,8 @@
         OROCHI is a bare-metal runtime &mdash; not a single-model hack. Every model below targets standard consumer <strong>8 GB GPUs</strong> with flat single-user throughput and verified coding benchmarks.
       </p>
       <div class="filter-bar" role="group" aria-label="Filter models">
-        <button class="filter-btn active" onclick="filterModels('all', this)">All Models (3)</button>
-        <button class="filter-btn" onclick="filterModels('verified', this)">Verified Live (2)</button>
+        <button class="filter-btn active" onclick="filterModels('all', this)">All Models (2)</button>
+        <button class="filter-btn" onclick="filterModels('verified', this)">Verified Live (1)</button>
         <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (1)</button>
       </div>
     </div>
@@ -372,45 +372,7 @@
         </div>
       </article>
 
-      <!-- 2. Mistral Devstral Small 2 24B -->
-      <article class="model-card verified" data-status="verified">
-        <div>
-          <div class="model-top">
-            <div>
-              <div class="model-family">Mistral AI &middot; Pure Full Dense GQA</div>
-              <h2 class="model-name">Devstral Small 2 (24B)</h2>
-            </div>
-            <span class="pill pill-live">Verified Live</span>
-          </div>
-          <p class="model-desc">
-            Mistral AI's dedicated 24B full dense software engineering model (48.0 GB BF16, 40 layers). Verified end-to-end on a single 8 GB RTX 3070 at 45.32 tok/s with zero PyTorch and a 3.31s cold boot.
-          </p>
-          <div class="spec-grid">
-            <div class="spec-cell">
-              <div class="spec-k">Native Size</div>
-              <div class="spec-v">48.0 GB (BF16)</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Active VRAM</div>
-              <div class="spec-v pine">7.50 / 8 GB</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Real B=1 Speed</div>
-              <div class="spec-v vermilion">45.32 tok/s</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Verified Quality</div>
-              <div class="spec-v pine">70.7% HumanEval</div>
-            </div>
-          </div>
-        </div>
-        <div class="model-foot">
-          <span>116/164 pass@1 &middot; 3.31s boot &middot; Apache 2.0</span>
-          <a href="./benchmarks.html?model=devstral" style="color:var(--vermilion);font-weight:700;">164-Task CSV &rarr;</a>
-        </div>
-      </article>
-
-      <!-- 3. Google Gemma 4 31B -->
+      <!-- 2. Google Gemma 4 31B -->
       <article class="model-card" data-status="queued">
         <div>
           <div class="model-top">
