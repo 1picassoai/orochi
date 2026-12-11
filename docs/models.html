@@ -324,8 +324,7 @@
       <div class="filter-bar" role="group" aria-label="Filter models">
         <button class="filter-btn active" onclick="filterModels('all', this)">All Models (4)</button>
         <button class="filter-btn" onclick="filterModels('verified', this)">Verified Live (2)</button>
-        <button class="filter-btn" onclick="filterModels('tuning', this)">Tuning (1)</button>
-        <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (1)</button>
+        <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (2)</button>
       </div>
     </div>
   </div>
@@ -412,17 +411,17 @@
       </article>
 
       <!-- 3. Nanbeige4.3-33B -->
-      <article class="model-card" data-status="tuning">
+      <article class="model-card" data-status="queued">
         <div>
           <div class="model-top">
             <div>
               <div class="model-family">Nanbeige Lab &middot; Pure Llama Full Dense</div>
               <h2 class="model-name">Nanbeige4.3-33B</h2>
             </div>
-            <span class="pill pill-bench">DDR5 Tuning</span>
+            <span class="pill pill-next">Up Next</span>
           </div>
           <p class="model-desc">
-            33.1B full dense software-engineering &amp; agentic model (66.2 GB BF16) built on standard <code>LlamaForCausalLM</code>. Already booted and verified generating cleanly in 7.63 GiB on an 8 GB RTX 3070 (4.00s boot); tuning DDR5 / 12&ndash;16 GB profiles for 20+ tok/s.
+            33.1B full dense software-engineering &amp; agentic model (66.2 GB BF16) built on standard <code>LlamaForCausalLM</code>. Scheduled for full 20+ tok/s certification and HumanEval audit.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
@@ -430,16 +429,16 @@
               <div class="spec-v">66.2 GB (BF16)</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Verified VRAM</div>
-              <div class="spec-v pine">7.63 / 8 GB</div>
+              <div class="spec-k">Target VRAM</div>
+              <div class="spec-v pine">8 GB GPU</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Cold Boot</div>
-              <div class="spec-v">4.00s (0 PyTorch)</div>
+              <div class="spec-k">Target B=1 Speed</div>
+              <div class="spec-v vermilion">20+ tok/s</div>
             </div>
             <div class="spec-cell">
               <div class="spec-k">Status</div>
-              <div class="spec-v vermilion">DDR5 Tuning</div>
+              <div class="spec-v">Queued Next</div>
             </div>
           </div>
         </div>

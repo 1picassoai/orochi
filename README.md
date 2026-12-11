@@ -58,7 +58,6 @@ Every number below is measured live on a single consumer **8 GB RTX 3070** (`7.7
 | :--- | :---: | :---: | :---: | :--- | :---: |
 | **Qwen3.8-27B** *(Alibaba · Hybrid Full Dense · 128K ctx)* | `55.6 GB` | **`7.67 / 8 GB`** | **`20.36 tok/s`** | **`87.80%`** Full HumanEval (`144/164`) · Rust `7/7` · Python `8/8` · C++20 `7/8` | **Verified Live** |
 | **Devstral Small 2 (24B)** *(Mistral AI · Pure Full Dense GQA · 3.31s boot)* | `48.0 GB` | **`7.50 / 8 GB`** | **`45.32 tok/s`** | **`70.73%`** Full HumanEval (`116/164`) · 100% HBM-resident | **Verified Live** |
-| **Nanbeige4.3-33B** *(Pure Llama Full Dense · 52L · 4.00s boot)* | `66.2 GB` | **`7.63 / 8 GB`** | `DDR5 Tuning` | Booted & verified on 8 GB RTX 3070 | Tuning |
 | **Google Gemma 4 31B** *(Full Dense · 256K ctx)* | `62.0 GB` | `8 GB GPU` | `20+ tok/s` *(target)* | Scheduled next | Up Next |
 
 > Full raw 164-task CSV/JSON ledgers and reproducible harnesses live in [`/benchmarks`](./benchmarks/) and interactively at **[orochi.juvina.ai/benchmarks.html](https://orochi.juvina.ai/benchmarks.html)**.
