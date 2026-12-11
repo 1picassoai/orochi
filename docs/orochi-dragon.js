@@ -52,9 +52,10 @@
   function easeInOutSine(t) { return -(Math.cos(Math.PI * t) - 1) / 2; }
 
   function getTargetGeom() {
-    const rw = Math.min(130, Math.max(82, W * 0.145));
-    const rh = Math.min(116, H * 0.68);
-    const rx = W - rw - Math.max(16, W * 0.03);
+    const mobile = W < 520;
+    const rw = mobile ? Math.min(106, Math.max(88, W * 0.30)) : Math.min(130, Math.max(96, W * 0.145));
+    const rh = mobile ? Math.min(92, H * 0.62) : Math.min(116, H * 0.68);
+    const rx = W - rw - (mobile ? 18 : Math.max(20, W * 0.035));
     const ry = H - rh - 14;
     return { x: rx, y: ry, w: rw, h: rh, cx: rx + rw * 0.5, cy: ry + rh * 0.48 };
   }
@@ -151,8 +152,12 @@
       ctx.globalAlpha = a;
       ctx.translate(box.cx, box.cy + 4);
 
-      const sw = Math.min(138, box.w + 14);
-      const sh = 54;
+      const sw = Math.min(box.w + 10, W - 24);
+      const sh = W < 520 ? 48 : 54;
+      // Keep stamp strictly inside canvas bounds with right margin
+      const clampedCx = Math.min(box.cx, W - sw / 2 - 10);
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      ctx.translate(clampedCx, box.cy + 4);
       ctx.fillStyle = 'rgba(251, 248, 241, 0.96)';
       ctx.fillRect(-sw / 2, -sh / 2, sw, sh);
       ctx.strokeStyle = '#191714';
@@ -163,13 +168,13 @@
       ctx.fillRect(-sw / 2, -sh / 2, sw, 3.5);
 
       ctx.fillStyle = '#7A6F61';
-      ctx.font = '700 8.5px ui-monospace, Menlo, monospace';
+      ctx.font = '700 ' + (W < 520 ? '7.5px' : '8.5px') + ' ui-monospace, Menlo, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('BARE-METAL VERIFIED', 0, -7);
+      ctx.fillText('BARE-METAL VERIFIED', 0, -6);
 
       ctx.fillStyle = '#191714';
-      ctx.font = '800 11.5px ui-monospace, Menlo, monospace';
-      ctx.fillText('8 GB · 45.3 tok/s', 0, 12);
+      ctx.font = '800 ' + (W < 520 ? '10px' : '11.5px') + ' ui-monospace, Menlo, monospace';
+      ctx.fillText('8 GB · 45.3 tok/s', 0, 11);
       ctx.restore();
     }
   }
@@ -271,8 +276,8 @@
       p.life++;
       p.x += p.vx;
       p.y += p.vy;
-      p.vy -= 0.05;
-      p.vx *= 0.975;
+      p.vy -= 0.018;
+      p.vx *= 0.97;
       const u = p.life / p.maxLife;
       if (u >= 1) { flames.splice(i, 1); continue; }
 
@@ -324,13 +329,15 @@
     ctx.clearRect(0, 0, W, H);
 
     const box = getTargetGeom();
-    // Dragon aspect ratio 920 / 365 = 2.52
-    const dh = Math.min(H * 0.86, Math.max(108, W * 0.18));
-    const dw = dh * (920 / 365);
+    // Dragon aspect ratio 920 / 365 = 2.52; scale cleanly on mobile so mouth never overlaps target box
+    const maxDw = W < 520 ? W * 0.50 : Math.min(W * 0.44, H * 0.86 * (920 / 365));
+    const dw = Math.min(maxDw, H * 0.84 * (920 / 365));
+    const dh = dw * (365 / 920);
 
-    // Strike position: mouth sits cleanly to the left of the Legacy LLM stack
-    const strikeLeftX = Math.max(10, box.x - dw - Math.min(145, W * 0.16));
-    const baseY = (H - dh) * 0.5;
+    // Strike position: clear flame gap between open jaws and the Legacy LLM stack
+    const fireGap = W < 520 ? Math.max(34, W * 0.11) : Math.min(145, W * 0.15);
+    const strikeLeftX = Math.max(4, box.x - dw - fireGap);
+    const baseY = W < 520 ? (H - dh) * 0.62 : (H - dh) * 0.52;
 
     let dx, dy, waveIntensity = 1.0;
 
