@@ -73,7 +73,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <textarea id="prompt" placeholder="Enter your prompt..."></textarea>
   <div class="controls">
     <div class="opts">
-      <label><input id="thinking" type="checkbox" /> Enable Thinking</label>
+      <label><input id="thinking" type="checkbox" checked /> Enable Thinking (Recommended)</label>
       <span>Context: 128K O(1) (uncapped)</span>
     </div>
     <div>
