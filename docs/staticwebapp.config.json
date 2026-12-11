@@ -7,6 +7,10 @@
     {
       "route": "/models",
       "rewrite": "/models.html"
+    },
+    {
+      "route": "/benchmarks",
+      "rewrite": "/benchmarks.html"
     }
   ],
   "globalHeaders": {

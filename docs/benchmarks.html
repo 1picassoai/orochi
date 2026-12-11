@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>OROCHI 大蛇 — Verified Benchmark Audit &amp; Rubric</title>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+<meta name="description" content="Full 164/164 OpenAI HumanEval pass@1 audit, evaluation rubric, and downloadable raw CSV/JSON results verified on an 8 GB RTX 3070." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700;800&family=Yuji+Boku&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --paper: #F4EFE4; --sheet: #FBF8F1; --ink: #191714; --ink-soft: #4C453C; --ink-muted: #7A6F61;
+    --rule: #D3C8B4; --rule-dark: #23201C; --vermilion: #B8351A; --vermilion-soft: rgba(184, 53, 26, 0.10);
+    --pine: #215440; --pine-soft: rgba(33, 84, 64, 0.10);
+    --brush: "Yuji Boku", "Shippori Mincho", Georgia, serif;
+    --serif: "Shippori Mincho", Georgia, serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; overflow-x: hidden; background-color: var(--paper); color: var(--ink); font-family: var(--serif); line-height: 1.6;
+    background-image: linear-gradient(to right, rgba(95,84,68,0.055) 1px, transparent 1px), linear-gradient(to bottom, rgba(95,84,68,0.055) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+  a { color: inherit; text-decoration: none; }
+  .container { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  .hanko { display: inline-grid; place-items: center; border: 2px solid var(--vermilion); color: var(--vermilion); font-family: var(--brush); line-height: 1; border-radius: 3px; transform: rotate(-4deg); background: rgba(184,53,26,0.04); }
+  .hanko-sm { width: 32px; height: 32px; font-size: 13px; writing-mode: vertical-rl; letter-spacing: 0.04em; }
+  .orochi-word { font-family: var(--brush); letter-spacing: 0.12em; font-weight: 400; }
+
+  .nav { position: sticky; top: 0; z-index: 60; background: rgba(244,239,228,0.94); backdrop-filter: blur(8px); border-bottom: 1.5px solid var(--rule-dark); }
+  .nav-inner { display: flex; align-items: center; justify-content: space-between; height: 66px; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-text { font-family: var(--brush); font-size: 24px; letter-spacing: 0.14em; line-height: 1; }
+  .nav-links { display: flex; align-items: center; gap: 26px; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); }
+  .nav-links a:hover, .nav-links a.active { color: var(--vermilion); }
+  .nav-cta { display: flex; align-items: center; gap: 10px; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-family: var(--mono); font-size: 12px; font-weight: 600; padding: 10px 16px; border: 1.5px solid var(--rule-dark); border-radius: 2px; cursor: pointer; background: var(--sheet); color: var(--ink); }
+  .btn:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--rule-dark); }
+  .btn-primary { background: var(--ink); color: var(--sheet); }
+  .btn-accent { background: var(--vermilion); border-color: #932710; color: #FFFDF9; }
+
+  .head { padding: 44px 0 28px; }
+  .sheet { background: var(--sheet); border: 1.5px solid var(--rule-dark); box-shadow: 6px 6px 0 rgba(25,23,20,0.09); padding: 34px 36px; }
+  .kicker { font-family: var(--mono); font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--vermilion); font-weight: 700; }
+  h1 { margin: 8px 0 12px; font-size: clamp(26px, 4vw, 40px); line-height: 1.16; font-weight: 800; }
+  .lead { margin: 0 0 22px; max-width: 760px; font-size: 16px; color: var(--ink-soft); }
+
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
+  .kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--rule-dark); border: 1.5px solid var(--rule-dark); }
+  .kpi { background: var(--paper); padding: 14px 16px; }
+  .kpi-k { font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-muted); }
+  .kpi-v { font-family: var(--mono); font-size: 22px; font-weight: 800; margin-top: 4px; }
+  .pine { color: var(--pine); }
+  .red { color: var(--vermilion); }
+
+  .sec { padding: 14px 0 46px; }
+  .rubric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-bottom: 28px; }
+  .card { background: var(--sheet); border: 1.5px solid var(--rule-dark); box-shadow: 5px 5px 0 rgba(25,23,20,0.07); padding: 22px 20px; min-width: 0; }
+  .card h2 { margin: 0 0 10px; font-size: 18px; font-weight: 800; }
+  .card h3 { margin: 0 0 8px; font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--vermilion); }
+  .card p, .card li { font-size: 14px; color: var(--ink-soft); margin: 0; }
+  .card ul { padding-left: 18px; margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+
+  .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill-btn { font-family: var(--mono); font-size: 11.5px; padding: 7px 13px; border: 1.5px solid var(--rule-dark); background: var(--paper); color: var(--ink); cursor: pointer; font-weight: 700; }
+  .pill-btn.active { background: var(--ink); color: var(--sheet); }
+  .search { font-family: var(--mono); font-size: 12px; padding: 8px 12px; border: 1.5px solid var(--rule-dark); background: var(--paper); min-width: 220px; }
+
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--rule); }
+  th { font-size: 10.5px; text-transform: uppercase; color: var(--ink-muted); letter-spacing: 0.08em; }
+  .tag-pass { display: inline-block; padding: 2px 8px; background: var(--pine-soft); color: var(--pine); font-weight: 700; border-radius: 2px; }
+  .tag-fail { display: inline-block; padding: 2px 8px; background: var(--vermilion-soft); color: var(--vermilion); font-weight: 700; border-radius: 2px; }
+
+  footer { padding: 32px 0 44px; border-top: 1.5px solid var(--rule-dark); font-family: var(--mono); font-size: 12px; color: var(--ink-muted); }
+  .foot-inner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
+  .foot-links { display: flex; flex-wrap: wrap; gap: 22px; }
+
+  @media (max-width: 860px) {
+    .kpi-row { grid-template-columns: repeat(2, 1fr); }
+    .rubric-grid { grid-template-columns: 1fr; }
+    .nav-links { display: none; }
+    .sheet { padding: 24px 16px; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="container nav-inner">
+    <a class="brand" href="./index.html">
+      <span class="hanko hanko-sm">大蛇</span>
+      <span class="brand-text">OROCHI</span>
+    </a>
+    <div class="nav-links">
+      <a href="./index.html#models-live">Models</a>
+      <a href="./benchmarks.html" class="active">Benchmarks</a>
+      <a href="./index.html#physics">The Physics</a>
+      <a href="./index.html#indie">Indie Devs</a>
+      <a href="./index.html#teams">Teams</a>
+    </div>
+    <div class="nav-cta">
+      <a class="btn" href="./index.html">&larr; Home</a>
+      <a class="btn btn-accent" href="./benchmarks/qwen38_27b_humaneval_164.csv" download>Download CSV</a>
+    </div>
+  </div>
+</nav>
+
+<header class="head">
+  <div class="container">
+    <div class="sheet">
+      <div class="kicker">Open Audit &amp; Evaluation Rubric &middot; Zero Cherry-Picking</div>
+      <h1>Full 164/164 HumanEval Audit &amp; Raw CSV</h1>
+      <p class="lead">
+        Every single one of the 164 official OpenAI HumanEval tasks executed live on a single consumer <strong>8 GB RTX 3070</strong> (`7.67 GiB` active VRAM) at real single-user (<code>B=1</code>) greedy decode &mdash; inspect every PASS and every FAIL below, or download the raw CSV directly.
+      </p>
+
+      <div class="actions">
+        <a class="btn btn-accent" href="./benchmarks/qwen38_27b_humaneval_164.csv" download>Download Full 164-Task CSV &darr;</a>
+        <a class="btn btn-primary" href="./benchmarks/qwen38_27b_humaneval_164.json" download>Download Raw JSON &darr;</a>
+        <a class="btn" href="https://github.com/1picassoai/orochi/tree/main/benchmarks" target="_blank" rel="noopener">View Harness on GitHub &rarr;</a>
+      </div>
+
+      <div class="kpi-row">
+        <div class="kpi"><div class="kpi-k">Official pass@1</div><div class="kpi-v pine">87.80%</div></div>
+        <div class="kpi"><div class="kpi-k">Tasks Passed</div><div class="kpi-v">144 / 164</div></div>
+        <div class="kpi"><div class="kpi-k">Mean B=1 Speed</div><div class="kpi-v red">20.36 tok/s</div></div>
+        <div class="kpi"><div class="kpi-k">Hardware</div><div class="kpi-v">8 GB 3070</div></div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="sec">
+  <div class="container">
+    <div class="rubric-grid">
+      <div class="card">
+        <h3>01 &middot; Strict pass@1 Rubric</h3>
+        <ul>
+          <li><strong>All 164 / 164 problems</strong> from OpenAI's official <code>HumanEval</code> dataset &mdash; zero subset sampling.</li>
+          <li><strong>Single greedy attempt (pass@1):</strong> temperature 0, no retries, no majority voting, no human edits.</li>
+          <li><strong>Binary execution grading:</strong> every solution runs inside a fresh sandboxed <code>python3</code> subprocess against OpenAI's hidden unit tests. Any assertion error, syntax error, or timeout = <code>FAIL</code>.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>02 &middot; Honest Hardware Rules</h3>
+        <ul>
+          <li><strong>Single 8 GB RTX 3070</strong> (<code>7.701 GiB</code> usable VRAM) &mdash; active footprint <code>7.67 GiB</code>.</li>
+          <li><strong>Real single-user <code>B=1</code> throughput:</strong> no batch-size inflation, no speculative cheating, no PyTorch runtime overhead.</li>
+          <li><strong>Multi-language compiler checks:</strong> raw output compiled directly with <code>rustc --test</code> (7/7), <code>python3</code> (8/8), and <code>g++ -std=c++20 -O2</code> (7/8).</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>03 &middot; Transparency &amp; Next Runs</h3>
+        <ul>
+          <li>All <strong>20 failures</strong> are published transparently in the table and CSV below with exact error messages.</li>
+          <li>Every future model verified on OROCHI (starting with <strong>Nanbeige4.3-33B</strong>, <code>66.2 GB</code> dense) publishes its own full raw CSV ledger right here.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="toolbar">
+        <div class="pills">
+          <button class="pill-btn active" onclick="setFilter('all', this)">All (164)</button>
+          <button class="pill-btn" onclick="setFilter('pass', this)">Passed (144)</button>
+          <button class="pill-btn" onclick="setFilter('fail', this)">Failed (20)</button>
+        </div>
+        <input id="q" class="search" type="search" placeholder="Filter task ID or error..." oninput="renderTable()" />
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Task ID</th>
+              <th>Status</th>
+              <th>Tokens</th>
+              <th>Real B=1 Speed</th>
+              <th>Failure Detail (if any)</th>
+            </tr>
+          </thead>
+          <tbody id="tb">
+            <tr><td colspan="5">Loading 164 verified HumanEval tasks&hellip;</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="container foot-inner">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <span class="hanko hanko-sm" style="width:24px;height:24px;font-size:10px;">大蛇</span>
+      <span><strong class="orochi-word" style="font-size:15px;color:var(--ink);">OROCHI</strong> &middot; Bare-Metal AI Runtime &middot; UK</span>
+    </div>
+    <div class="foot-links">
+      <a href="./index.html">Home</a>
+      <a href="./models.html">Models</a>
+      <a href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/sponsors/1picassoai" target="_blank" rel="noopener">Sponsor</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+let allRows = [];
+let curFilter = 'all';
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function setFilter(f, btn) {
+  curFilter = f;
+  document.querySelectorAll('.pill-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderTable();
+}
+
+function renderTable() {
+  const q = (document.getElementById('q').value || '').trim().toLowerCase();
+  const rows = allRows.filter(r => {
+    if (curFilter === 'pass' && !r.passed) return false;
+    if (curFilter === 'fail' && r.passed) return false;
+    if (q && !(r.task_id.toLowerCase().includes(q) || (r.err || '').toLowerCase().includes(q))) return false;
+    return true;
+  });
+  document.getElementById('tb').innerHTML = rows.map(r => `
+    <tr>
+      <td><strong>${esc(r.task_id)}</strong></td>
+      <td><span class="${r.passed ? 'tag-pass' : 'tag-fail'}">${r.passed ? 'PASS' : 'FAIL'}</span></td>
+      <td>${r.tokens} tok</td>
+      <td><strong>${Number(r.tps).toFixed(2)} tok/s</strong></td>
+      <td style="color:var(--ink-muted);max-width:420px;white-space:normal;">${esc(r.err || '—')}</td>
+    </tr>
+  `).join('') || '<tr><td colspan="5">No matching tasks.</td></tr>';
+}
+
+fetch('./benchmarks/qwen38_27b_humaneval_164.json')
+  .then(r => r.json())
+  .then(d => { allRows = d.results || []; renderTable(); })
+  .catch(() => { document.getElementById('tb').innerHTML = '<tr><td colspan="5">Failed to load benchmark JSON.</td></tr>'; });
+</script>
+<script src="./orochi-telemetry.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,1324 @@
+{
+  "benchmark": "OpenAI HumanEval (pass@1)",
+  "model": "Qwen/Qwen3.8-27B (55.6 GB BF16 -> 7.58 GB OROCHI on 8 GB RTX 3070)",
+  "thinking": false,
+  "total": 164,
+  "passed": 144,
+  "pass_at_1_pct": 87.8,
+  "avg_tps": 20.36,
+  "elapsed_sec": 2147.1,
+  "results": [
+    {
+      "task_id": "HumanEval/0",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 172,
+      "sec": 226.14,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/1",
+      "passed": true,
+      "tps": 20.4,
+      "tokens": 223,
+      "sec": 12.96,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/2",
+      "passed": true,
+      "tps": 20.29,
+      "tokens": 96,
+      "sec": 5.85,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/3",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 156,
+      "sec": 9.09,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/4",
+      "passed": true,
+      "tps": 20.38,
+      "tokens": 168,
+      "sec": 9.67,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/5",
+      "passed": true,
+      "tps": 20.36,
+      "tokens": 141,
+      "sec": 8.13,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/6",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 199,
+      "sec": 11.17,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/7",
+      "passed": true,
+      "tps": 20.32,
+      "tokens": 111,
+      "sec": 6.67,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/8",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 157,
+      "sec": 9.12,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/9",
+      "passed": true,
+      "tps": 20.36,
+      "tokens": 151,
+      "sec": 8.68,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/10",
+      "passed": false,
+      "tps": 20.43,
+      "tokens": 362,
+      "sec": 19.44,
+      "err": "^^^^^^^^^^\n  File \"/tmp/tmpednh9yyk.py\", line 23, in make_palindrome\n    if is_palindrome(suffix):\n       ^^^^^^^^^^^^^\nNameError: name 'is_palindrome' is not defined. Did you mean: 'make_palindrome'?"
+    },
+    {
+      "task_id": "HumanEval/11",
+      "passed": true,
+      "tps": 20.35,
+      "tokens": 135,
+      "sec": 7.74,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/12",
+      "passed": true,
+      "tps": 20.33,
+      "tokens": 127,
+      "sec": 7.57,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/13",
+      "passed": true,
+      "tps": 20.29,
+      "tokens": 99,
+      "sec": 5.86,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/14",
+      "passed": true,
+      "tps": 20.26,
+      "tokens": 83,
+      "sec": 4.98,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/15",
+      "passed": true,
+      "tps": 20.28,
+      "tokens": 91,
+      "sec": 5.47,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/16",
+      "passed": true,
+      "tps": 20.25,
+      "tokens": 80,
+      "sec": 4.94,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/17",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 241,
+      "sec": 13.77,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/18",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 160,
+      "sec": 9.04,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/19",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 232,
+      "sec": 12.69,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/20",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 270,
+      "sec": 15.11,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/21",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 192,
+      "sec": 10.91,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/22",
+      "passed": true,
+      "tps": 20.32,
+      "tokens": 111,
+      "sec": 6.68,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/23",
+      "passed": true,
+      "tps": 20.11,
+      "tokens": 52,
+      "sec": 3.32,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/24",
+      "passed": true,
+      "tps": 20.27,
+      "tokens": 90,
+      "sec": 5.25,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/25",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 187,
+      "sec": 10.74,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/26",
+      "passed": true,
+      "tps": 20.35,
+      "tokens": 133,
+      "sec": 7.66,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/27",
+      "passed": true,
+      "tps": 20.15,
+      "tokens": 57,
+      "sec": 3.59,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/28",
+      "passed": true,
+      "tps": 20.21,
+      "tokens": 69,
+      "sec": 4.3,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/29",
+      "passed": true,
+      "tps": 20.31,
+      "tokens": 106,
+      "sec": 6.41,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/30",
+      "passed": true,
+      "tps": 20.35,
+      "tokens": 138,
+      "sec": 8.22,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/31",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 195,
+      "sec": 10.92,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/32",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 658,
+      "sec": 35.04,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/33",
+      "passed": true,
+      "tps": 20.4,
+      "tokens": 234,
+      "sec": 13.22,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/34",
+      "passed": true,
+      "tps": 20.27,
+      "tokens": 86,
+      "sec": 5.28,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/35",
+      "passed": true,
+      "tps": 20.29,
+      "tokens": 96,
+      "sec": 5.87,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/36",
+      "passed": true,
+      "tps": 20.35,
+      "tokens": 138,
+      "sec": 7.91,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/37",
+      "passed": true,
+      "tps": 20.4,
+      "tokens": 210,
+      "sec": 11.78,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/38",
+      "passed": false,
+      "tps": 20.35,
+      "tokens": 142,
+      "sec": 8.85,
+      "err": "lic)\n  File \"/tmp/tmpcnqbr61e.py\", line 24, in check\n    encoded_str = encode_cyclic(str)\n                  ^^^^^^^^^^^^^\nNameError: name 'encode_cyclic' is not defined. Did you mean: 'decode_cyclic'?"
+    },
+    {
+      "task_id": "HumanEval/39",
+      "passed": false,
+      "tps": 20.41,
+      "tokens": 244,
+      "sec": 13.24,
+      "err": " last):\n  File \"/tmp/tmplmuwp4un.py\", line 54, in <module>\n    check(prime_fib)\n  File \"/tmp/tmplmuwp4un.py\", line 41, in check\n    assert candidate(1) == 2\n           ^^^^^^^^^^^^^^^^^\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/40",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 246,
+      "sec": 13.92,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/41",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 162,
+      "sec": 9.73,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/42",
+      "passed": true,
+      "tps": 20.34,
+      "tokens": 131,
+      "sec": 7.84,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/43",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 200,
+      "sec": 11.65,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/44",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 157,
+      "sec": 8.99,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/45",
+      "passed": true,
+      "tps": 20.16,
+      "tokens": 59,
+      "sec": 3.68,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/46",
+      "passed": false,
+      "tps": 20.44,
+      "tokens": 454,
+      "sec": 24.17,
+      "err": "all last):\n  File \"/tmp/tmp4ruivwdd.py\", line 60, in <module>\n    check(fib4)\n  File \"/tmp/tmp4ruivwdd.py\", line 54, in check\n    assert candidate(8) == 28\n           ^^^^^^^^^^^^^^^^^^\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/47",
+      "passed": true,
+      "tps": 20.36,
+      "tokens": 150,
+      "sec": 8.46,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/48",
+      "passed": true,
+      "tps": 20.27,
+      "tokens": 86,
+      "sec": 5.27,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/49",
+      "passed": true,
+      "tps": 20.35,
+      "tokens": 133,
+      "sec": 7.97,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/50",
+      "passed": false,
+      "tps": 20.2,
+      "tokens": 68,
+      "sec": 4.58,
+      "err": "e_shift)\n  File \"/tmp/tmpkolwnivy.py\", line 21, in check\n    encoded_str = encode_shift(str)\n                  ^^^^^^^^^^^^\nNameError: name 'encode_shift' is not defined. Did you mean: 'decode_shift'?"
+    },
+    {
+      "task_id": "HumanEval/51",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 165,
+      "sec": 9.67,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/52",
+      "passed": true,
+      "tps": 20.29,
+      "tokens": 99,
+      "sec": 5.99,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/53",
+      "passed": true,
+      "tps": 20.18,
+      "tokens": 62,
+      "sec": 3.9,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/54",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 160,
+      "sec": 9.54,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/55",
+      "passed": true,
+      "tps": 20.34,
+      "tokens": 125,
+      "sec": 7.0,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/56",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 156,
+      "sec": 8.88,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/57",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 167,
+      "sec": 9.39,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/58",
+      "passed": true,
+      "tps": 20.35,
+      "tokens": 141,
+      "sec": 8.43,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/59",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 159,
+      "sec": 8.78,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/60",
+      "passed": true,
+      "tps": 20.34,
+      "tokens": 124,
+      "sec": 7.43,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/61",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 155,
+      "sec": 8.82,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/62",
+      "passed": true,
+      "tps": 20.36,
+      "tokens": 149,
+      "sec": 8.71,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/63",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 304,
+      "sec": 16.67,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/64",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 191,
+      "sec": 10.93,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/65",
+      "passed": true,
+      "tps": 20.36,
+      "tokens": 151,
+      "sec": 8.62,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/66",
+      "passed": true,
+      "tps": 20.35,
+      "tokens": 139,
+      "sec": 8.27,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/67",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 273,
+      "sec": 15.84,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/68",
+      "passed": true,
+      "tps": 20.43,
+      "tokens": 428,
+      "sec": 24.41,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/69",
+      "passed": true,
+      "tps": 20.4,
+      "tokens": 225,
+      "sec": 12.91,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/70",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 201,
+      "sec": 11.4,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/71",
+      "passed": true,
+      "tps": 20.4,
+      "tokens": 225,
+      "sec": 12.51,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/72",
+      "passed": true,
+      "tps": 20.26,
+      "tokens": 89,
+      "sec": 6.92,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/73",
+      "passed": true,
+      "tps": 20.4,
+      "tokens": 209,
+      "sec": 12.04,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/74",
+      "passed": true,
+      "tps": 20.19,
+      "tokens": 67,
+      "sec": 5.49,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/75",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 290,
+      "sec": 15.3,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/76",
+      "passed": false,
+      "tps": 20.39,
+      "tokens": 192,
+      "sec": 11.06,
+      "err": "rt candidate(1, 1)==True, \"This prints if this assert fails 2 (also good for debugging!)\"\n           ^^^^^^^^^^^^^^^^^^^^^\nAssertionError: This prints if this assert fails 2 (also good for debugging!)"
+    },
+    {
+      "task_id": "HumanEval/77",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 242,
+      "sec": 13.26,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/78",
+      "passed": true,
+      "tps": 20.08,
+      "tokens": 49,
+      "sec": 5.79,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/79",
+      "passed": true,
+      "tps": 20.38,
+      "tokens": 171,
+      "sec": 10.12,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/80",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 197,
+      "sec": 11.13,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/81",
+      "passed": true,
+      "tps": 20.44,
+      "tokens": 559,
+      "sec": 30.28,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/82",
+      "passed": true,
+      "tps": 20.35,
+      "tokens": 139,
+      "sec": 7.88,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/83",
+      "passed": false,
+      "tps": 20.36,
+      "tokens": 146,
+      "sec": 7.92,
+      "err": "  File \"/tmp/tmps5fos342.py\", line 29, in <module>\n    check(starts_one_ends)\n  File \"/tmp/tmps5fos342.py\", line 19, in check\n    assert candidate(2) == 18\n           ^^^^^^^^^^^^^^^^^^\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/84",
+      "passed": true,
+      "tps": 20.38,
+      "tokens": 178,
+      "sec": 10.46,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/85",
+      "passed": true,
+      "tps": 20.3,
+      "tokens": 101,
+      "sec": 5.8,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/86",
+      "passed": true,
+      "tps": 20.38,
+      "tokens": 184,
+      "sec": 10.61,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/87",
+      "passed": true,
+      "tps": 20.43,
+      "tokens": 355,
+      "sec": 20.25,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/88",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 291,
+      "sec": 16.56,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/89",
+      "passed": true,
+      "tps": 20.38,
+      "tokens": 207,
+      "sec": 11.55,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/90",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 221,
+      "sec": 12.33,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/91",
+      "passed": false,
+      "tps": 20.38,
+      "tokens": 214,
+      "sec": 11.85,
+      "err": "module>\n    check(is_bored)\n  File \"/tmp/tmp9t1klo9b.py\", line 36, in check\n    assert candidate(\"Is the sky blue?\") == 0, \"Test 2\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Test 2"
+    },
+    {
+      "task_id": "HumanEval/92",
+      "passed": true,
+      "tps": 20.38,
+      "tokens": 195,
+      "sec": 11.15,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/93",
+      "passed": false,
+      "tps": 20.36,
+      "tokens": 150,
+      "sec": 8.73,
+      "err": " candidate('TEST') == 'tgst', \"This prints if this assert fails 1 (good for debugging!)\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: This prints if this assert fails 1 (good for debugging!)"
+    },
+    {
+      "task_id": "HumanEval/94",
+      "passed": true,
+      "tps": 20.43,
+      "tokens": 468,
+      "sec": 26.28,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/95",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 289,
+      "sec": 16.15,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/96",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 298,
+      "sec": 16.4,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/97",
+      "passed": true,
+      "tps": 20.36,
+      "tokens": 152,
+      "sec": 8.88,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/98",
+      "passed": true,
+      "tps": 20.35,
+      "tokens": 136,
+      "sec": 7.68,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/99",
+      "passed": false,
+      "tps": 20.4,
+      "tokens": 215,
+      "sec": 12.42,
+      "err": "0\") == 10, \"Test 1\"\n           ^^^^^^^^^^^^^^^\n  File \"/tmp/tmprlausc8u.py\", line 21, in closest_integer\n    return int(math.floor(num + 0.5))\n               ^^^^\nNameError: name 'math' is not defined"
+    },
+    {
+      "task_id": "HumanEval/100",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 205,
+      "sec": 11.68,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/101",
+      "passed": true,
+      "tps": 20.36,
+      "tokens": 148,
+      "sec": 8.7,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/102",
+      "passed": true,
+      "tps": 20.38,
+      "tokens": 174,
+      "sec": 9.79,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/103",
+      "passed": true,
+      "tps": 20.08,
+      "tokens": 50,
+      "sec": 4.27,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/104",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 184,
+      "sec": 10.46,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/105",
+      "passed": true,
+      "tps": 20.33,
+      "tokens": 131,
+      "sec": 9.49,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/106",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 250,
+      "sec": 13.79,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/107",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 309,
+      "sec": 17.54,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/108",
+      "passed": false,
+      "tps": 20.4,
+      "tokens": 217,
+      "sec": 12.18,
+      "err": "tmpdkb5rk00.py\", line 42, in <module>\n    check(count_nums)\n  File \"/tmp/tmpdkb5rk00.py\", line 29, in check\n    assert candidate([-1, -2, 0]) == 0\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/109",
+      "passed": true,
+      "tps": 20.43,
+      "tokens": 424,
+      "sec": 23.92,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/110",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 288,
+      "sec": 16.33,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/111",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 235,
+      "sec": 13.3,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/112",
+      "passed": true,
+      "tps": 20.4,
+      "tokens": 217,
+      "sec": 12.51,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/113",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 259,
+      "sec": 14.76,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/114",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 154,
+      "sec": 8.7,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/115",
+      "passed": false,
+      "tps": 20.42,
+      "tokens": 363,
+      "sec": 21.24,
+      "err": "check(max_fill)\n  File \"/tmp/tmpm29kon2e.py\", line 52, in check\n    assert candidate([[1,1,1,1], [1,1,1,1]], 9) == 2, \"Error\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Error"
+    },
+    {
+      "task_id": "HumanEval/116",
+      "passed": false,
+      "tps": 20.39,
+      "tokens": 199,
+      "sec": 11.72,
+      "err": "sort_array)\n  File \"/tmp/tmp2o3vd71k.py\", line 20, in check\n    assert candidate([-2,-3,-4,-5,-6]) == [-4, -2, -6, -5, -3]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/117",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 259,
+      "sec": 14.77,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/118",
+      "passed": false,
+      "tps": 20.27,
+      "tokens": 88,
+      "sec": 6.13,
+      "err": "vowel\n    if word[i] in vowels and word[i - 1] not in vowels and word[i + 1] not in vowels:\n                                                           ~~~~^^^^^^^\nIndexError: string index out of range"
+    },
+    {
+      "task_id": "HumanEval/119",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 280,
+      "sec": 15.66,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/120",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 294,
+      "sec": 16.89,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/121",
+      "passed": true,
+      "tps": 20.36,
+      "tokens": 150,
+      "sec": 8.64,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/122",
+      "passed": true,
+      "tps": 20.38,
+      "tokens": 179,
+      "sec": 10.41,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/123",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 315,
+      "sec": 17.96,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/124",
+      "passed": true,
+      "tps": 20.44,
+      "tokens": 518,
+      "sec": 28.4,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/125",
+      "passed": true,
+      "tps": 20.27,
+      "tokens": 90,
+      "sec": 6.08,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/126",
+      "passed": true,
+      "tps": 20.43,
+      "tokens": 364,
+      "sec": 20.46,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/127",
+      "passed": false,
+      "tps": 20.43,
+      "tokens": 471,
+      "sec": 25.87,
+      "err": " line 67, in <module>\n    check(intersection)\n  File \"/tmp/tmps2jdtgbk.py\", line 55, in check\n    assert candidate((-1, 1), (0, 4)) == \"NO\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/128",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 203,
+      "sec": 11.43,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/129",
+      "passed": false,
+      "tps": 20.44,
+      "tokens": 1024,
+      "sec": 54.24,
+      "err": "File \"/tmp/tmp2f1y5wpx.py\", line 1\n    ```python\n    ^\nSyntaxError: invalid syntax"
+    },
+    {
+      "task_id": "HumanEval/130",
+      "passed": false,
+      "tps": 20.44,
+      "tokens": 542,
+      "sec": 29.1,
+      "err": "      ^^^^^^^^^^^^\n  File \"/tmp/tmpvhynt77u.py\", line 44, in tri\n    arr[i] = arr[i - 1] + arr[i - 2] + arr[i + 1]\n                                       ~~~^^^^^^^\nIndexError: list index out of range"
+    },
+    {
+      "task_id": "HumanEval/131",
+      "passed": true,
+      "tps": 20.35,
+      "tokens": 137,
+      "sec": 7.76,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/132",
+      "passed": false,
+      "tps": 20.4,
+      "tokens": 203,
+      "sec": 11.52,
+      "err": "/tmp/tmppcaa53gm.py\", line 49, in <module>\n    check(is_nested)\n  File \"/tmp/tmppcaa53gm.py\", line 37, in check\n    assert candidate('[[]') == False\n           ^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/133",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 202,
+      "sec": 11.75,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/134",
+      "passed": false,
+      "tps": 20.35,
+      "tokens": 142,
+      "sec": 8.6,
+      "err": "i.py\", line 37, in <module>\n    check(check_if_last_char_is_a_letter)\n  File \"/tmp/tmp0aa_zwfi.py\", line 24, in check\n    assert candidate(\"A\") == True\n           ^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/135",
+      "passed": true,
+      "tps": 20.36,
+      "tokens": 148,
+      "sec": 8.55,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/136",
+      "passed": true,
+      "tps": 20.23,
+      "tokens": 80,
+      "sec": 5.6,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/137",
+      "passed": true,
+      "tps": 20.4,
+      "tokens": 223,
+      "sec": 12.6,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/138",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 158,
+      "sec": 8.79,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/139",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 156,
+      "sec": 8.92,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/140",
+      "passed": true,
+      "tps": 20.4,
+      "tokens": 223,
+      "sec": 12.27,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/141",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 430,
+      "sec": 23.45,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/142",
+      "passed": true,
+      "tps": 20.24,
+      "tokens": 78,
+      "sec": 5.77,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/143",
+      "passed": true,
+      "tps": 20.29,
+      "tokens": 100,
+      "sec": 6.74,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/144",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 254,
+      "sec": 14.26,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/145",
+      "passed": false,
+      "tps": 20.36,
+      "tokens": 207,
+      "sec": 11.66,
+      "err": "  File \"/tmp/tmpn28_30j6.py\", line 21, in check\n    assert candidate([1, 11, -1, -11, -12]) == [-1, -11, 1, -12, 11]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/146",
+      "passed": true,
+      "tps": 20.4,
+      "tokens": 229,
+      "sec": 12.74,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/147",
+      "passed": true,
+      "tps": 20.44,
+      "tokens": 788,
+      "sec": 40.48,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/148",
+      "passed": true,
+      "tps": 20.34,
+      "tokens": 129,
+      "sec": 8.66,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/149",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 270,
+      "sec": 15.38,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/150",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 161,
+      "sec": 9.09,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/151",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 189,
+      "sec": 10.9,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/152",
+      "passed": true,
+      "tps": 19.81,
+      "tokens": 30,
+      "sec": 4.04,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/153",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 350,
+      "sec": 20.08,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/154",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 193,
+      "sec": 10.97,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/155",
+      "passed": true,
+      "tps": 20.35,
+      "tokens": 136,
+      "sec": 7.66,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/156",
+      "passed": true,
+      "tps": 20.43,
+      "tokens": 315,
+      "sec": 16.8,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/157",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 203,
+      "sec": 11.3,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/158",
+      "passed": true,
+      "tps": 20.39,
+      "tokens": 192,
+      "sec": 10.86,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/159",
+      "passed": true,
+      "tps": 20.42,
+      "tokens": 344,
+      "sec": 20.0,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/160",
+      "passed": true,
+      "tps": 20.41,
+      "tokens": 264,
+      "sec": 15.27,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/161",
+      "passed": true,
+      "tps": 20.37,
+      "tokens": 159,
+      "sec": 9.2,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/162",
+      "passed": true,
+      "tps": 20.33,
+      "tokens": 120,
+      "sec": 7.04,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/163",
+      "passed": true,
+      "tps": 20.38,
+      "tokens": 175,
+      "sec": 9.93,
+      "err": ""
+    }
+  ]
+}
