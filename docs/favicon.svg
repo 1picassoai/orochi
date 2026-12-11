@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" fill="none">
-  <!-- Authentic OROCHI crimson Japanese Hanko Seal (大蛇) matching orochi.juvina.ai -->
-  <rect x="10" y="10" width="100" height="100" rx="8" fill="#FBF8F1" stroke="#B8351A" stroke-width="6"/>
-  <rect x="18" y="18" width="84" height="84" rx="4" stroke="#B8351A" stroke-width="2" stroke-opacity="0.45"/>
-  <text x="60" y="54" text-anchor="middle" font-family="Georgia, 'Shippori Mincho', serif" font-size="34" font-weight="700" fill="#B8351A">大</text>
-  <text x="60" y="94" text-anchor="middle" font-family="Georgia, 'Shippori Mincho', serif" font-size="34" font-weight="700" fill="#B8351A">蛇</text>
-</svg>

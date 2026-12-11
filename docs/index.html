@@ -4,8 +4,13 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>OROCHI 大蛇 — Frontier AI on the Hardware You Already Own</title>
-<link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+<link rel="icon" type="image/png" href="./favicon.png" />
 <meta name="description" content="Run 48–55.6 GB full dense frontier AI models (not MoE) on standard 8 GB GPUs at 20–45 tok/s. Zero PyTorch. Built for indie developers and enterprise teams." />
+<meta property="og:title" content="OROCHI 大蛇 — Full Dense 48–55.6 GB AI on 8 GB GPUs" />
+<meta property="og:description" content="Run full dense frontier models (not MoE) at 20–45 tok/s on standard 8 GB GPUs. Zero PyTorch. 1.3 MB bare-metal runtime." />
+<meta property="og:image" content="https://orochi.juvina.ai/assets/orochi-burn-llm.gif" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="https://orochi.juvina.ai/assets/orochi-burn-llm.gif" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700;800&family=Yuji+Boku&display=swap" rel="stylesheet" />
@@ -68,6 +73,54 @@
     font-family: var(--brush);
     letter-spacing: 0.12em;
     font-weight: 400;
+  }
+
+  .brand-emblem {
+    display: block;
+    object-fit: contain;
+    flex-shrink: 0;
+  }
+  .brand-emblem-sm { width: 36px; height: 36px; }
+  .brand-emblem-lg { width: 62px; height: 62px; }
+  .brand-emblem-xs { width: 26px; height: 26px; }
+
+  /* Architectural Dragon Animation Stage */
+  .dragon-stage-wrap {
+    position: relative;
+    margin: -12px -12px 24px;
+    height: 176px;
+    border-bottom: 1px dashed var(--rule);
+    overflow: hidden;
+  }
+  #dragon-stage {
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+  }
+  .dragon-replay {
+    position: absolute;
+    left: 10px;
+    top: 8px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 4px 9px;
+    background: rgba(251, 248, 241, 0.88);
+    border: 1px solid var(--rule);
+    color: var(--ink-muted);
+    cursor: pointer;
+    border-radius: 2px;
+    transition: border-color 0.15s ease, color 0.15s ease;
+  }
+  .dragon-replay:hover {
+    border-color: var(--vermilion);
+    color: var(--vermilion);
+  }
+  @media (max-width: 600px) {
+    .dragon-stage-wrap { height: 146px; margin: -6px -4px 18px; }
+    .brand-emblem-lg { width: 48px; height: 48px; }
   }
 
   /* Navigation */
@@ -566,7 +619,7 @@
 <nav class="nav">
   <div class="container nav-inner">
     <a class="brand" href="#">
-      <span class="hanko hanko-sm">大蛇</span>
+      <img class="brand-emblem brand-emblem-sm" src="./assets/orochi-icon.png" alt="OROCHI" />
       <span class="brand-text">OROCHI</span>
     </a>
     <div class="nav-links">
@@ -587,8 +640,13 @@
     <div class="hero-sheet">
       <div class="hero-watermark" aria-hidden="true">八岐大蛇</div>
 
+      <div class="dragon-stage-wrap" aria-hidden="true">
+        <canvas id="dragon-stage"></canvas>
+        <button id="dragon-replay" class="dragon-replay" type="button" title="Replay dragon entrance">&#8635; Replay</button>
+      </div>
+
       <div class="hero-mark">
-        <span class="hanko hanko-lg">大蛇</span>
+        <img class="brand-emblem brand-emblem-lg" src="./assets/orochi-icon.png" alt="OROCHI Emblem" />
         <span class="hero-orochi">OROCHI</span>
       </div>
 
@@ -938,7 +996,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 <footer>
   <div class="container foot-inner">
     <div style="display:flex;align-items:center;gap:10px;">
-      <span class="hanko hanko-sm" style="width:24px;height:24px;font-size:10px;">大蛇</span>
+      <img class="brand-emblem brand-emblem-xs" src="./assets/orochi-icon.png" alt="OROCHI" />
       <span><strong class="orochi-word" style="font-size:15px;color:var(--ink);">OROCHI</strong> &middot; Bare-Metal AI Runtime &middot; UK</span>
     </div>
     <div class="foot-links">
@@ -951,6 +1009,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   </div>
 </footer>
 
+<script src="./orochi-dragon.js" defer></script>
 <script src="./orochi-telemetry.js" defer></script>
 </body>
 </html>

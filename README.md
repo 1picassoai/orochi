@@ -1,7 +1,7 @@
 <div align="center">
   <br />
   <a href="https://orochi.juvina.ai">
-    <img src="./assets/orochi-icon.svg" alt="OROCHI" width="96" height="96" />
+    <img src="./assets/orochi-icon.png" alt="OROCHI" width="112" height="112" />
   </a>
 
   <h1>OROCHI &nbsp;大蛇</h1>
