@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>OROCHI 大蛇 — Supported Models &amp; Benchmarks</title>
 <link rel="icon" type="image/png" href="./favicon.png" />
-<meta name="description" content="Explore frontier dense models running on standard 8 GB GPUs via OROCHI. Model-agnostic bare-metal inference across Qwen, Llama, Nanbeige, Gemma, and Mistral families." />
+<meta name="description" content="Explore frontier full dense models running on standard 8 GB GPUs via OROCHI. Model-agnostic bare-metal inference across Qwen, Mistral, and Gemma families." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700;800&family=Yuji+Boku&display=swap" rel="stylesheet" />
@@ -322,9 +322,9 @@
         OROCHI is a bare-metal runtime &mdash; not a single-model hack. Every model below targets standard consumer <strong>8 GB GPUs</strong> with flat single-user throughput and verified coding benchmarks.
       </p>
       <div class="filter-bar" role="group" aria-label="Filter models">
-        <button class="filter-btn active" onclick="filterModels('all', this)">All Models (4)</button>
+        <button class="filter-btn active" onclick="filterModels('all', this)">All Models (3)</button>
         <button class="filter-btn" onclick="filterModels('verified', this)">Verified Live (2)</button>
-        <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (2)</button>
+        <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (1)</button>
       </div>
     </div>
   </div>
@@ -410,45 +410,7 @@
         </div>
       </article>
 
-      <!-- 3. Nanbeige4.3-33B -->
-      <article class="model-card" data-status="queued">
-        <div>
-          <div class="model-top">
-            <div>
-              <div class="model-family">Nanbeige Lab &middot; Pure Llama Full Dense</div>
-              <h2 class="model-name">Nanbeige4.3-33B</h2>
-            </div>
-            <span class="pill pill-next">Up Next</span>
-          </div>
-          <p class="model-desc">
-            33.1B full dense software-engineering &amp; agentic model (66.2 GB BF16) built on standard <code>LlamaForCausalLM</code>. Scheduled for full 20+ tok/s certification and HumanEval audit.
-          </p>
-          <div class="spec-grid">
-            <div class="spec-cell">
-              <div class="spec-k">Native Size</div>
-              <div class="spec-v">66.2 GB (BF16)</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Target VRAM</div>
-              <div class="spec-v pine">8 GB GPU</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Target B=1 Speed</div>
-              <div class="spec-v vermilion">20+ tok/s</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Status</div>
-              <div class="spec-v">Queued Next</div>
-            </div>
-          </div>
-        </div>
-        <div class="model-foot">
-          <span>52 Layers &middot; Pure Llama GQA &middot; 512K native ctx</span>
-          <span>Apache 2.0</span>
-        </div>
-      </article>
-
-      <!-- 4. Google Gemma 4 31B -->
+      <!-- 3. Google Gemma 4 31B -->
       <article class="model-card" data-status="queued">
         <div>
           <div class="model-top">
