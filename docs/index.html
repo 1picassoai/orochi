@@ -29,9 +29,10 @@
   }
 
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
+  html { scroll-behavior: smooth; overflow-x: hidden; }
   body {
     margin: 0;
+    overflow-x: hidden;
     background-color: var(--paper);
     background-image:
       linear-gradient(to right, rgba(95, 84, 68, 0.055) 1px, transparent 1px),
@@ -312,6 +313,13 @@
     border: 1.5px solid var(--rule-dark);
     box-shadow: 5px 5px 0 rgba(25, 23, 20, 0.08);
     padding: 26px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
   .card h3 { margin: 0 0 6px; font-size: 20px; font-weight: 700; }
   .card-sub {
@@ -390,11 +398,14 @@
     background: #1B1916;
     color: #F4EFE4;
     border: 1.5px solid var(--rule-dark);
-    padding: 20px 22px;
+    padding: 18px 18px;
     font-family: var(--mono);
-    font-size: 12.5px;
-    line-height: 1.65;
+    font-size: 12px;
+    line-height: 1.6;
     overflow-x: auto;
+    max-width: 100%;
+    white-space: pre;
+    -webkit-overflow-scrolling: touch;
     margin: 18px 0 22px;
   }
   .c-muted { color: #9C9182; }
@@ -519,10 +530,33 @@
   @media (max-width: 900px) {
     .proof-strip { grid-template-columns: repeat(2, 1fr); }
     .pillar-nav, .bench-grid, .indie-grid, .ent-single { grid-template-columns: 1fr; }
-    .hero-sheet { padding: 30px 20px; }
+    .hero-sheet { padding: 28px 18px; box-shadow: 4px 4px 0 rgba(25, 23, 20, 0.10); }
     .nav-links { display: none; }
-    .schematic-frame { height: 500px; }
+    .schematic-frame { height: 420px; }
     .hero-watermark { display: none; }
+  }
+  @media (max-width: 600px) {
+    .container { padding: 0 14px; }
+    .nav-inner { height: 58px; gap: 8px; }
+    .brand-text { font-size: 19px; letter-spacing: 0.1em; }
+    .nav-cta .btn { padding: 8px 11px; font-size: 11px; }
+    .hero { padding: 26px 0 24px; }
+    .hero-sheet { padding: 22px 16px; }
+    .hero-mark { gap: 12px; }
+    .hanko-lg { width: 42px; height: 42px; font-size: 16px; }
+    .hero-orochi { font-size: 40px; letter-spacing: 0.1em; }
+    .hero-tagline { font-size: 21px; }
+    .hero-lead { font-size: 15.5px; margin: 14px 0 22px; }
+    .hero-actions .btn { width: 100%; }
+    .proof-item { padding: 14px 12px; }
+    .proof-v { font-size: 19px; }
+    section { padding: 42px 0; }
+    .card, .sponsor-card { padding: 18px 14px; box-shadow: 3px 3px 0 rgba(25, 23, 20, 0.08); }
+    .sponsor-card { box-shadow: 3px 3px 0 var(--pine); }
+    .ent-single { padding: 24px 18px; gap: 22px; box-shadow: 4px 4px 0 var(--vermilion); }
+    .ent-setup { font-size: 26px; }
+    .schematic-frame { height: 320px; }
+    th, td { padding: 9px 6px; font-size: 11.5px; }
   }
 </style>
 </head>
@@ -641,6 +675,7 @@
       <div class="card">
         <h3>Verified Test Results</h3>
         <p class="card-sub">Qwen3.8-27B (55.6 GB) on an 8 GB RTX 3070 (7.67 GiB VRAM) &middot; Single-user speed</p>
+        <div class="table-wrap">
         <table>
           <thead>
             <tr>
@@ -672,6 +707,7 @@
             </tr>
           </tbody>
         </table>
+        </div>
       </div>
 
       <div class="card">
