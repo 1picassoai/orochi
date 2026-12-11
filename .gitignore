@@ -1,0 +1,30 @@
+# STRICT IP PROTECTION — NEVER COMMIT PRIVATE CORE SOURCE OR WEIGHTS!
+*.cu
+*.cuh
+*.cpp
+*.cc
+*.c
+*.h
+*.hpp
+*.o
+*.so
+*.dylib
+*.dll
+*.ptx
+*.cubin
+*.slab
+*.host_slab
+*.bin
+*.safetensors
+*.pt
+*.pth
+build_*.py
+
+# Python & OS noise
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+*.log
+.env

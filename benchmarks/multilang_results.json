@@ -1,0 +1,20 @@
+{
+  "cpp20_gpu_page_pool": {
+    "score": "SCORE:7/8",
+    "tps": 20.43,
+    "tokens": 1084,
+    "thinking": false
+  },
+  "rust_dma_staging_ring": {
+    "score": "7/7 passed",
+    "tps": 20.49,
+    "tokens": 2336,
+    "thinking": true
+  },
+  "python_lru_cache": {
+    "score": "PY_PASS_8/8",
+    "tps": 20.44,
+    "tokens": 822,
+    "thinking": false
+  }
+}

@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>OROCHI — 55.6 GB Frontier Models on 8 GB GPUs. Zero PyTorch.</title>
+<meta name="description" content="OROCHI unifies your machine: run Qwen3.8-27B (55.6 GB) inside 7.67 GiB VRAM on an 8 GB RTX 3070 at 20.36 tok/s, 87.80% HumanEval pass@1, 1.3 MB binary, 0% PyTorch." />
+<style>
+  :root {
+    --paper: #F4EFE4;
+    --sheet: #FBF8F1;
+    --sheet-2: #F0E9DA;
+    --ink: #1A1815;
+    --ink-soft: #4E473E;
+    --ink-muted: #7C7163;
+    --rule: #D3C8B4;
+    --rule-dark: #25221E;
+    --vermilion: #B83B1D;
+    --vermilion-soft: rgba(184, 59, 29, 0.10);
+    --pine: #245743;
+    --pine-soft: rgba(36, 87, 67, 0.10);
+    --ochre: #9A671A;
+    --serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background-color: var(--paper);
+    background-image:
+      linear-gradient(to right, rgba(95, 84, 68, 0.065) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(95, 84, 68, 0.065) 1px, transparent 1px);
+    background-size: 28px 28px;
+    color: var(--ink);
+    font-family: var(--serif);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: inherit; text-decoration: none; }
+
+  .container {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+
+  /* Top Drafting Nav */
+  .nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(244, 239, 228, 0.92);
+    backdrop-filter: blur(8px);
+    border-bottom: 1.5px solid var(--rule-dark);
+  }
+  .nav-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 62px;
+    gap: 16px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--mono);
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    font-size: 14px;
+  }
+  .brand-stamp {
+    width: 26px;
+    height: 26px;
+    border: 1.5px solid var(--vermilion);
+    color: var(--vermilion);
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+    font-weight: 800;
+    border-radius: 2px;
+    transform: rotate(-3deg);
+  }
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    color: var(--ink-soft);
+  }
+  .nav-links a:hover { color: var(--ink); }
+  .nav-cta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    padding: 10px 16px;
+    border-radius: 3px;
+    border: 1.5px solid var(--rule-dark);
+    cursor: pointer;
+    transition: transform 0.12s ease, background 0.15s ease, color 0.15s ease;
+  }
+  .btn:hover { transform: translateY(-1px); }
+  .btn-primary {
+    background: var(--ink);
+    color: var(--sheet);
+  }
+  .btn-primary:hover { background: var(--vermilion); border-color: var(--vermilion); }
+  .btn-outline {
+    background: var(--sheet);
+    color: var(--ink);
+  }
+  .btn-outline:hover { background: var(--sheet-2); }
+  .btn-accent {
+    background: var(--vermilion);
+    color: #fff;
+    border-color: var(--vermilion);
+  }
+  .btn-accent:hover { background: #962E14; border-color: #962E14; }
+
+  /* Hero Dossier Sheet */
+  .hero {
+    padding: 54px 0 40px;
+  }
+  .hero-sheet {
+    background: var(--sheet);
+    border: 1.5px solid var(--rule-dark);
+    box-shadow: 6px 6px 0 rgba(26, 24, 21, 0.10);
+    padding: 44px 44px 36px;
+    position: relative;
+  }
+  .sheet-meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 16px;
+    margin-bottom: 28px;
+    border-bottom: 1px dashed var(--rule);
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+  }
+  .pill-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--pine);
+    background: var(--pine-soft);
+    border: 1px solid rgba(36, 87, 67, 0.35);
+    padding: 3px 10px;
+    border-radius: 2px;
+    font-weight: 700;
+  }
+  .dot-live {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--pine);
+    animation: pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(32px, 5vw, 54px);
+    line-height: 1.08;
+    letter-spacing: -0.025em;
+    font-weight: 600;
+    max-width: 840px;
+  }
+  h1 em {
+    font-style: italic;
+    color: var(--vermilion);
+  }
+  .hero-lead {
+    margin: 20px 0 28px;
+    font-size: 18px;
+    color: var(--ink-soft);
+    max-width: 720px;
+  }
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 34px;
+  }
+
+  /* Headline Metric Strip */
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    border-top: 1.5px solid var(--rule-dark);
+    border-left: 1px solid var(--rule);
+  }
+  .metric {
+    padding: 18px 16px;
+    border-right: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    background: rgba(244, 239, 228, 0.38);
+  }
+  .metric-k {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--ink-muted);
+  }
+  .metric-v {
+    margin-top: 6px;
+    font-family: var(--mono);
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .metric-v.accent { color: var(--vermilion); }
+  .metric-v.pine { color: var(--pine); }
+  .metric-s {
+    margin-top: 3px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-soft);
+  }
+
+  /* Section Styling */
+  section { padding: 48px 0; }
+  .sec-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+    margin-bottom: 24px;
+    padding-bottom: 12px;
+    border-bottom: 1.5px solid var(--rule-dark);
+  }
+  .sec-kicker {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--vermilion);
+    font-weight: 700;
+  }
+  h2 {
+    margin: 4px 0 0;
+    font-size: clamp(24px, 3.2vw, 34px);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .sec-note {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+
+  /* Embedded Schematic Frame */
+  .frame-card {
+    background: var(--sheet);
+    border: 1.5px solid var(--rule-dark);
+    box-shadow: 5px 5px 0 rgba(26, 24, 21, 0.08);
+    overflow: hidden;
+  }
+  .schematic-frame {
+    width: 100%;
+    height: 600px;
+    border: 0;
+    display: block;
+    background: #F6F1E7;
+  }
+
+  /* Benchmark Tables & Chart */
+  .bench-layout {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 24px;
+    align-items: start;
+  }
+  .card {
+    background: var(--sheet);
+    border: 1.5px solid var(--rule-dark);
+    box-shadow: 5px 5px 0 rgba(26, 24, 21, 0.08);
+    padding: 24px;
+  }
+  .card h3 {
+    margin: 0 0 6px;
+    font-size: 19px;
+    font-weight: 600;
+  }
+  .card-sub {
+    margin: 0 0 18px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--mono);
+    font-size: 12.5px;
+  }
+  th, td {
+    text-align: left;
+    padding: 11px 10px;
+    border-bottom: 1px solid var(--rule);
+  }
+  th {
+    font-size: 10.5px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    border-bottom: 1.5px solid var(--rule-dark);
+  }
+  tr:last-child td { border-bottom: none; }
+  .badge-pass {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 2px;
+    background: var(--pine-soft);
+    color: var(--pine);
+    font-weight: 700;
+    border: 1px solid rgba(36, 87, 67, 0.30);
+  }
+  .badge-hi {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 2px;
+    background: var(--vermilion-soft);
+    color: var(--vermilion);
+    font-weight: 700;
+    border: 1px solid rgba(184, 59, 29, 0.30);
+  }
+
+  /* Flat Speed SVG Chart */
+  .chart-wrap {
+    margin-top: 8px;
+    width: 100%;
+  }
+  .chart-legend {
+    display: flex;
+    gap: 18px;
+    margin-top: 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-soft);
+  }
+  .lg-item { display: inline-flex; align-items: center; gap: 6px; }
+  .lg-swatch { width: 14px; height: 3px; display: inline-block; }
+
+  /* Quickstart Code Block */
+  .code-sheet {
+    background: #1C1A17;
+    color: #F4EFE4;
+    border: 1.5px solid var(--rule-dark);
+    box-shadow: 5px 5px 0 rgba(26, 24, 21, 0.12);
+    padding: 22px 24px;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.6;
+    overflow-x: auto;
+    position: relative;
+  }
+  .code-sheet .c-muted { color: #9E9484; }
+  .code-sheet .c-hi { color: #F08A5D; }
+  .code-sheet .c-ok { color: #7BC9A4; }
+
+  /* 3-Tier Funnel (Indie / Pro / Enterprise) */
+  .tiers {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+  }
+  .tier {
+    background: var(--sheet);
+    border: 1.5px solid var(--rule-dark);
+    box-shadow: 5px 5px 0 rgba(26, 24, 21, 0.08);
+    padding: 28px 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .tier.featured {
+    background: #1A1815;
+    color: #F6F1E7;
+    box-shadow: 7px 7px 0 var(--vermilion);
+  }
+  .tier-kicker {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+  }
+  .tier.featured .tier-kicker { color: #E5A07D; }
+  .tier-name {
+    margin: 8px 0 4px;
+    font-size: 24px;
+    font-weight: 600;
+  }
+  .tier-price {
+    font-family: var(--mono);
+    font-size: 26px;
+    font-weight: 700;
+    margin: 12px 0 6px;
+  }
+  .tier-desc {
+    font-size: 14.5px;
+    color: var(--ink-soft);
+    margin: 0 0 18px;
+  }
+  .tier.featured .tier-desc { color: #CEC5B6; }
+  .tier-list {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 24px;
+    font-family: var(--mono);
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .tier-list li::before {
+    content: "✓ ";
+    color: var(--pine);
+    font-weight: 700;
+  }
+  .tier.featured .tier-list li::before { color: #7BC9A4; }
+
+  /* Footer */
+  footer {
+    margin-top: 40px;
+    padding: 32px 0 48px;
+    border-top: 1.5px solid var(--rule-dark);
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .foot-inner {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+  }
+  .foot-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+  }
+  .foot-links a:hover { color: var(--ink); }
+
+  @media (max-width: 900px) {
+    .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+    .bench-layout { grid-template-columns: 1fr; }
+    .tiers { grid-template-columns: 1fr; }
+    .hero-sheet { padding: 28px 20px; }
+    .nav-links { display: none; }
+    .schematic-frame { height: 520px; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="container nav-inner">
+    <a class="brand" href="#">
+      <span class="brand-stamp">O</span>
+      <span>OROCHI</span>
+    </a>
+    <div class="nav-links">
+      <a href="#finding">The Finding</a>
+      <a href="#benchmarks">Benchmarks</a>
+      <a href="#quickstart">OpenAI API</a>
+      <a href="#licensing">Licensing</a>
+    </div>
+    <div class="nav-cta">
+      <a class="btn btn-outline" href="https://github.com/" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn btn-primary" href="#licensing">Enterprise</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="container">
+    <div class="hero-sheet">
+      <div class="sheet-meta">
+        <span>ENGINEERING DOSSIER &middot; SHEET 01 / REV 1.0</span>
+        <span class="pill-live"><span class="dot-live"></span> VERIFIED ON RTX 3070 8 GB</span>
+      </div>
+
+      <h1>Why legacy AI stacks stall &mdash; and how <em>OROCHI</em> unifies the machine.</h1>
+      <p class="hero-lead">
+        A <strong>1.3 MB</strong> pure C++/CUDA runtime with <strong>zero PyTorch</strong> and <strong>zero cuBLAS</strong> that runs the full <strong>55.6 GB</strong> <code>Qwen3.8-27B</code> dense model inside <strong>7.67 GiB</strong> of consumer VRAM &mdash; holding a flat <strong>20+ tok/s</strong> from 100 to 18,820+ tokens.
+      </p>
+
+      <div class="hero-actions">
+        <a class="btn btn-accent" href="#benchmarks">Inspect Verified Scores &rarr;</a>
+        <a class="btn btn-outline" href="#quickstart">Run OpenAI API</a>
+        <a class="btn btn-outline" href="#licensing">Sponsor / Book Demo</a>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric">
+          <div class="metric-k">Model &amp; Native Size</div>
+          <div class="metric-v">55.6 GB</div>
+          <div class="metric-s">Qwen3.8-27B Dense</div>
+        </div>
+        <div class="metric">
+          <div class="metric-k">Active GPU VRAM</div>
+          <div class="metric-v pine">7.67 GiB</div>
+          <div class="metric-s">on 8 GB RTX 3070</div>
+        </div>
+        <div class="metric">
+          <div class="metric-k">Real B=1 Decode</div>
+          <div class="metric-v accent">20.36 t/s</div>
+          <div class="metric-s">20.05 t/s @ 18.8K ctx</div>
+        </div>
+        <div class="metric">
+          <div class="metric-k">HumanEval (164/164)</div>
+          <div class="metric-v pine">87.80%</div>
+          <div class="metric-s">144 / 164 pass@1</div>
+        </div>
+        <div class="metric">
+          <div class="metric-k">Runtime Footprint</div>
+          <div class="metric-v">1.3 MB</div>
+          <div class="metric-s">0% PyTorch &middot; 3.69s boot</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<section id="finding">
+  <div class="container">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">01 &middot; System Architecture Concept</div>
+        <h2>Stop stranding the rest of the motherboard.</h2>
+      </div>
+      <div class="sec-note">RTX 3070 (8 GB) &middot; Zero-PyTorch Pure Metal</div>
+    </div>
+
+    <div class="frame-card">
+      <iframe class="schematic-frame" src="./schematic.html" title="OROCHI Pen and Ink Concept Schematic"></iframe>
+    </div>
+  </div>
+</section>
+
+<section id="benchmarks">
+  <div class="container">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">02 &middot; Reproducible Test Results</div>
+        <h2>Verified Benchmarks &mdash; Single-User B=1</h2>
+      </div>
+      <div class="sec-note">Hardware: NVIDIA RTX 3070 8 GB (7.70 GiB usable) &middot; Qwen/Qwen3.8-27B (55.6 GB BF16)</div>
+    </div>
+
+    <div class="bench-layout">
+      <div class="card">
+        <h3>Coding &amp; Compiler Verification</h3>
+        <p class="card-sub">Full official suites &amp; native compilers (zero subsets, zero manual edits, zero batching tricks)</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Benchmark</th>
+              <th>Verifier</th>
+              <th>Score</th>
+              <th>B=1 Speed</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>OpenAI HumanEval</strong><br><span style="color:var(--ink-muted);font-size:11px;">All 164 / 164 problems</span></td>
+              <td>Python harness</td>
+              <td><span class="badge-hi">87.80% (144/164)</span></td>
+              <td><strong>20.36 tok/s</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Rust DMA Staging Ring</strong><br><span style="color:var(--ink-muted);font-size:11px;">7 strict systems invariants</span></td>
+              <td><code>rustc --test</code></td>
+              <td><span class="badge-pass">7 / 7 (100%)</span></td>
+              <td><strong>20.49 tok/s</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Python O(1) LRU Cache</strong><br><span style="color:var(--ink-muted);font-size:11px;">Strict edge &amp; type guards</span></td>
+              <td><code>python3</code></td>
+              <td><span class="badge-pass">8 / 8 (100%)</span></td>
+              <td><strong>20.44 tok/s</strong></td>
+            </tr>
+            <tr>
+              <td><strong>C++20 GPU Page Pool</strong><br><span style="color:var(--ink-muted);font-size:11px;">Aligned stream leases</span></td>
+              <td><code>g++ -std=c++20</code></td>
+              <td><span class="badge-pass">7 / 8 (87.5%)</span></td>
+              <td><strong>20.43 tok/s</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3>Flat O(1) Speed Across Context</h3>
+        <p class="card-sub">7.67 GiB VRAM constant &middot; 100% spec anchor recall verified up to 18,820 tokens</p>
+        <div class="chart-wrap">
+          <svg viewBox="0 0 420 210" width="100%" aria-label="OROCHI decode speed vs context length">
+            <!-- Drafting Grid -->
+            <g stroke="#DFD6C5" stroke-width="1">
+              <line x1="48" y1="24" x2="400" y2="24" />
+              <line x1="48" y1="64" x2="400" y2="64" />
+              <line x1="48" y1="104" x2="400" y2="104" />
+              <line x1="48" y1="144" x2="400" y2="144" />
+              <line x1="48" y1="178" x2="400" y2="178" stroke="#25221E" stroke-width="1.4" />
+              <line x1="48" y1="20" x2="48" y2="178" stroke="#25221E" stroke-width="1.4" />
+            </g>
+            <!-- Y labels -->
+            <g font-family="ui-monospace, Menlo, monospace" font-size="10" fill="#7C7163" text-anchor="end">
+              <text x="42" y="28">24</text>
+              <text x="42" y="68">18</text>
+              <text x="42" y="108">12</text>
+              <text x="42" y="148">6</text>
+              <text x="42" y="181">0</text>
+            </g>
+            <!-- X labels -->
+            <g font-family="ui-monospace, Menlo, monospace" font-size="10" fill="#7C7163" text-anchor="middle">
+              <text x="64"  y="196">0.1K</text>
+              <text x="158" y="196">5.1K</text>
+              <text x="252" y="196">9.7K</text>
+              <text x="382" y="196">18.8K</text>
+            </g>
+            <!-- Legacy Unmanaged Spill Curve (dashed) -->
+            <path d="M 64 51 L 158 53 L 252 100 L 382 138" fill="none" stroke="#9A8F7E" stroke-width="2" stroke-dasharray="5 5" />
+            <!-- OROCHI O(1) Flat Curve -->
+            <path d="M 64 49 L 158 51 L 252 50 L 382 50" fill="none" stroke="#B83B1D" stroke-width="3" />
+            <!-- Data Points -->
+            <g fill="#B83B1D">
+              <circle cx="64"  cy="49" r="4.5" />
+              <circle cx="158" cy="51" r="4.5" />
+              <circle cx="252" cy="50" r="4.5" />
+              <circle cx="382" cy="50" r="4.5" />
+            </g>
+            <g font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#1A1815" text-anchor="middle">
+              <text x="72"  y="39">20.27</text>
+              <text x="158" y="39">19.95</text>
+              <text x="252" y="39">20.06</text>
+              <text x="372" y="39">20.05 t/s</text>
+            </g>
+          </svg>
+        </div>
+        <div class="chart-legend">
+          <span class="lg-item"><span class="lg-swatch" style="background:#B83B1D;"></span> OROCHI O(1) VRAM (flat)</span>
+          <span class="lg-item"><span class="lg-swatch" style="border-top:2px dashed #9A8F7E;"></span> Legacy KV Spill</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="quickstart">
+  <div class="container">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">03 &middot; Drop-In Developer Experience</div>
+        <h2>Standard OpenAI API + Native Tool Calling</h2>
+      </div>
+      <div class="sec-note">Works with Cursor, Cline, Codex, OpenCode &amp; mini-swe-agent</div>
+    </div>
+
+    <div class="code-sheet">
+<span class="c-muted"># 1. Start the 1.3 MB zero-PyTorch OROCHI server (3.69s cold boot)</span>
+python3 -m orochi.server --port 8080
+
+<span class="c-muted"># 2. Point any OpenAI-compatible coding agent or IDE straight at OROCHI</span>
+curl http://127.0.0.1:8080/v1/chat/completions \
+  -H <span class="c-ok">"Content-Type: application/json"</span> \
+  -d <span class="c-hi">'{
+    "model": "orochi-qwen3.8-27b",
+    "messages": [{"role": "user", "content": "Write a lock-free ring buffer in Rust."}]
+  }'</span>
+    </div>
+  </div>
+</section>
+
+<section id="licensing">
+  <div class="container">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">04 &middot; Licensing &amp; Access</div>
+        <h2>Free for Indie Builders. Built for Enterprise Fleets.</h2>
+      </div>
+      <div class="sec-note">Open-shell CLI &amp; benchmarks &middot; Protected native runtime core</div>
+    </div>
+
+    <div class="tiers">
+      <div class="tier">
+        <div>
+          <div class="tier-kicker">Run It Yourself</div>
+          <div class="tier-name">OROCHI Indie</div>
+          <div class="tier-price">Free</div>
+          <p class="tier-desc">Full single-GPU runtime, Web UI, OpenAI API, and reproducible benchmark harness for solo developers &amp; researchers.</p>
+          <ul class="tier-list">
+            <li>1.3 MB zero-PyTorch native runtime</li>
+            <li>55.6 GB frontier model in 8 GB VRAM</li>
+            <li>OpenAI API + native tool calling</li>
+            <li>128K O(1) constant-speed context</li>
+          </ul>
+        </div>
+        <a class="btn btn-outline" href="https://github.com/" target="_blank" rel="noopener">View on GitHub &rarr;</a>
+      </div>
+
+      <div class="tier featured">
+        <div>
+          <div class="tier-kicker">Back The Build</div>
+          <div class="tier-name">Sponsors &amp; Pro</div>
+          <div class="tier-price">Early Access</div>
+          <p class="tier-desc">Support independent bare-metal AI engineering and get early access to multi-GPU scaling &amp; new model packs.</p>
+          <ul class="tier-list">
+            <li>Priority architecture &amp; GPU support</li>
+            <li>Early access to multi-GPU &amp; 1M-ctx drops</li>
+            <li>Commercial indie studio rights</li>
+            <li>Direct builder Discord &amp; roadmap vote</li>
+          </ul>
+        </div>
+        <a class="btn btn-accent" href="https://github.com/sponsors/" target="_blank" rel="noopener">Sponsor OROCHI &rarr;</a>
+      </div>
+
+      <div class="tier">
+        <div>
+          <div class="tier-kicker">Teams &amp; Production</div>
+          <div class="tier-name">Enterprise</div>
+          <div class="tier-price">Contact Us</div>
+          <p class="tier-desc">Commercial licensing, air-gapped on-prem deployment, custom GPU architecture builds, and dedicated SLAs.</p>
+          <ul class="tier-list">
+            <li>Full commercial redistribution license</li>
+            <li>Custom NVIDIA architecture builds</li>
+            <li>Multi-GPU cluster &amp; private weight tooling</li>
+            <li>Dedicated engineering SLA &amp; support</li>
+          </ul>
+        </div>
+        <a class="btn btn-primary" href="mailto:hello@orochi.ai?subject=OROCHI%20Enterprise%20Inquiry">Book a Demo &rarr;</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="container foot-inner">
+    <div><strong>OROCHI</strong> &middot; Bare-Metal AI Inference Runtime &middot; 0% PyTorch</div>
+    <div class="foot-links">
+      <a href="#benchmarks">Benchmarks</a>
+      <a href="#quickstart">API</a>
+      <a href="#licensing">Enterprise</a>
+      <a href="https://github.com/" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

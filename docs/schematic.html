@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>OROCHI — Pen &amp; Ink Concept Sheet</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #F6F1E7;
+    color: #22201D;
+    font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .sheet {
+    max-width: 960px;
+    margin: 18px auto;
+    padding: 28px 30px 24px;
+    background-color: #FBF8F1;
+    background-image:
+      linear-gradient(to right, rgba(120, 108, 90, 0.07) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(120, 108, 90, 0.07) 1px, transparent 1px);
+    background-size: 24px 24px;
+    border: 1.5px solid #D5CBB8;
+    box-shadow: 0 8px 28px rgba(42, 34, 22, 0.08);
+  }
+  .top-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1.5px solid #2A2723;
+  }
+  .kicker {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #7D6E5D;
+  }
+  h1 {
+    margin: 4px 0 0;
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: #1B1917;
+  }
+  .subtitle {
+    font-style: italic;
+    font-size: 14px;
+    color: #5E554B;
+    margin-top: 3px;
+  }
+  .btn {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    letter-spacing: 0.05em;
+    padding: 6px 12px;
+    background: transparent;
+    color: #2A2723;
+    border: 1px solid #8C7F6E;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .btn:hover { background: #EFE8D9; }
+  .svg-wrap { margin-top: 16px; width: 100%; overflow-x: auto; }
+  .foot {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px dashed #BDB19E;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    color: #6B5F52;
+  }
+  .hand-font { font-family: "Bradley Hand", "Segoe Print", "Chalkboard SE", Georgia, serif; }
+  .mono-font { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .serif-font { font-family: Georgia, "Iowan Old Style", serif; }
+
+  @keyframes inkFlow  { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
+  @keyframes inkCrawl { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
+  @keyframes stampPulse { 0%, 100% { opacity: 0.92; } 50% { opacity: 0.55; } }
+  .flow-fast { stroke-dasharray: 6 12; animation: inkFlow 0.72s linear infinite; }
+  .flow-med  { stroke-dasharray: 6 12; animation: inkFlow 1.15s linear infinite; }
+  .flow-slow { stroke-dasharray: 4 14; animation: inkCrawl 3.6s linear infinite; }
+  .stamp     { animation: stampPulse 1.5s ease-in-out infinite; }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+  <div class="top-bar">
+    <div>
+      <div class="kicker">DWG NO. OROCHI-01 &nbsp;&middot;&nbsp; CONCEPT PLATE &nbsp;&middot;&nbsp; 55 GB MODEL / 8 GB GPU</div>
+      <h1>Why Legacy AI Stacks Stall &mdash; and How OROCHI Unifies the Machine</h1>
+      <div class="subtitle">Turning an everyday GPU, CPU, and system memory into one coordinated engine &mdash; with zero PyTorch.</div>
+    </div>
+    <button class="btn" id="pauseBtn">Pause Ink</button>
+  </div>
+
+  <div class="svg-wrap">
+    <svg viewBox="0 0 920 420" width="100%" height="auto" role="img" aria-label="Pen and ink sketch comparing Legacy GPU-Only, Standard Paging, and OROCHI">
+      <defs>
+        <filter id="penWobble" x="-2%" y="-2%" width="104%" height="104%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="7" result="noise"/>
+          <feDisplacementMap in="SourceGraphic" in2="noise" scale="1.4" xChannelSelector="R" yChannelSelector="G"/>
+        </filter>
+        <filter id="warmGlow" x="-20%" y="-20%" width="140%" height="140%">
+          <feGaussianBlur stdDeviation="2.1" result="blur"/>
+          <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+        <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <line x1="0" y1="0" x2="0" y2="7" stroke="#A69B8A" stroke-width="0.9" stroke-opacity="0.45"/>
+        </pattern>
+        <marker id="arrInk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <path d="M 1 2 L 8 5 L 1 8" fill="none" stroke="#26231F" stroke-width="1.6" stroke-linecap="round"/>
+        </marker>
+        <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <path d="M 1 2 L 8 5 L 1 8" fill="none" stroke="#B93829" stroke-width="1.7" stroke-linecap="round"/>
+        </marker>
+        <marker id="arrGold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <path d="M 1 2 L 8 5 L 1 8" fill="none" stroke="#B07219" stroke-width="1.7" stroke-linecap="round"/>
+        </marker>
+        <marker id="arrSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <path d="M 1 2 L 8 5 L 1 8" fill="none" stroke="#2D5A7B" stroke-width="1.7" stroke-linecap="round"/>
+        </marker>
+      </defs>
+
+      <line x1="278" y1="14" x2="278" y2="404" stroke="#CFC4B2" stroke-width="1" stroke-dasharray="4 5"/>
+      <line x1="560" y1="14" x2="560" y2="404" stroke="#CFC4B2" stroke-width="1" stroke-dasharray="4 5"/>
+
+      <!-- PLATE I: LEGACY GPU-ONLY -->
+      <g>
+        <text x="18" y="28" class="mono-font" font-size="10.5" fill="#7D6E5D" letter-spacing="1.2">PLATE I</text>
+        <text x="18" y="47" class="serif-font" font-size="16" font-weight="600" fill="#1F1D1A">Legacy Stacks</text>
+        <text x="18" y="62" class="serif-font" font-style="italic" font-size="11.5" fill="#6E6357">Everything forced onto one GPU</text>
+
+        <g filter="url(#penWobble)">
+          <rect x="38" y="86" width="198" height="40" rx="3" fill="#FFFDF8" stroke="#26231F" stroke-width="1.4"/>
+        </g>
+        <text x="137" y="104" text-anchor="middle" class="serif-font" font-size="12.5" font-weight="600" fill="#1F1D1A">55 GB Frontier Model</text>
+        <text x="137" y="119" text-anchor="middle" class="mono-font" font-size="10" fill="#6E6357">+ heavy Python / PyTorch stack</text>
+
+        <path d="M 137 126 L 137 184" stroke="#D8C8B4" stroke-width="2.2" fill="none"/>
+        <path class="anim flow-fast" d="M 137 126 L 137 176" stroke="#B93829" stroke-width="2.2" fill="none" filter="url(#warmGlow)"/>
+
+        <g class="stamp" transform="translate(137, 174) rotate(-6)">
+          <rect x="-46" y="-12" width="92" height="23" rx="2" fill="#FBF8F1" stroke="#B93829" stroke-width="1.6"/>
+          <text x="0" y="4" text-anchor="middle" class="mono-font" font-size="11" font-weight="700" fill="#B93829" letter-spacing="1">OUT OF VRAM</text>
+        </g>
+
+        <g filter="url(#penWobble)">
+          <rect x="48" y="206" width="178" height="54" rx="3" fill="url(#hatch)" stroke="#B93829" stroke-width="1.4" stroke-dasharray="5 3"/>
+        </g>
+        <text x="137" y="229" text-anchor="middle" class="serif-font" font-size="13" font-weight="600" fill="#1F1D1A">8 GB Consumer GPU</text>
+        <text x="137" y="246" text-anchor="middle" class="mono-font" font-size="10.5" fill="#B93829">Won't even load</text>
+
+        <g filter="url(#penWobble)" opacity="0.65">
+          <rect x="48" y="288" width="82" height="42" rx="2" fill="url(#hatch)" stroke="#7D7265" stroke-width="1.1"/>
+          <rect x="144" y="288" width="82" height="42" rx="2" fill="url(#hatch)" stroke="#7D7265" stroke-width="1.1"/>
+        </g>
+        <text x="89" y="307" text-anchor="middle" class="mono-font" font-size="10.5" fill="#6E6357">CPU</text>
+        <text x="89" y="322" text-anchor="middle" class="hand-font" font-size="11" fill="#8C7F6E">sitting idle</text>
+        <text x="185" y="307" text-anchor="middle" class="mono-font" font-size="10.5" fill="#6E6357">System RAM</text>
+        <text x="185" y="322" text-anchor="middle" class="hand-font" font-size="11" fill="#8C7F6E">unused</text>
+
+        <text x="137" y="384" text-anchor="middle" class="hand-font" font-size="13.5" fill="#B93829">"Go buy an 80 GB card."</text>
+      </g>
+
+      <!-- PLATE II: STANDARD PAGING -->
+      <g>
+        <text x="298" y="28" class="mono-font" font-size="10.5" fill="#7D6E5D" letter-spacing="1.2">PLATE II</text>
+        <text x="298" y="47" class="serif-font" font-size="16" font-weight="600" fill="#1F1D1A">Naive Offloading</text>
+        <text x="298" y="62" class="serif-font" font-style="italic" font-size="11.5" fill="#6E6357">Shuttling pages across one cable</text>
+
+        <g filter="url(#penWobble)">
+          <rect x="320" y="86" width="198" height="40" rx="3" fill="#FFFDF8" stroke="#26231F" stroke-width="1.4"/>
+        </g>
+        <text x="419" y="104" text-anchor="middle" class="serif-font" font-size="12.5" font-weight="600" fill="#1F1D1A">System Memory</text>
+        <text x="419" y="119" text-anchor="middle" class="mono-font" font-size="10" fill="#6E6357">Full model parked in RAM</text>
+
+        <path d="M 419 126 L 419 204" stroke="#D8C8B4" stroke-width="2.4" fill="none" marker-end="url(#arrGold)"/>
+        <path class="anim flow-slow" d="M 419 126 L 419 200" stroke="#B07219" stroke-width="2.3" fill="none" filter="url(#warmGlow)"/>
+        <line x1="425" y1="164" x2="444" y2="156" stroke="#8C7F6E" stroke-width="1"/>
+        <text x="448" y="155" class="hand-font" font-size="12" fill="#9A6012">narrow PCIe</text>
+        <text x="448" y="169" class="hand-font" font-size="11.5" fill="#9A6012">choke point</text>
+
+        <g filter="url(#penWobble)">
+          <rect x="330" y="206" width="178" height="54" rx="3" fill="#FFFDF8" stroke="#B07219" stroke-width="1.4"/>
+        </g>
+        <text x="419" y="229" text-anchor="middle" class="serif-font" font-size="13" font-weight="600" fill="#1F1D1A">8 GB Consumer GPU</text>
+        <text x="419" y="246" text-anchor="middle" class="mono-font" font-size="10.5" fill="#9A6012">Waiting on transfers</text>
+
+        <g filter="url(#penWobble)" opacity="0.65">
+          <rect x="348" y="288" width="142" height="42" rx="2" fill="url(#hatch)" stroke="#7D7265" stroke-width="1.1"/>
+        </g>
+        <text x="419" y="307" text-anchor="middle" class="mono-font" font-size="10.5" fill="#6E6357">Rest of Machine</text>
+        <text x="419" y="322" text-anchor="middle" class="hand-font" font-size="11" fill="#8C7F6E">watching the cable crawl</text>
+
+        <text x="419" y="384" text-anchor="middle" class="hand-font" font-size="13.5" fill="#9A6012">"Too slow to actually use."</text>
+      </g>
+
+      <!-- PLATE III: OROCHI -->
+      <g>
+        <text x="580" y="28" class="mono-font" font-size="10.5" fill="#B93829" font-weight="700" letter-spacing="1.2">PLATE III &mdash; OROCHI</text>
+        <text x="580" y="47" class="serif-font" font-size="17" font-weight="700" fill="#1B1917">Software-Defined UMA</text>
+        <text x="580" y="62" class="serif-font" font-style="italic" font-size="11.5" fill="#5E554B">Bare-metal native engine &middot; Zero PyTorch</text>
+
+        <!-- Slim Top Bar -->
+        <g filter="url(#penWobble)">
+          <rect x="592" y="82" width="298" height="32" rx="3" fill="#FFFDF8" stroke="#1F1D1A" stroke-width="1.6"/>
+        </g>
+        <text x="741" y="102" text-anchor="middle" class="mono-font" font-size="11" font-weight="700" fill="#1F1D1A">OROCHI Core &mdash; Unified Hardware Scheduler</text>
+
+        <!-- 3 Parallel Pen Traces -->
+        <path d="M 644 114 L 644 152" stroke="#CBD5E1" stroke-width="2" fill="none" marker-end="url(#arrSlate)"/>
+        <path class="anim flow-fast" d="M 644 114 L 644 148" stroke="#2D5A7B" stroke-width="2.3" fill="none" filter="url(#warmGlow)"/>
+
+        <path d="M 741 114 L 741 158" stroke="#E5D5B8" stroke-width="2" fill="none" marker-end="url(#arrGold)"/>
+        <path class="anim flow-med" d="M 741 114 L 741 154" stroke="#B07219" stroke-width="2.2" fill="none" filter="url(#warmGlow)"/>
+
+        <path d="M 838 114 L 838 152" stroke="#E5C8C2" stroke-width="2" fill="none" marker-end="url(#arrRed)"/>
+        <path class="anim flow-fast" d="M 838 114 L 838 148" stroke="#B93829" stroke-width="2.3" fill="none" filter="url(#warmGlow)"/>
+
+        <!-- Slim GPU Die -->
+        <g filter="url(#penWobble)">
+          <rect x="586" y="154" width="116" height="92" rx="3" fill="#FFFDF8" stroke="#2D5A7B" stroke-width="1.7"/>
+          <line x1="580" y1="172" x2="586" y2="172" stroke="#2D5A7B" stroke-width="1.2"/>
+          <line x1="580" y1="190" x2="586" y2="190" stroke="#2D5A7B" stroke-width="1.2"/>
+          <line x1="580" y1="208" x2="586" y2="208" stroke="#2D5A7B" stroke-width="1.2"/>
+          <line x1="580" y1="226" x2="586" y2="226" stroke="#2D5A7B" stroke-width="1.2"/>
+        </g>
+        <text x="644" y="175" text-anchor="middle" class="serif-font" font-size="13" font-weight="700" fill="#2D5A7B">8 GB GPU</text>
+        <line x1="598" y1="183" x2="690" y2="183" stroke="#C8D3DC" stroke-width="1"/>
+        <text x="644" y="201" text-anchor="middle" class="mono-font" font-size="10" fill="#26231F">Hot Compute</text>
+        <text x="644" y="217" text-anchor="middle" class="mono-font" font-size="9.5" fill="#5E554B">Resident Core</text>
+        <text x="644" y="235" text-anchor="middle" class="hand-font" font-size="10.5" fill="#2D5A7B">full speed</text>
+
+        <!-- Slim Overlapped Bridge -->
+        <g filter="url(#penWobble)">
+          <rect x="716" y="162" width="50" height="76" rx="3" fill="#FBF5E8" stroke="#B07219" stroke-width="1.4" stroke-dasharray="3 2"/>
+        </g>
+        <text x="741" y="191" text-anchor="middle" class="mono-font" font-size="9.5" font-weight="700" fill="#9A6012">ASYNC</text>
+        <text x="741" y="205" text-anchor="middle" class="mono-font" font-size="9.5" font-weight="700" fill="#9A6012">LINK</text>
+        <text x="741" y="224" text-anchor="middle" class="hand-font" font-size="9.5" fill="#9A6012">hidden</text>
+
+        <!-- Slim CPU + System RAM Die -->
+        <g filter="url(#penWobble)">
+          <rect x="780" y="154" width="116" height="92" rx="3" fill="#FFFDF8" stroke="#B93829" stroke-width="1.7"/>
+          <line x1="896" y1="172" x2="902" y2="172" stroke="#B93829" stroke-width="1.2"/>
+          <line x1="896" y1="190" x2="902" y2="190" stroke="#B93829" stroke-width="1.2"/>
+          <line x1="896" y1="208" x2="902" y2="208" stroke="#B93829" stroke-width="1.2"/>
+          <line x1="896" y1="226" x2="902" y2="226" stroke="#B93829" stroke-width="1.2"/>
+        </g>
+        <text x="838" y="175" text-anchor="middle" class="serif-font" font-size="13" font-weight="700" fill="#B93829">CPU + RAM</text>
+        <line x1="792" y1="183" x2="884" y2="183" stroke="#E5C8C2" stroke-width="1"/>
+        <text x="838" y="201" text-anchor="middle" class="mono-font" font-size="10" fill="#26231F">Co-Processor</text>
+        <text x="838" y="217" text-anchor="middle" class="mono-font" font-size="9.5" fill="#5E554B">Runs in Parallel</text>
+        <text x="838" y="235" text-anchor="middle" class="hand-font" font-size="10.5" fill="#B93829">no idle silicon</text>
+
+        <!-- Converging Thin Traces -->
+        <path d="M 644 246 L 644 282 L 741 282 L 741 304" stroke="#CBD5E1" stroke-width="2" fill="none"/>
+        <path class="anim flow-fast" d="M 644 246 L 644 282 L 741 282 L 741 302" stroke="#2D5A7B" stroke-width="2.2" fill="none" filter="url(#warmGlow)"/>
+
+        <path d="M 838 246 L 838 282 L 741 282" stroke="#E5C8C2" stroke-width="2" fill="none"/>
+        <path class="anim flow-fast" d="M 838 246 L 838 282 L 741 282" stroke="#B93829" stroke-width="2.2" fill="none" filter="url(#warmGlow)"/>
+
+        <path d="M 741 238 L 741 304" stroke="#E5D5B8" stroke-width="2" fill="none" marker-end="url(#arrInk)"/>
+        <path class="anim flow-med" d="M 741 238 L 741 300" stroke="#B07219" stroke-width="2" fill="none" filter="url(#warmGlow)"/>
+
+        <!-- Slim Output Bar -->
+        <g filter="url(#penWobble)">
+          <rect x="616" y="308" width="250" height="40" rx="3" fill="#FFFDF8" stroke="#1F1D1A" stroke-width="1.6"/>
+        </g>
+        <text x="741" y="326" text-anchor="middle" class="serif-font" font-size="13" font-weight="700" fill="#1B1917">Unified Machine Output</text>
+        <text x="741" y="341" text-anchor="middle" class="mono-font" font-size="10" fill="#5E554B">55 GB model running live inside 8 GB VRAM</text>
+
+        <text x="741" y="384" text-anchor="middle" class="hand-font" font-size="13.5" fill="#1B1917">"Every chip on the board pulls its weight."</text>
+      </g>
+    </svg>
+  </div>
+
+  <div class="foot">
+    <span>OROCHI &mdash; SOFTWARE-DEFINED UNIFIED MEMORY ARCHITECTURE FOR CONSUMER HARDWARE</span>
+    <span>SHEET 1 OF 1</span>
+  </div>
+</div>
+
+<script>
+  let paused = false;
+  document.getElementById('pauseBtn').addEventListener('click', (e) => {
+    paused = !paused;
+    document.querySelectorAll('.anim, .stamp').forEach(el => {
+      el.style.animationPlayState = paused ? 'paused' : 'running';
+    });
+    e.target.textContent = paused ? 'Resume Ink' : 'Pause Ink';
+  });
+</script>
+</body>
+</html>
