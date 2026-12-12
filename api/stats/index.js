@@ -44,12 +44,17 @@ module.exports = async function (context, req) {
   await client.createTable().catch(() => {});
 
   const rows = [];
+  let filteredOwner = 0;
   const iter = client.listEntities({
     queryOptions: { filter: `PartitionKey ge '${startDay}'` },
   });
   for await (const e of iter) {
     const t = Date.parse(e.ts || "");
     if (!Number.isNaN(t) && t >= cutoffMs) {
+      if (e.ip_hash === "7070b3c459bb819f" || (e.country === "GB" && String(e.city || "").toLowerCase() === "ipswich")) {
+        filteredOwner++;
+        continue;
+      }
       rows.push(e);
     }
   }
@@ -101,7 +106,7 @@ module.exports = async function (context, req) {
       if (r.device === "mobile") byDevice.mobile++; else byDevice.desktop++;
       const hr = (r.ts || "").slice(0, 13) + ":00Z";
       byHour.set(hr, (byHour.get(hr) || 0) + 1);
-    } else if (ev === "scroll_50") {
+    } else if (ev === "scroll_50" || ev === "human_active") {
       scrolledUniques.add(iph);
       cObj.scrolled.add(iph);
       mObj.scrolled.add(iph);
@@ -229,6 +234,7 @@ module.exports = async function (context, req) {
         click_benchmarks: clickBench,
         click_csv: clickCsv,
         model_requests_count: model_requests.length,
+        filtered_owner: filteredOwner,
         devices: byDevice,
       },
       countries,

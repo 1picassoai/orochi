@@ -146,6 +146,7 @@ async function unlock(e) {
   const ok = await loadStats();
   if (ok) {
     sessionStorage.setItem("orochi_admin_key", adminKey);
+    try { localStorage.setItem("orochi_ignore_me", "1"); } catch (_) {}
     document.getElementById("gate").style.display = "none";
     document.getElementById("dash").style.display = "block";
   }
@@ -193,7 +194,7 @@ async function loadStats() {
 function render(d) {
   const t = d.totals;
   document.getElementById("meta-ts").textContent =
-    `Window: last ${d.hours}h · Updated: ${d.generated_at} · Desktop: ${t.devices.desktop} / Mobile: ${t.devices.mobile}`;
+    `Window: last ${d.hours}h · Updated: ${d.generated_at} · Desktop: ${t.devices.desktop} / Mobile: ${t.devices.mobile} · Filtered self/Ipswich: ${t.filtered_owner || 0} (datacenter & headless bots dropped at edge)`;
 
   document.getElementById("kpis").innerHTML = [
     ["Unique Visitors", t.uniques, "pine"],

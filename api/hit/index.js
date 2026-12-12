@@ -20,8 +20,16 @@ function hashIp(ip) {
 }
 
 function isBotUa(ua) {
-  return /bot|crawl|spider|headless|curl|wget|python-requests|slurp|facebookexternalhit|twitterbot|linkedinbot|whatsapp|preview/i.test(
-    ua || ""
+  if (!ua || ua.length < 18) return true;
+  return /bot|crawl|spider|headless|playwright|puppeteer|selenium|phantom|lighthouse|curl|wget|python|go-http|axios|node-fetch|okhttp|slurp|facebook|twitter|adsbot|mediapartners|bingpreview|applebot|bytespider|gptbot|claudebot|ahrefs|semrush|mj12|datadog|pingdom|uptime|linkedinbot|whatsapp|preview|scraper/i.test(
+    ua
+  );
+}
+
+function isDatacenterIsp(isp, org) {
+  const s = `${isp || ""} ${org || ""}`;
+  return /amazon|aws|google cloud|google llc|microsoft azure|microsoft corp|digitalocean|hetzner|ovh|linode|akamai|vultr|alibaba|tencent|oracle cloud|cloudflare|fastly|choopa|datacamp|m247|leaseweb|scaleway|contabo|upcloud|fly\.io|render|vercel|heroku/i.test(
+    s
   );
 }
 
@@ -29,7 +37,7 @@ async function resolveGeo(ip, req) {
   // Check edge country header first if present
   const hdrCc = (req.headers["x-azure-fd-country"] || req.headers["cf-ipcountry"] || "").toUpperCase();
   if (!ip || ip === "127.0.0.1" || ip === "::1") {
-    return { country: hdrCc || "XX", country_name: "Unknown", city: "" };
+    return { country: hdrCc || "XX", country_name: "Unknown", city: "", is_dc: false };
   }
   const cached = GEO_CACHE.get(ip);
   if (cached && Date.now() - cached.at < 86400_000) {
@@ -38,17 +46,20 @@ async function resolveGeo(ip, req) {
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 1600);
-    const r = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}?fields=success,country_code,country,city`, {
+    const r = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}?fields=success,country_code,country,city,connection`, {
       signal: ctrl.signal,
     });
     clearTimeout(t);
     if (r.ok) {
       const j = await r.json();
       if (j && j.success && j.country_code) {
+        const isp = j.connection && j.connection.isp ? j.connection.isp : "";
+        const org = j.connection && j.connection.org ? j.connection.org : "";
         const geo = {
           country: String(j.country_code).slice(0, 4).toUpperCase(),
           country_name: String(j.country || "").slice(0, 48),
           city: String(j.city || "").slice(0, 48),
+          is_dc: isDatacenterIsp(isp, org),
         };
         if (GEO_CACHE.size > 4000) GEO_CACHE.clear();
         GEO_CACHE.set(ip, { at: Date.now(), geo });
@@ -56,7 +67,7 @@ async function resolveGeo(ip, req) {
       }
     }
   } catch (_) {}
-  return { country: hdrCc || "XX", country_name: hdrCc || "Unknown", city: "" };
+  return { country: hdrCc || "XX", country_name: hdrCc || "Unknown", city: "", is_dc: false };
 }
 
 function cleanStr(v, maxLen = 80) {
@@ -94,7 +105,16 @@ module.exports = async function (context, req) {
 
   const ip = getClientIp(req);
   const ipHash = hashIp(ip || "unknown");
+  // Never store founder's own IP or datacenter/cloud click-bots!
+  if (ipHash === "7070b3c459bb819f") {
+    context.res = { status: 204 };
+    return;
+  }
   const geo = await resolveGeo(ip, req);
+  if (geo.is_dc || (geo.country === "GB" && String(geo.city || "").toLowerCase() === "ipswich")) {
+    context.res = { status: 204 };
+    return;
+  }
 
   const now = new Date();
   const day = now.toISOString().slice(0, 10);

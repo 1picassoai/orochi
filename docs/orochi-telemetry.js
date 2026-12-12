@@ -1,4 +1,10 @@
 (function () {
+  try {
+    if (localStorage.getItem("orochi_ignore_me") === "1") return;
+    if (navigator.webdriver) return;
+    if (window.outerWidth === 0 && window.outerHeight === 0) return;
+  } catch (_) {}
+
   var q = new URLSearchParams(window.location.search);
   var src = q.get("utm_source") || "";
   var cmp = q.get("utm_campaign") || "";
@@ -31,8 +37,22 @@
     } catch (_) {}
   }
   send("pageview");
+
+  // Verified human signal: real pointer/touch/key interaction OR >=3s active dwell
+  var humanSent = false;
+  function markHuman() {
+    if (humanSent) return;
+    humanSent = true;
+    send("human_active");
+  }
+  window.addEventListener("pointermove", markHuman, { once: true, passive: true });
+  window.addEventListener("touchstart", markHuman, { once: true, passive: true });
+  window.addEventListener("keydown", markHuman, { once: true, passive: true });
+  setTimeout(function () { if (!document.hidden) markHuman(); }, 3000);
+
   var scrolled = false;
   window.addEventListener("scroll", function () {
+    markHuman();
     if (scrolled) return;
     var h = document.documentElement.scrollHeight - window.innerHeight;
     if (h > 200 && window.scrollY / h >= 0.48) {
@@ -41,6 +61,7 @@
     }
   }, { passive: true });
   document.addEventListener("click", function (e) {
+    markHuman();
     var a = e.target && e.target.closest ? e.target.closest("a") : null;
     if (!a) return;
     var href = (a.getAttribute("href") || "").toLowerCase();
