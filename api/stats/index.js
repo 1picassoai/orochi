@@ -172,6 +172,26 @@ module.exports = async function (context, req) {
       visitor: r.ip_hash,
     }));
 
+  // Also load community Model & Hardware requests from OrochiRequests table
+  const model_requests = [];
+  try {
+    const reqClient = TableClient.fromConnectionString(conn, "OrochiRequests");
+    await reqClient.createTable().catch(() => {});
+    for await (const e of reqClient.listEntities()) {
+      model_requests.push({
+        ts: e.ts || "",
+        model_name: e.model_name || "",
+        hf_url: e.hf_url || "",
+        gpu_specs: e.gpu_specs || "",
+        system_specs: e.system_specs || "",
+        contact: e.contact || "",
+        use_case: e.use_case || "",
+        country: e.country || "",
+      });
+    }
+    model_requests.sort((a, b) => (b.ts > a.ts ? 1 : -1));
+  } catch (_) {}
+
   context.res = {
     status: 200,
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
@@ -187,6 +207,7 @@ module.exports = async function (context, req) {
         click_sponsor: clickSponsor,
         click_teams: clickTeams,
         click_models: clickModels,
+        model_requests_count: model_requests.length,
         devices: byDevice,
       },
       countries,
@@ -195,6 +216,7 @@ module.exports = async function (context, req) {
       pages,
       timeline,
       recent,
+      model_requests: model_requests.slice(0, 100),
     }),
   };
 };

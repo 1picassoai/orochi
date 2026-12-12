@@ -6,81 +6,80 @@
 
   <h1>OROCHI &nbsp;大蛇</h1>
 
-  <p><strong>Run 55.6 GB full dense frontier AI models (not MoE) on standard 8 GB GPUs at 20+ tok/s.</strong></p>
+  <p><strong>Run 27.8B full-dense models (55.6 GB native BF16 &mdash; not MoE) on standard 8 GB GPUs at 26.6 tok/s.</strong></p>
 
   <p>
-    A bare-metal 1.3 MB C++/CUDA runtime that unifies your GPU, CPU, and system RAM &mdash; eliminating PyTorch overhead and holding flat single-user speed across long context.
+    A bare-metal 1.4 MB C++/CUDA + AVX2 runtime combining custom mixed-precision compression with Dual-Brain GPU + CPU RAM co-execution &mdash; zero PyTorch, zero speculative draft models, and a 32K lossless 2-tier KV cache.
   </p>
 
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Indie%20Free%20%2F%20Teams-B8351A?style=flat-square" alt="License" /></a>
-    <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/badge/release-v1.0.0-191714?style=flat-square" alt="Release" /></a>
+    <img src="https://img.shields.io/badge/status-Pre--Release-191714?style=flat-square" alt="Pre-Release" />
     <img src="https://img.shields.io/badge/VRAM-7.67%20%2F%208%20GB-215440?style=flat-square" alt="VRAM" />
-    <img src="https://img.shields.io/badge/speed-20.4%20tok%2Fs%20flat-B8351A?style=flat-square" alt="Speed" />
-    <img src="https://img.shields.io/badge/HumanEval-87.8%25%20(144%2F164)-215440?style=flat-square" alt="HumanEval" />
+    <img src="https://img.shields.io/badge/speed-26.6%20tok%2Fs%20B%3D1-B8351A?style=flat-square" alt="Speed" />
+    <img src="https://img.shields.io/badge/HumanEval-89.02%25%20(146%2F164)-215440?style=flat-square" alt="HumanEval" />
   </p>
 
   <p>
     <a href="https://orochi.juvina.ai">Website</a> &middot;
-    <a href="https://orochi.juvina.ai/models.html">Models</a> &middot;
+    <a href="https://orochi.juvina.ai/models.html">Models &amp; 16/24 GB Roadmap</a> &middot;
     <a href="https://orochi.juvina.ai/benchmarks.html">164-Task Audit</a> &middot;
-    <a href="#quick-start">Quick Start</a> &middot;
     <a href="https://github.com/sponsors/1picassoai">Sponsor</a> &middot;
     <a href="https://orochi.juvina.ai/#teams">Teams Setup</a>
   </p>
 
-  <p>
-    <a href="https://github.com/sponsors/1picassoai"><img src="https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors" /></a>
-    <a href="https://orochi.juvina.ai"><img src="https://img.shields.io/badge/Live-orochi.juvina.ai-191714?style=flat-square" alt="Website" /></a>
-  </p>
-
   <br />
   <a href="https://orochi.juvina.ai">
-    <img src="./assets/orochi-architecture.gif" alt="OROCHI — Why Legacy AI Stacks Stall vs Unified Machine" width="100%" />
+    <img src="./assets/orochi-architecture.gif" alt="OROCHI — Why Legacy AI Stacks Stall vs Dual-Brain Machine" width="100%" />
   </a>
 </div>
 
 ---
 
-## Why OROCHI Exists
+## Honest Architecture Disclosure
 
-Legacy AI stacks treat the GPU as an isolated island and burn gigabytes of VRAM on framework overhead. The moment a frontier dense model exceeds 8 GB, your system stalls at 1–3 tok/s or crashes with OOM — while your CPU cores and 32 GB of system RAM sit idle.
+OROCHI does **not** run uncompressed `55.6 GB` BF16 weights inside `8 GB` VRAM (hardware bandwidth forbids it). Instead, OROCHI combines three bare-metal techniques:
 
-**OROCHI unifies the entire machine** into a single **1.3 MB** native runtime with zero PyTorch, zero cuBLAS, and a `3.7s` cold boot — keeping an **8 GB RTX 3070** continuously saturated at **20+ tok/s flat** even across long context.
+1. **Mixed-Precision Per-Architecture Compression (`55.6 GB` → `7.67 GiB` VRAM):** Hadamard-rotated (`FWHT32`) `4.25-bit` + exact BF16 outliers on attention and sensitive projections, paired with structured `1.1–2.1 bit` vector quantization on dense MLP layers — decoded on-the-fly in fused C++/CUDA kernels (`1.4 MB` binary, zero PyTorch, zero cuBLAS).
+2. **Dual-Brain GPU + CPU RAM Co-Execution:** `11` full-attention projections (`409.7 MiB`) stream asynchronously over PCIe DMA overlapped behind GPU compute, while `5` full-attention projections execute in parallel on 6 AVX2 CPU cores directly out of system RAM (`cos = 1.000000` vs GPU).
+3. **32K Lossless 2-Tier KV Cache:** `5,120` hot tokens pinned in GPU VRAM + `27,648` lossless overflow tokens in CPU RAM attended in parallel via AVX2 INT8 FlashDecoding (`100%` 3-needle recall verified to `9,806` tokens).
 
 ---
 
 ## Verified Benchmarks
 
-Every number below is measured live on a single consumer **8 GB RTX 3070** (`7.70 GiB` usable VRAM) at real single-user (`B=1`) decode — zero batching tricks, zero subsets.
+Every number below is measured live on a single consumer **8 GB RTX 3070** (`7.701 GiB` usable VRAM) + 6-core Ryzen CPU at real single-user (`B=1`) greedy decode (`temperature = 0`, zero batching, zero speculative draft models).
 
-| Model | Native Size | Active VRAM | Real `B=1` Speed | Verified Coding Score | Status |
+| Model | Native BF16 | Target / Active VRAM | Real `B=1` Speed | Verified Coding Score | Status |
 | :--- | :---: | :---: | :---: | :--- | :---: |
-| **Qwen3.8-27B** *(Alibaba · Hybrid Full Dense · 128K ctx)* | `55.6 GB` | **`7.67 / 8 GB`** | **`20.36 tok/s`** | **`87.80%`** Full HumanEval (`144/164`) · Rust `7/7` · Python `8/8` · C++20 `7/8` | **Verified Live** |
-| **Google Gemma 4 31B** *(Full Dense · 256K ctx)* | `62.0 GB` | `8 GB GPU` | `20+ tok/s` *(target)* | Scheduled next | Up Next |
+| **Qwen3.8-27B** *(27.8B Full Dense · Mixed Pack · 32K 2-Tier KV)* | `55.6 GB` | **`7.67 / 8 GB`** | **`26.57 tok/s`** *(peak `27.30`)* | **`89.02%`** Official HumanEval (`146/164`) · 3-Needle Recall `3/3` @ `9.8K` | **Verified Live** |
+| **Google Gemma 4 31B** *(Full Dense · 16 GB Expansion Wave)* | `62.0 GB` | `12–16 GB GPU` | Pending audit | Scheduled next | Up Next |
 
-> Full raw 164-task CSV/JSON ledgers and reproducible harnesses live in [`/benchmarks`](./benchmarks/) and interactively at **[orochi.juvina.ai/benchmarks.html](https://orochi.juvina.ai/benchmarks.html)**.
+> Full raw 164-task CSV/JSON ledgers (including all 18 failures) and reproducible harnesses live in [`/benchmarks`](./benchmarks/) and interactively at **[orochi.juvina.ai/benchmarks.html](https://orochi.juvina.ai/benchmarks.html)**.
 
-### Flat Speed Across Long Context
+### Measured Throughput Across 32K 2-Tier KV
 
-| Context Length | Active VRAM | Live `B=1` Speed | Spec Recall |
+| Context Length | Active VRAM | Live `B=1` Speed | KV Tier |
 | :---: | :---: | :---: | :---: |
-| `100` tokens | `7.67 GiB` | **`20.27 tok/s`** | `100%` |
-| `5,092` tokens | `7.67 GiB` | **`19.95 tok/s`** | `100%` |
-| `9,668` tokens | `7.67 GiB` | **`20.06 tok/s`** | `100%` |
-| `18,820` tokens | `7.67 GiB` | **`20.05 tok/s`** | `100%` |
+| `64` tokens | `7.67 GiB` | **`27.30 tok/s`** | GPU VRAM hot tier |
+| `2,048` tokens | `7.67 GiB` | **`24.71 tok/s`** | GPU VRAM hot tier |
+| `5,120` tokens | `7.67 GiB` | **`17.71 tok/s`** | GPU + CPU Tier-2 transition |
+| `8,192` tokens | `7.67 GiB` | **`15.66 tok/s`** | GPU + CPU Tier-2 lossless |
+
+### Hardware Sizing Envelope (`16 GB` & `24 GB` Testing Coming Next)
+
+- **8 GB GPU:** Up to `~56 GB` native BF16 (`24B–27B` full-dense, mixed `~2.2 bpw` avg)
+- **12–16 GB GPU (upcoming):** `60–110 GB` native BF16 (`31B–50B`, or `27B` at higher-precision `~4.25-bit`)
+- **24 GB GPU (upcoming):** Up to `~145 GB` native BF16 (`70B–72B` full-dense)
 
 ---
 
-## Quick Start
+## Pre-Release API & Access
 
-Drop OROCHI straight into **Cursor, Cline, Codex, Aider**, or any OpenAI-compatible coding agent in 2 commands:
+This repository hosts the public OpenAI-compatible HTTP wrapper, open benchmark harnesses, and raw 164-task audit CSVs. Compiled native runtime binaries (`.so`) and calibrated model packs are currently pre-release (early access via Sponsors / Teams).
 
 ```bash
-# 1. Start the local OpenAI-compatible OROCHI server
-python3 -m orochi.server --port 8080
-
-# 2. Query any coding agent or script locally
+# Query any local OROCHI endpoint from Cursor, Cline, Codex, or curl:
 curl http://127.0.0.1:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
@@ -91,7 +90,9 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 ---
 
-## Indie Developers & Commercial Teams
+## Community-First: Indie Developers & Small/Medium Businesses
 
-- **Indie Developers & Researchers:** Free for solo local use. Back independent GPU/multi-architecture builds on **[GitHub Sponsors](https://github.com/sponsors/1picassoai)**.
-- **OROCHI for Teams (`£2,500` one-time setup + `£49 / seat / month`):** Private workstation or air-gapped on-prem/cluster deployment, commercial team license, custom GPU architecture builds, and direct engineering support. Visit **[orochi.juvina.ai/#teams](https://orochi.juvina.ai/#teams)** or email `hello@orochi.ai`.
+- **Free for Indie Devs, Students & SMBs:** Run verified frontier AI locally on the 8 GB–24 GB GPUs you already own — zero monthly API tolls, zero upfront paywall.
+- **Request Your Model & Hardware:** Submit your Hugging Face model card and GPU specs at **[orochi.juvina.ai/models.html#request-model](https://orochi.juvina.ai/models.html#request-model)** — we prioritize new model packs and GPU targets directly by community demand.
+- **Support the Mission:** Back bare-metal multi-GPU Vulkan testing (NVIDIA, AMD, Intel) and new model packs on **[GitHub Sponsors](https://github.com/sponsors/1picassoai)**.
+- **Custom Air-Gapped Setup or Partnerships:** Email **[vinn.joseph@Juvina.onmicrosoft.com](mailto:vinn.joseph@Juvina.onmicrosoft.com)**.

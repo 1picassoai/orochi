@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>OROCHI 大蛇 — Supported Models &amp; Benchmarks</title>
 <link rel="icon" type="image/png" href="./favicon.png" />
-<meta name="description" content="Explore frontier full dense models running on standard 8 GB GPUs via OROCHI. Model-agnostic bare-metal inference starting with Qwen3.8-27B and Gemma 4 31B." />
+<meta name="description" content="Explore full-dense frontier models compiled for consumer 8 GB, 16 GB, and 24 GB GPUs via OROCHI mixed-precision bare-metal runtime." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700;800&family=Yuji+Boku&display=swap" rel="stylesheet" />
@@ -256,15 +256,64 @@
     color: #F4EFE4;
     border: 1.5px solid var(--vermilion);
     box-shadow: 6px 6px 0 var(--vermilion);
-    padding: 28px 30px;
+    padding: 30px 32px;
+  }
+  .request-band h2 { margin: 0 0 8px; font-size: 24px; color: #FBF8F1; }
+  .request-band .req-lead { margin: 0 0 20px; font-size: 14.5px; color: #C9BFAF; max-width: 720px; line-height: 1.55; }
+  .req-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .req-field { display: flex; flex-direction: column; gap: 6px; }
+  .req-field.full { grid-column: 1 / -1; }
+  .req-field label {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #D8CBB8;
+  }
+  .req-field input,
+  .req-field textarea {
+    background: #24201B;
+    color: #FBF8F1;
+    border: 1px solid #4A4238;
+    border-radius: 3px;
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.15s ease;
+  }
+  .req-field input:focus,
+  .req-field textarea:focus { border-color: var(--vermilion); }
+  .req-field textarea { min-height: 70px; resize: vertical; font-family: inherit; }
+  .req-actions {
+    grid-column: 1 / -1;
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 20px;
+    gap: 14px;
+    margin-top: 6px;
   }
-  .request-band h2 { margin: 0 0 6px; font-size: 22px; color: #FBF8F1; }
-  .request-band p { margin: 0; font-size: 14.5px; color: #C9BFAF; max-width: 600px; }
+  .req-note { font-family: var(--mono); font-size: 11.5px; color: #A89C8B; }
+  .req-note a { color: #F4EFE4; text-decoration: underline; }
+  .req-msg {
+    grid-column: 1 / -1;
+    display: none;
+    padding: 13px 16px;
+    border-radius: 3px;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .req-msg.ok { display: block; background: #142B1E; border: 1.5px solid #2E8B57; color: #DDF7E6; }
+  .req-msg.err { display: block; background: #361714; border: 1.5px solid #D94E3B; color: #FDE4DF; }
+  @media (max-width: 720px) {
+    .req-form { grid-template-columns: 1fr; }
+  }
 
   footer {
     padding: 32px 0 44px;
@@ -308,7 +357,7 @@
     </div>
     <div class="nav-cta">
       <a class="btn btn-outline" href="./index.html">&larr; Home</a>
-      <a class="btn btn-accent" href="./index.html#teams">Book Setup</a>
+      <a class="btn btn-accent" href="#request-model">Request Model</a>
     </div>
   </div>
 </nav>
@@ -316,15 +365,21 @@
 <header class="page-head">
   <div class="container">
     <div class="sheet">
-      <div class="kicker">Model Catalog &middot; 100% Architecture-Agnostic</div>
+      <div class="kicker">Model Catalog &middot; Per-Architecture Verified Packs</div>
       <h1>Frontier Models Verified on <span class="orochi-word">OROCHI</span></h1>
       <p class="lead">
-        OROCHI is a bare-metal runtime &mdash; not a single-model hack. Every model below targets standard consumer <strong>8 GB GPUs</strong> with flat single-user throughput and verified coding benchmarks.
+        OROCHI compiles native BF16 full-dense checkpoints into custom mixed-precision packs (<code>4.25-bit</code> Hadamard + BF16 outliers on sensitive layers, structured <code>1.1–2.1 bit</code> VQ on dense MLPs) paired with Dual-Brain GPU + CPU RAM co-execution. Every model is calibrated and openly audited before certification.
       </p>
+      <div style="margin-top:16px;padding:14px 16px;border:1.5px solid var(--vermilion);background:#FBF4EC;border-radius:3px;">
+        <div style="font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--vermilion);margin-bottom:4px;">The OROCHI Moat &middot; Up to 60 GB Models on a Single 8 GB GPU</div>
+        <div style="font-size:14px;color:var(--ink);line-height:1.5;">
+          Standard local engines cap 8 GB GPUs at tiny <code>7B&ndash;12B</code> models. OROCHI's hardware envelope (<code>~7&times;</code> custom compression + Dual-Brain RAM, <code>0.0 MiB</code> PCIe weight streaming): <strong>8 GB GPU</strong> &rarr; up to <strong><code>~60 GB</code> native BF16</strong> (<code>27B</code> dense &amp; <code>35B</code> MoE) &middot; <strong>12&ndash;16 GB GPU</strong> &rarr; up to <code>110 GB</code> (<code>31B&ndash;50B</code> dense) &middot; <strong>24 GB GPU</strong> &rarr; up to <code>150 GB</code> (<code>70B+</code>). Submit any Hugging Face model under 60 GB below and we'll prioritize it by demand.
+        </div>
+      </div>
       <div class="filter-bar" role="group" aria-label="Filter models">
-        <button class="filter-btn active" onclick="filterModels('all', this)">All Models (2)</button>
+        <button class="filter-btn active" onclick="filterModels('all', this)">All Models (3)</button>
         <button class="filter-btn" onclick="filterModels('verified', this)">Verified Live (1)</button>
-        <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (1)</button>
+        <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (2)</button>
       </div>
     </div>
   </div>
@@ -345,12 +400,12 @@
             <span class="pill pill-live">Verified Live</span>
           </div>
           <p class="model-desc">
-            Flagship 27B full dense coding &amp; reasoning model (55.6 GB BF16). Verified end-to-end on a single 8 GB RTX 3070 with native thinking mode, OpenAI tool-calling, and flat long-context speed.
+            Flagship <code>27.8B</code> full-dense coding &amp; reasoning model (<code>55.6 GB</code> native BF16 compiled to <code>7.67 GiB</code> mixed-precision VRAM + Dual-Brain CPU/RAM co-execution). Verified end-to-end on a single 8 GB RTX 3070 with native thinking mode, OpenAI tool-calling, and 32K lossless 2-tier KV cache.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
-              <div class="spec-k">Native Size</div>
-              <div class="spec-v">55.6 GB (BF16)</div>
+              <div class="spec-k">Native Checkpoint</div>
+              <div class="spec-v">55.6 GB BF16 &rarr; Mixed</div>
             </div>
             <div class="spec-cell">
               <div class="spec-k">Active VRAM</div>
@@ -358,21 +413,59 @@
             </div>
             <div class="spec-cell">
               <div class="spec-k">Real B=1 Speed</div>
-              <div class="spec-v vermilion">20.36 tok/s</div>
+              <div class="spec-v vermilion">26.57 tok/s</div>
             </div>
             <div class="spec-cell">
               <div class="spec-k">Verified Quality</div>
-              <div class="spec-v pine">87.8% HumanEval</div>
+              <div class="spec-v pine">89.02% HumanEval</div>
             </div>
           </div>
         </div>
         <div class="model-foot">
-          <span>Rust 7/7 &middot; Python 8/8 &middot; C++20 7/8 &middot; 128K ctx</span>
+          <span>146/164 HumanEval &middot; 32K lossless 2-tier KV &middot; Zero PyTorch</span>
           <a href="./benchmarks.html?model=qwen" style="color:var(--vermilion);font-weight:700;">164-Task CSV &rarr;</a>
         </div>
       </article>
 
-      <!-- 2. Google Gemma 4 31B -->
+      <!-- 2. Qwen3.5-35B-A3B (MoE DeltaNet) -->
+      <article class="model-card" data-status="queued">
+        <div>
+          <div class="model-top">
+            <div>
+              <div class="model-family">Alibaba / Qwen &middot; Hybrid DeltaNet MoE</div>
+              <h2 class="model-name">Qwen3.5-35B-A3B</h2>
+            </div>
+            <span class="pill pill-next">Up Next &middot; 8 GB</span>
+          </div>
+          <p class="model-desc">
+            Frontier <code>35B</code> Sparse Mixture-of-Experts model with only <strong><code>3B</code> active parameters per token</strong> on the exact same Qwen3.5 DeltaNet backbone. Built for ultra-fast local coding and agent workflows on everyday <strong>8 GB GPUs</strong> via Vulkan Compute.
+          </p>
+          <div class="spec-grid">
+            <div class="spec-cell">
+              <div class="spec-k">Architecture</div>
+              <div class="spec-v">35B MoE (3B Active)</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-k">Target Hardware</div>
+              <div class="spec-v pine">8 GB GPU (Vulkan)</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-k">Attention Backbone</div>
+              <div class="spec-v vermilion">30 DeltaNet + 10 Full</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-k">Status</div>
+              <div class="spec-v">In Progress</div>
+            </div>
+          </div>
+        </div>
+        <div class="model-foot">
+          <span>Qwen Family v1 &middot; Pure Vulkan Compute</span>
+          <a href="https://huggingface.co/Qwen/Qwen3.5-35B-A3B" target="_blank" rel="noopener" style="color:var(--vermilion);font-weight:700;">Model Card &rarr;</a>
+        </div>
+      </article>
+
+      <!-- 3. Google Gemma 4 31B -->
       <article class="model-card" data-status="queued">
         <div>
           <div class="model-top">
@@ -383,20 +476,20 @@
             <span class="pill pill-next">Up Next</span>
           </div>
           <p class="model-desc">
-            Google DeepMind's 31B full dense reasoning &amp; algorithmic coding powerhouse (62 GB BF16, 256K context). Scheduled next for bare-metal 8 GB GPU verification.
+            Google DeepMind's 31B full-dense reasoning &amp; algorithmic coding model (<code>62.0 GB</code> native BF16). Scheduled for our upcoming <strong>12&ndash;16 GB GPU</strong> bare-metal verification wave so weights retain higher precision without aggressive sub-2-bit compression.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
-              <div class="spec-k">Native Size</div>
-              <div class="spec-v">62.0 GB (BF16)</div>
+              <div class="spec-k">Native Checkpoint</div>
+              <div class="spec-v">62.0 GB BF16</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Target VRAM</div>
-              <div class="spec-v pine">8 GB GPU</div>
+              <div class="spec-k">Target Hardware</div>
+              <div class="spec-v pine">12&ndash;16 GB GPU</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Target B=1 Speed</div>
-              <div class="spec-v vermilion">20+ tok/s</div>
+              <div class="spec-k">Speed &amp; Quality</div>
+              <div class="spec-v">Pending audit</div>
             </div>
             <div class="spec-cell">
               <div class="spec-k">Status</div>
@@ -405,19 +498,50 @@
           </div>
         </div>
         <div class="model-foot">
-          <span>Google DeepMind &middot; 256K ctx</span>
+          <span>Google DeepMind &middot; 16 GB Expansion Wave</span>
           <span>Apache 2.0</span>
         </div>
       </article>
 
     </div>
 
-    <div class="request-band">
-      <div>
-        <h2>Need a Custom Model Pack for Your Team?</h2>
-        <p>We compile bare-metal OROCHI packs for proprietary fine-tunes, internal coding models, and multi-GPU air-gapped clusters.</p>
-      </div>
-      <a class="btn btn-accent" href="mailto:hello@orochi.ai?subject=OROCHI%20Custom%20Model%20Pack">Request Custom Pack &rarr;</a>
+    <div class="request-band" id="request-model">
+      <h2>Request a Model &amp; Hardware Setup</h2>
+      <p class="req-lead">
+        Built for small &amp; medium businesses, indie devs, and local builders. Tell us which Hugging Face model you want to run and the exact GPU/hardware you own &mdash; we prioritize new packs and hardware targets directly by community demand.
+      </p>
+      <form class="req-form" id="modelRequestForm" onsubmit="submitModelRequest(event)">
+        <div class="req-field">
+          <label for="req-model-name">Model Name *</label>
+          <input id="req-model-name" name="model_name" type="text" required placeholder="e.g. Qwen3.5-35B-A3B or DeepSeek-R1-Distill-32B" />
+        </div>
+        <div class="req-field">
+          <label for="req-hf-url">Hugging Face Model Card URL *</label>
+          <input id="req-hf-url" name="hf_url" type="url" required placeholder="https://huggingface.co/Qwen/Qwen3.5-35B-A3B" />
+        </div>
+        <div class="req-field">
+          <label for="req-gpu">Your GPU &amp; VRAM *</label>
+          <input id="req-gpu" name="gpu_specs" type="text" required placeholder="e.g. RTX 3070 8 GB, RX 7800 XT 16 GB, RTX 4060 8 GB" />
+        </div>
+        <div class="req-field">
+          <label for="req-sys">System RAM / CPU / OS</label>
+          <input id="req-sys" name="system_specs" type="text" placeholder="e.g. 32 GB DDR4, Ryzen 7 5800X, Ubuntu / Windows 11" />
+        </div>
+        <div class="req-field">
+          <label for="req-contact">Email or X Handle (optional &mdash; to notify you)</label>
+          <input id="req-contact" name="contact" type="text" placeholder="you@company.com or @yourhandle" />
+        </div>
+        <div class="req-field">
+          <label for="req-use">What are you building? (optional)</label>
+          <input id="req-use" name="use_case" type="text" placeholder="e.g. Local coding agent, private SMB document AI" />
+        </div>
+        <input type="text" name="website" tabindex="-1" autocomplete="off" style="display:none;" aria-hidden="true" />
+        <div class="req-actions">
+          <span class="req-note">Direct inquiries: <a href="mailto:vinn.joseph@Juvina.onmicrosoft.com">vinn.joseph@Juvina.onmicrosoft.com</a></span>
+          <button class="btn btn-accent" type="submit" id="reqSubmitBtn">Submit Model &amp; Hardware Request &rarr;</button>
+        </div>
+        <div class="req-msg" id="reqMsg" role="status" aria-live="polite"></div>
+      </form>
     </div>
   </div>
 </main>
@@ -433,7 +557,7 @@
       <a href="./index.html#physics">The Physics</a>
       <a href="./index.html#indie">Indie Devs</a>
       <a href="./index.html#teams">Teams</a>
-      <a href="mailto:hello@orochi.ai">Contact</a>
+      <a href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">GitHub</a>
     </div>
   </div>
 </footer>
@@ -442,9 +566,54 @@
 function filterModels(status, btn) {
   document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
-  document.querySelectorAll('.model-card').forEach(card => {
-    card.style.display = (status === 'all' || card.dataset.status === status) ? 'flex' : 'none';
+  document.querySelectorAll('#model-grid .model-card').forEach(card => {
+    const show = (status === 'all') || (card.dataset.status === status);
+    card.style.display = show ? 'flex' : 'none';
   });
+}
+
+async function submitModelRequest(ev) {
+  ev.preventDefault();
+  const form = ev.target;
+  const btn = document.getElementById('reqSubmitBtn');
+  const msg = document.getElementById('reqMsg');
+  msg.className = 'req-msg';
+  msg.textContent = '';
+
+  const payload = {
+    model_name: form.model_name.value.trim(),
+    hf_url: form.hf_url.value.trim(),
+    gpu_specs: form.gpu_specs.value.trim(),
+    system_specs: form.system_specs.value.trim(),
+    contact: form.contact.value.trim(),
+    use_case: form.use_case.value.trim(),
+    website: form.website.value.trim(),
+  };
+
+  btn.disabled = true;
+  btn.textContent = 'Submitting...';
+  try {
+    const r = await fetch('/api/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (r.ok && data.ok) {
+      msg.className = 'req-msg ok';
+      msg.textContent = data.message || 'Leave it with us — we prioritize models & hardware by community demand and will work to get your setup running.';
+      form.reset();
+    } else {
+      msg.className = 'req-msg err';
+      msg.textContent = data.error || 'Could not submit right now. Please check your Hugging Face link or email vinn.joseph@Juvina.onmicrosoft.com directly.';
+    }
+  } catch (_) {
+    msg.className = 'req-msg err';
+    msg.textContent = 'Network error — please try again or email vinn.joseph@Juvina.onmicrosoft.com directly.';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Submit Model & Hardware Request →';
+  }
 }
 </script>
 <script src="./orochi-telemetry.js" defer></script>

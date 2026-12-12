@@ -2,18 +2,18 @@ OROCHI COMMUNITY & COMMERCIAL LICENSE (v1.0)
 
 Copyright (c) 2026 OROCHI Project. All rights reserved.
 
-1. Open-Shell Components (Python CLI, Server, Web UI, Benchmark Harnesses, Docs):
+1. Open-Shell Components (CLI, Server, Web UI, Benchmark Harnesses, Docs):
    You may view, modify, and self-host the open-shell components in this repository
-   for personal, academic, evaluation, and indie developer use free of charge.
+   for personal, academic, indie developer, and small/medium business use free of charge.
 
-2. Native Runtime Binary (liborochi / libjitengine):
+2. Native Runtime Binary (liborochi / orochi-vk):
    Precompiled native runtime binaries distributed via official OROCHI releases are
-   licensed free of charge for individual indie developers, students, and non-commercial
-   research on single-user workstations.
+   licensed free of charge for individual developers, students, researchers, and
+   small & medium businesses running private local workstations.
 
-3. Commercial / Team / Enterprise Use:
-   Production team deployment, commercial redistribution, SaaS hosting, or enterprise
-   cluster usage requires a commercial license. Contact hello@orochi.ai.
+3. OEM Redistribution & Managed SaaS Hosting:
+   Commercial redistribution, OEM bundling, or managed multi-tenant SaaS hosting
+   requires written permission. Contact vinn.joseph@Juvina.onmicrosoft.com.
 
 4. No Reverse Engineering of Proprietary Binaries:
    You may not disassemble, decompile, or reverse-engineer proprietary native runtime

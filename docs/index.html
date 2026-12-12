@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>OROCHI 大蛇 — Frontier AI on the Hardware You Already Own</title>
 <link rel="icon" type="image/png" href="./favicon.png" />
-<meta name="description" content="Run 55.6 GB full dense frontier AI models (not MoE) on standard 8 GB GPUs at 20+ tok/s. Zero PyTorch. Built for indie developers and enterprise teams." />
-<meta property="og:title" content="OROCHI 大蛇 — Full Dense 55.6 GB AI on 8 GB GPUs" />
-<meta property="og:description" content="Run full dense frontier models (not MoE) at 20.4 tok/s on standard 8 GB GPUs. 87.8% HumanEval. Zero PyTorch. 1.3 MB bare-metal runtime." />
+<meta name="description" content="Run 27.8B full-dense models (55.6 GB native BF16) on standard 8 GB GPUs at 26.6 tok/s via OROCHI mixed-precision bare-metal C++/CUDA + CPU RAM co-execution. 89.02% HumanEval. Zero PyTorch." />
+<meta property="og:title" content="OROCHI 大蛇 — 27.8B Full-Dense AI on 8 GB GPUs (26.6 tok/s)" />
+<meta property="og:description" content="55.6 GB native BF16 Qwen3.8-27B compiled to 7.67 GB mixed-precision VRAM + Dual-Brain CPU/RAM co-execution. 26.57 tok/s B=1. 89.02% (146/164) HumanEval. Zero PyTorch." />
 <meta property="og:image" content="https://orochi.juvina.ai/assets/orochi-burn-llm.gif" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:image" content="https://orochi.juvina.ai/assets/orochi-burn-llm.gif" />
@@ -629,8 +629,8 @@
       <a href="#teams">Teams</a>
     </div>
     <div class="nav-cta">
-      <a class="btn btn-outline" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">GitHub</a>
-      <a class="btn btn-accent" href="#teams">Book Setup</a>
+      <a class="btn btn-outline" href="./models.html#request-model">Request Model</a>
+      <a class="btn btn-accent" href="https://github.com/sponsors/1picassoai" target="_blank" rel="noopener">Sponsor</a>
     </div>
   </div>
 </nav>
@@ -652,7 +652,7 @@
 
       <h1 class="hero-tagline">Frontier AI on the hardware <em>you already own.</em></h1>
       <p class="hero-lead">
-        Legacy AI stacks strand your machine behind an artificial memory wall. OROCHI unifies your system to run massive <strong>55.6 GB full dense</strong> frontier models &mdash; not MoE shortcuts &mdash; smoothly on standard <strong>8 GB GPUs</strong> at <strong>20+ tok/s</strong>, private and free of bloated frameworks.
+        Legacy AI stacks strand your machine behind an artificial memory wall. OROCHI compiles <strong>55.6 GB native BF16 full-dense</strong> models (<code>27.8B</code> active params &mdash; not MoE) into custom mixed-precision bare-metal packs paired with <strong>Dual-Brain GPU + CPU RAM</strong> co-execution, running smoothly on standard <strong>8 GB GPUs</strong> at <strong>26.6 tok/s</strong> with zero PyTorch.
       </p>
 
       <div class="hero-actions">
@@ -663,24 +663,24 @@
 
       <div class="proof-strip">
         <div class="proof-item">
-          <div class="proof-k">Full Dense Size</div>
+          <div class="proof-k">Native Dense Model</div>
           <div class="proof-v">55.6 GB</div>
-          <div class="proof-s">Qwen3.8-27B Dense (Not MoE)</div>
+          <div class="proof-s">Qwen3.8-27B BF16 &rarr; Mixed Pack</div>
         </div>
         <div class="proof-item">
-          <div class="proof-k">GPU Memory</div>
+          <div class="proof-k">GPU + RAM Dual-Brain</div>
           <div class="proof-v pine">8 GB GPU</div>
-          <div class="proof-s">7.67 GiB active VRAM</div>
+          <div class="proof-s">7.67 GiB VRAM + DDR RAM</div>
         </div>
         <div class="proof-item">
-          <div class="proof-k">Live B=1 Speed</div>
-          <div class="proof-v vermilion">20.4 tok/s</div>
-          <div class="proof-s">Flat speed at long context</div>
+          <div class="proof-k">Mean B=1 Speed</div>
+          <div class="proof-v vermilion">26.6 tok/s</div>
+          <div class="proof-s">Peak 27.3 tok/s &middot; 32K 2-tier KV</div>
         </div>
         <div class="proof-item">
           <div class="proof-k">Verified Quality</div>
-          <div class="proof-v pine">87.8%</div>
-          <div class="proof-s">Full HumanEval (144/164)</div>
+          <div class="proof-v pine">89.02%</div>
+          <div class="proof-s">Full HumanEval (146/164)</div>
         </div>
       </div>
     </div>
@@ -706,7 +706,7 @@
         <div>
           <div class="pillar-num">03 &middot; COMMERCIAL</div>
           <div class="pillar-title">Teams</div>
-          <div class="pillar-sub">£2,500 setup &middot; £49 / seat / mo</div>
+          <div class="pillar-sub">Free for SMBs &middot; Zero Paywall</div>
         </div>
         <span class="pillar-arrow">&darr;</span>
       </a>
@@ -725,7 +725,7 @@
       <a class="btn btn-primary" href="./models.html">Explore More Models &rarr;</a>
     </div>
     <p class="sec-desc">
-      One bare-metal runtime across completely different model architectures &mdash; every number below measured live on a standard consumer <strong>8 GB RTX 3070</strong> at single-user (<code>B=1</code>) decode.
+      Per-architecture calibrated bare-metal packs (mixed-precision <code>4.25-bit</code> + BF16 outliers on attention/sensitive layers, <code>1.1&ndash;2.1 bit</code> VQ on dense MLPs + Dual-Brain CPU/RAM co-execution) &mdash; every live number below measured on a single consumer <strong>8 GB RTX 3070</strong> at single-user (<code>B=1</code>) decode.
     </p>
 
     <div class="card">
@@ -734,8 +734,8 @@
           <thead>
             <tr>
               <th>Model</th>
-              <th>Native Size</th>
-              <th>GPU VRAM</th>
+              <th>Native BF16</th>
+              <th>Target / Active VRAM</th>
               <th>Real Speed</th>
               <th>Verified Coding Score</th>
               <th>Status</th>
@@ -743,18 +743,18 @@
           </thead>
           <tbody>
             <tr>
-              <td><strong>Qwen3.8-27B</strong><br /><span style="font-size:11px;color:var(--ink-muted);">Alibaba &middot; Hybrid Full Dense &middot; 128K ctx</span></td>
+              <td><strong>Qwen3.8-27B</strong><br /><span style="font-size:11px;color:var(--ink-muted);">Alibaba &middot; 27.8B Full Dense &middot; 32K Lossless 2-Tier KV</span></td>
               <td>55.6 GB</td>
               <td><strong>7.67 / 8 GB</strong></td>
-              <td><strong style="color:var(--vermilion);">20.36 tok/s</strong></td>
-              <td><a href="./benchmarks.html" style="text-decoration:underline;"><span class="badge-hi">87.8% HumanEval</span></a> &middot; Rust 7/7</td>
+              <td><strong style="color:var(--vermilion);">26.57 tok/s</strong></td>
+              <td><a href="./benchmarks.html" style="text-decoration:underline;"><span class="badge-hi">89.02% HumanEval</span></a> &middot; 146/164</td>
               <td><span class="badge-pass">Verified Live</span></td>
             </tr>
             <tr>
-              <td><strong>Google Gemma 4 31B</strong><br /><span style="font-size:11px;color:var(--ink-muted);">Gemma 4 Full Dense &middot; 256K ctx</span></td>
+              <td><strong>Google Gemma 4 31B</strong><br /><span style="font-size:11px;color:var(--ink-muted);">Gemma 4 Full Dense &middot; 16 GB Expansion Wave</span></td>
               <td>62.0 GB</td>
-              <td><strong>8 GB GPU</strong></td>
-              <td>20+ tok/s <span style="font-size:10.5px;color:var(--ink-muted);">(target)</span></td>
+              <td><strong>12&ndash;16 GB GPU</strong></td>
+              <td>Pending audit</td>
               <td>Scheduled next</td>
               <td><span style="font-family:var(--mono);font-size:11px;color:var(--ink-muted);">Up Next</span></td>
             </tr>
@@ -762,8 +762,8 @@
         </table>
       </div>
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-top:18px;padding-top:16px;border-top:1px dashed var(--rule);">
-        <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);">Model-agnostic bare-metal C++/CUDA &middot; Zero PyTorch &middot; 1.3 MB engine</span>
-        <a class="btn btn-outline" href="./models.html">Explore More Models &rarr;</a>
+        <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);">Bare-metal C++/CUDA + AVX2 &middot; Zero PyTorch &middot; 1.4 MB runtime &middot; 16 GB &amp; 24 GB testing coming next</span>
+        <a class="btn btn-outline" href="./models.html">Explore Models &amp; 16/24 GB Roadmap &rarr;</a>
       </div>
     </div>
   </div>
@@ -779,7 +779,7 @@
       </div>
     </div>
     <p class="sec-desc">
-      Conventional stacks treat the GPU as an isolated island and leave the rest of the machine idle. OROCHI strips out gigabytes of legacy runtime overhead into a single <strong>1.3 MB</strong> native engine that keeps your GPU fed continuously &mdash; holding flat <strong>20+ tok/s</strong> speed even as context scales.
+      Conventional stacks treat the GPU as an isolated island and burn gigabytes of VRAM on framework overhead. OROCHI strips inference down to a <strong>1.4 MB</strong> C++/CUDA + AVX2 engine: custom mixed-precision compression shrinks the hot slab into <code>7.67 GiB</code> VRAM while pinned DDR RAM and 6 AVX2 CPU cores run parallel attention and lossless Tier-2 KV overflow.
     </p>
 
     <div class="frame-card">
@@ -789,7 +789,7 @@
     <div class="bench-grid">
       <div class="card">
         <h3>Verified Test Results</h3>
-        <p class="card-sub">Qwen3.8-27B (55.6 GB Full Dense) on an 8 GB RTX 3070 (7.67 GiB VRAM) &middot; Real B=1 speed</p>
+        <p class="card-sub">Qwen3.8-27B (55.6 GB BF16 &rarr; 7.67 GiB Mixed VRAM + Dual-Brain RAM) on 8 GB RTX 3070 &middot; Real B=1</p>
         <div class="table-wrap">
         <table>
           <thead>
@@ -802,23 +802,23 @@
           <tbody>
             <tr>
               <td><strong>OpenAI HumanEval</strong> (All 164/164)</td>
-              <td><span class="badge-hi">87.80% (144/164)</span></td>
-              <td><strong>20.36 tok/s</strong></td>
+              <td><span class="badge-hi">89.02% (146/164)</span></td>
+              <td><strong>26.57 tok/s</strong></td>
+            </tr>
+            <tr>
+              <td><strong>3-Needle Long Recall</strong> (<code>9,806</code> tok)</td>
+              <td><span class="badge-pass">3 / 3 (100%)</span></td>
+              <td><strong>32K Lossless KV</strong></td>
             </tr>
             <tr>
               <td><strong>Rust Systems Suite</strong> (<code>rustc --test</code>)</td>
               <td><span class="badge-pass">7 / 7 (100%)</span></td>
-              <td><strong>20.49 tok/s</strong></td>
+              <td><strong>20.49 tok/s</strong> <span style="font-size:10px;color:var(--ink-muted);">(v1)</span></td>
             </tr>
             <tr>
               <td><strong>Python Strict Suite</strong></td>
               <td><span class="badge-pass">8 / 8 (100%)</span></td>
-              <td><strong>20.44 tok/s</strong></td>
-            </tr>
-            <tr>
-              <td><strong>C++20 Systems Suite</strong> (<code>g++ -std=c++20</code>)</td>
-              <td><span class="badge-pass">7 / 8 (87.5%)</span></td>
-              <td><strong>20.43 tok/s</strong></td>
+              <td><strong>20.44 tok/s</strong> <span style="font-size:10px;color:var(--ink-muted);">(v1)</span></td>
             </tr>
           </tbody>
         </table>
@@ -830,48 +830,48 @@
       </div>
 
       <div class="card">
-        <h3>Flat Speed Across Long Context</h3>
-        <p class="card-sub">Constant 7.67 GiB VRAM &middot; 100% recall verified up to 18,820 tokens</p>
-        <svg viewBox="0 0 420 205" width="100%" aria-label="OROCHI flat throughput curve">
+        <h3>Measured Throughput Across 32K 2-Tier KV</h3>
+        <p class="card-sub">Constant 7.67 GiB VRAM &middot; 5,120 GPU hot slots + 27,648 lossless CPU RAM slots</p>
+        <svg viewBox="0 0 420 205" width="100%" aria-label="OROCHI measured throughput curve across context length">
           <g stroke="#DFD6C5" stroke-width="1">
             <line x1="46" y1="24" x2="398" y2="24" />
-            <line x1="46" y1="64" x2="398" y2="64" />
-            <line x1="46" y1="104" x2="398" y2="104" />
-            <line x1="46" y1="144" x2="398" y2="144" />
+            <line x1="46" y1="62" x2="398" y2="62" />
+            <line x1="46" y1="100" x2="398" y2="100" />
+            <line x1="46" y1="138" x2="398" y2="138" />
             <line x1="46" y1="176" x2="398" y2="176" stroke="#23201C" stroke-width="1.4" />
             <line x1="46" y1="20" x2="46" y2="176" stroke="#23201C" stroke-width="1.4" />
           </g>
           <g font-family="ui-monospace, Menlo, monospace" font-size="10" fill="#7A6F61" text-anchor="end">
-            <text x="40" y="28">24</text>
-            <text x="40" y="68">18</text>
-            <text x="40" y="108">12</text>
-            <text x="40" y="148">6</text>
+            <text x="40" y="28">32</text>
+            <text x="40" y="66">24</text>
+            <text x="40" y="104">16</text>
+            <text x="40" y="142">8</text>
             <text x="40" y="179">0</text>
           </g>
           <g font-family="ui-monospace, Menlo, monospace" font-size="10" fill="#7A6F61" text-anchor="middle">
             <text x="64"  y="194">0.1K</text>
-            <text x="158" y="194">5.1K</text>
-            <text x="252" y="194">9.7K</text>
-            <text x="380" y="194">18.8K</text>
+            <text x="158" y="194">2.0K</text>
+            <text x="252" y="194">5.1K</text>
+            <text x="380" y="194">8.2K</text>
           </g>
-          <path d="M 64 51 L 158 53 L 252 100 L 380 138" fill="none" stroke="#9A8F7E" stroke-width="2" stroke-dasharray="5 5" />
-          <path d="M 64 49 L 158 51 L 252 50 L 380 50" fill="none" stroke="#B8351A" stroke-width="3" />
+          <path d="M 64 162 L 158 164 L 252 167 L 380 170" fill="none" stroke="#9A8F7E" stroke-width="2" stroke-dasharray="5 5" />
+          <path d="M 64 46 L 158 59 L 252 92 L 380 102" fill="none" stroke="#B8351A" stroke-width="3" />
           <g fill="#B8351A">
-            <circle cx="64"  cy="49" r="4.5" />
-            <circle cx="158" cy="51" r="4.5" />
-            <circle cx="252" cy="50" r="4.5" />
-            <circle cx="380" cy="50" r="4.5" />
+            <circle cx="64"  cy="46" r="4.5" />
+            <circle cx="158" cy="59" r="4.5" />
+            <circle cx="252" cy="92" r="4.5" />
+            <circle cx="380" cy="102" r="4.5" />
           </g>
           <g font-family="ui-monospace, Menlo, monospace" font-size="10.5" font-weight="700" fill="#191714" text-anchor="middle">
-            <text x="72"  y="38">20.27</text>
-            <text x="158" y="38">19.95</text>
-            <text x="252" y="38">20.06</text>
-            <text x="368" y="38">20.05 t/s</text>
+            <text x="74"  y="35">27.30</text>
+            <text x="158" y="48">24.71</text>
+            <text x="252" y="81">17.71</text>
+            <text x="366" y="91">15.66 t/s</text>
           </g>
         </svg>
         <div style="display:flex;gap:18px;margin-top:8px;font-family:var(--mono);font-size:11px;color:var(--ink-soft);">
-          <span><strong style="color:var(--vermilion);">&mdash;</strong> OROCHI (flat speed)</span>
-          <span><strong style="color:#9A8F7E;">---</strong> Legacy stack stall</span>
+          <span><strong style="color:var(--vermilion);">&mdash;</strong> OROCHI Dual-Brain (32K lossless KV)</span>
+          <span><strong style="color:#9A8F7E;">---</strong> Naive PCIe paging (~2&ndash;3 t/s)</span>
         </div>
       </div>
     </div>
@@ -888,24 +888,22 @@
       </div>
     </div>
     <p class="sec-desc">
-      Own your intelligence locally without paying monthly API tolls or buying £3,000 GPUs. Drop OROCHI straight into Cursor, Cline, Codex, or your own scripts via our standard OpenAI API.
+      Run verified mixed-precision dense models locally on an 8 GB workstation without monthly API tolls. OROCHI exposes a standard OpenAI-compatible HTTP endpoint for Cursor, Cline, Codex, or custom scripts.
     </p>
 
     <div class="indie-grid">
       <div class="card">
-        <h3>Run Locally in 2 Commands</h3>
-        <p class="card-sub">1.3 MB native runtime &middot; 3.69s cold boot &middot; Drop-in OpenAI API</p>
+        <h3>OpenAI-Compatible Local Endpoint</h3>
+        <p class="card-sub">Pre-release preview &middot; 1.4 MB C++/CUDA + AVX2 runtime &middot; 4.2s cold boot</p>
         <div class="code-sheet">
-<span class="c-muted"># Start the local OROCHI server</span>
-python3 -m orochi.server --port 8080
-
-<span class="c-muted"># Connect any coding agent or IDE</span>
+<span class="c-muted"># Pre-release: runtime binary &amp; calibrated packs via GitHub / early access</span>
+<span class="c-muted"># Once installed, connect any OpenAI-compatible coding agent locally:</span>
 curl http://127.0.0.1:8080/v1/chat/completions \
   -H <span class="c-ok">"Content-Type: application/json"</span> \
   -d <span class="c-hi">'{"model":"orochi-qwen3.8-27b","messages":[{"role":"user","content":"Hello"}]}'</span>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:10px;">
-          <a class="btn btn-primary" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">Download on GitHub &rarr;</a>
+          <a class="btn btn-primary" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">View on GitHub &rarr;</a>
           <a class="btn btn-outline" href="./benchmarks.html">Full 164-Task Audit &amp; CSV &rarr;</a>
         </div>
       </div>
@@ -915,7 +913,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
           <div class="sec-kicker" style="color:var(--pine);">BACK INDEPENDENT SYSTEMS CRAFT</div>
           <h3 style="margin-top:6px;">Sponsor <span class="orochi-word">OROCHI</span></h3>
           <p style="font-size:14.5px;color:var(--ink-soft);margin:8px 0 18px;">
-            Help fund GPUs, multi-architecture builds, and the upcoming 1M-context &amp; multi-GPU releases.
+            Help fund 16 GB / 24 GB GPU hardware testing, higher-precision model packs, and our upcoming standalone Rust host runtime.
           </p>
           <ul class="check-list">
             <li>Early access to new GPU &amp; model packs</li>
@@ -929,44 +927,46 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   </div>
 </section>
 
-<!-- PILLAR 3: TEAMS (SINGLE CLEAR COMMERCIAL TIER) -->
+<!-- PILLAR 3: SMBs & COMMUNITY DEPLOYMENT (100% FREE & OPEN — NO PAYWALL) -->
 <section id="teams" class="enterprise-wrap">
   <div class="container">
     <div class="sec-head">
       <div>
-        <div class="sec-kicker">03 &middot; Engineering Teams &amp; Organizations</div>
-        <h2 style="color:#FBF8F1;">Private Frontier AI on Existing Hardware.</h2>
+        <div class="sec-kicker">03 &middot; Small Businesses, Indie Builders &amp; Local Teams</div>
+        <h2 style="color:#FBF8F1;">Giving Frontier AI Power Back to Everyday Hardware.</h2>
       </div>
     </div>
     <p class="sec-desc">
-      Deploy frontier coding intelligence across your team's existing workstations or on-prem clusters &mdash; completely air-gapped, zero code leaving your network, and a fraction of cloud GPU spend.
+      OROCHI is built for small &amp; medium businesses, indie developers, and local engineering teams who shouldn't have to pay cloud API tolls or buy &pound;30,000 server rigs just to run private, frontier-class coding AI. Free to use on the 8 GB&ndash;24 GB hardware you already own &mdash; completely air-gapped with zero code leaving your network.
     </p>
 
     <div class="ent-single">
       <div>
-        <div class="ent-kicker" style="color:#F08A5D;">Commercial Team License</div>
-        <div class="ent-title">OROCHI for Teams</div>
+        <div class="ent-kicker" style="color:#F08A5D;">Community-First &middot; Zero Paywall</div>
+        <div class="ent-title">Free for Indie Devs &amp; SMBs</div>
         <div class="ent-price-box">
-          <div class="ent-setup">£2,500 <span>one-time setup</span></div>
-          <div class="ent-seat">+ £49 / seat / month</div>
+          <div class="ent-setup">&pound;0 <span>core runtime &amp; verified packs</span></div>
+          <div class="ent-seat">Backed by GitHub Sponsors &amp; optional custom deployment</div>
         </div>
-        <a class="btn btn-accent" style="width:100%;" href="mailto:hello@orochi.ai?subject=OROCHI%20Teams%20Setup%20(%C2%A32,500)">Book Team Setup &rarr;</a>
+        <a class="btn btn-accent" style="width:100%;" href="./models.html#request-model">Request Your Model &amp; GPU &rarr;</a>
       </div>
 
       <div>
-        <ul class="ent-list" style="margin-bottom:0;">
-          <li>End-to-end private workstation or cluster deployment</li>
-          <li>Full air-gapped on-prem &amp; VPC installation</li>
-          <li>Commercial team license (no indie restrictions)</li>
-          <li>Drop-in IDE &amp; internal coding agent integration</li>
-          <li>Custom GPU architecture builds &amp; tuning</li>
-          <li>Priority engineering support &amp; updates</li>
+        <ul class="ent-list" style="margin-bottom:14px;">
+          <li><strong>8 GB Everyday GPUs First:</strong> Runs <code>27B</code> dense Qwen where standard GGUF engines cap you at <code>7B&ndash;12B</code></li>
+          <li><strong>Vendor-Neutral Roadmap:</strong> Moving to pure C++/Rust + <strong>Vulkan Compute</strong> for NVIDIA, AMD, and Intel GPUs</li>
+          <li><strong>OpenAI-Compatible Endpoint:</strong> Drop-in local backend for Cursor, Cline, OpenCode, Codex, and custom SMB workflows</li>
+          <li><strong>Demand-Driven Packs:</strong> Submit your Hugging Face model card &amp; GPU specs &mdash; we prioritize what the community actually runs</li>
+          <li><strong>Need Hands-On Air-Gapped Setup?</strong> Reach out anytime for custom workstation tuning or OEM integration</li>
         </ul>
+        <p style="margin:0;font-family:var(--mono);font-size:11px;color:#B8AFA1;line-height:1.5;">
+          Technical Scope: OROCHI uses custom Hessian-GPTQ mixed-precision vector quantization + Tiered-Neuron Precision + GPU/CPU RAM co-execution (0.0 MiB PCIe weight DMA). Every pack is openly audited before release.
+        </p>
       </div>
     </div>
 
     <p style="margin:22px 0 0;font-family:var(--mono);font-size:12px;color:#9C9182;">
-      Need custom multi-region SLAs or OEM redistribution rights? <a href="mailto:hello@orochi.ai?subject=OROCHI%20Custom%20Enterprise" style="color:#F08A5D;text-decoration:underline;">Contact us directly &rarr;</a>
+      Custom deployment, sponsorship, or hardware partnership? Email <a href="mailto:vinn.joseph@Juvina.onmicrosoft.com" style="color:#F08A5D;text-decoration:underline;">vinn.joseph@Juvina.onmicrosoft.com</a> or <a href="./models.html#request-model" style="color:#F08A5D;text-decoration:underline;">submit your model &amp; GPU specs &rarr;</a>
     </p>
   </div>
 </section>
@@ -982,7 +982,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
       <a href="#indie">Indie Devs</a>
       <a href="#teams">Teams</a>
       <a href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">GitHub</a>
-      <a href="mailto:hello@orochi.ai">Contact</a>
+      <a href="https://github.com/sponsors/1picassoai" target="_blank" rel="noopener">Sponsor</a>
     </div>
   </div>
 </footer>

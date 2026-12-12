@@ -117,7 +117,7 @@
       <div class="kicker">Open Audit &amp; Evaluation Rubric &middot; Zero Cherry-Picking</div>
       <h1>Full 164/164 HumanEval Audit &amp; Raw CSV</h1>
       <p id="model-lead" class="lead">
-        Every single one of the 164 official OpenAI HumanEval tasks executed live on <strong>Qwen3.8-27B (55.6 GB Full Dense)</strong> running on a single consumer <strong>8 GB RTX 3070</strong> (<code>7.67 GiB</code> active VRAM, <code>3.69s</code> boot) at real single-user (<code>B=1</code>) greedy decode &mdash; inspect every PASS and every FAIL below, or download the raw CSV directly.
+        Every single one of the 164 official OpenAI HumanEval tasks executed live on <strong>Qwen3.8-27B</strong> (<code>27.8B</code> full-dense, <code>55.6 GB</code> native BF16 compiled via OROCHI mixed-precision quantization + Dual-Brain GPU/CPU RAM co-execution) on a single consumer <strong>8 GB RTX 3070</strong> (<code>7.67 GiB</code> active VRAM, <code>4.2s</code> boot) at real single-user (<code>B=1</code>) greedy decode &mdash; inspect every PASS and every FAIL below, or download the raw CSV directly.
       </p>
 
       <div class="actions">
@@ -127,9 +127,9 @@
       </div>
 
       <div class="kpi-row">
-        <div class="kpi"><div class="kpi-k">Official pass@1</div><div id="kpi-pass" class="kpi-v pine">87.80%</div></div>
-        <div class="kpi"><div class="kpi-k">Tasks Passed</div><div id="kpi-count" class="kpi-v">144 / 164</div></div>
-        <div class="kpi"><div class="kpi-k">Mean B=1 Speed</div><div id="kpi-tps" class="kpi-v red">20.36 tok/s</div></div>
+        <div class="kpi"><div class="kpi-k">Official pass@1</div><div id="kpi-pass" class="kpi-v pine">89.02%</div></div>
+        <div class="kpi"><div class="kpi-k">Tasks Passed</div><div id="kpi-count" class="kpi-v">146 / 164</div></div>
+        <div class="kpi"><div class="kpi-k">Mean B=1 Speed</div><div id="kpi-tps" class="kpi-v red">26.57 tok/s</div></div>
         <div class="kpi"><div class="kpi-k">Active VRAM</div><div id="kpi-vram" class="kpi-v">7.67 / 8 GB</div></div>
       </div>
     </div>
@@ -138,6 +138,39 @@
 
 <main class="sec">
   <div class="container">
+    <div class="card" style="margin-bottom:22px;">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
+        <div>
+          <h3 style="margin:0 0 4px;">Hardware &amp; Model Matrix &middot; Everyday 8 GB&ndash;16 GB GPUs First</h3>
+          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Measured bare-metal single-user (<code>B=1</code>) results with <code>0.0 MiB</code> PCIe weight streaming. Toggle by Hardware or by Model.</p>
+        </div>
+        <div class="pills" role="group" aria-label="Matrix view">
+          <button class="pill-btn active" onclick="setMatrixView('hardware', this)">By Hardware</button>
+          <button class="pill-btn" onclick="setMatrixView('model', this)">By Model</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Hardware</th>
+              <th>Model</th>
+              <th>Pack / Precision</th>
+              <th>Active VRAM</th>
+              <th>Prefill</th>
+              <th>Decode (B=1)</th>
+              <th>Quality / Status</th>
+            </tr>
+          </thead>
+          <tbody id="matrix-body"></tbody>
+        </table>
+      </div>
+      <div style="margin-top:12px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);">
+        <span>Pure Vulkan 1.2 Compute engine (0% CUDA) verified on RTX 3070 at <strong>437.1 GB/s</strong> peak BW &amp; <strong>388.2 GB/s</strong> 4-bit S4 GEMV.</span>
+        <a href="./models.html#request-model" style="color:var(--vermilion);font-weight:700;">Don't see your GPU or model? Request it &rarr;</a>
+      </div>
+    </div>
+
     <div class="rubric-grid">
       <div class="card">
         <h3>01 &middot; Strict pass@1 Rubric</h3>
@@ -148,18 +181,18 @@
         </ul>
       </div>
       <div class="card">
-        <h3>02 &middot; Honest Hardware Rules</h3>
+        <h3>02 &middot; Honest Hardware &amp; Precision Disclosure</h3>
         <ul>
-          <li><strong>Single 8 GB RTX 3070</strong> (<code>7.701 GiB</code> usable VRAM) &mdash; active footprint <code>7.67 GiB</code>.</li>
-          <li><strong>Real single-user <code>B=1</code> throughput:</strong> no batch-size inflation, no speculative cheating, no PyTorch runtime overhead.</li>
-          <li><strong>Multi-language compiler checks:</strong> raw Qwen3.8 output compiled directly with <code>rustc --test</code> (7/7), <code>python3</code> (8/8), and <code>g++ -std=c++20 -O2</code> (7/8).</li>
+          <li><strong>Single 8 GB RTX 3070</strong> (<code>7.701 GiB</code> usable VRAM, <code>7.67 GiB</code> active) + host system RAM &amp; 6-core AVX2 CPU (Dual-Brain).</li>
+          <li><strong>Mixed-precision compression (not raw BF16 in VRAM):</strong> native <code>55.6 GB</code> BF16 weights compiled into Hadamard-rotated <code>4.25-bit</code> + BF16 outliers (attention/sensitive layers) and structured <code>1.1–2.1 bit</code> vector quantization (dense MLPs), with <code>409.7 MiB</code> overlapped async PCIe DMA + 5 CPU-AVX2 attention layers and a 32K lossless 2-tier KV cache.</li>
+          <li><strong>Real single-user <code>B=1</code> throughput:</strong> no batch-size inflation, no speculative draft models, no PyTorch runtime overhead.</li>
         </ul>
       </div>
       <div class="card">
         <h3>03 &middot; Full Transparency</h3>
         <ul>
-          <li>All <strong>20 failures</strong> are published transparently in the interactive table and downloadable CSV below with exact error messages.</li>
-          <li>Every future model certified on OROCHI only ships once it clears both our <code>20+ tok/s</code> speed floor and strict real-world coding verification.</li>
+          <li>All <strong>18 failures</strong> are published transparently in the interactive table and downloadable CSV below with exact error messages.</li>
+          <li>Every model certified on OROCHI is calibrated per architecture and only ships once it clears both our <code>20+ tok/s</code> speed floor and open-audit coding verification.</li>
         </ul>
       </div>
     </div>
@@ -168,8 +201,8 @@
       <div class="toolbar">
         <div class="pills" id="status-pills">
           <button id="f-all" class="pill-btn active" onclick="setFilter('all', this)">All (164)</button>
-          <button id="f-pass" class="pill-btn" onclick="setFilter('pass', this)">Passed (144)</button>
-          <button id="f-fail" class="pill-btn" onclick="setFilter('fail', this)">Failed (20)</button>
+          <button id="f-pass" class="pill-btn" onclick="setFilter('pass', this)">Passed (146)</button>
+          <button id="f-fail" class="pill-btn" onclick="setFilter('fail', this)">Failed (18)</button>
         </div>
         <input id="q" class="search" type="search" placeholder="Filter task ID or error..." oninput="renderTable()" />
       </div>
@@ -242,6 +275,39 @@ function renderTable() {
     </tr>
   `).join('') || '<tr><td colspan="5">No matching tasks.</td></tr>';
 }
+
+const MATRIX_ROWS = [
+  { hw: 'RTX 3070 (8 GB · Ampere)', model: 'Qwen3.8-27B (Dense DeltaNet)', pack: '55.6 GB BF16 → Mixed VQ/S4', vram: '7.67 / 8 GB', prefill: 'Verified B=1', decode: '26.57 tok/s', status: 'Verified Live · 89.02% HumanEval' },
+  { hw: 'RTX 3070 (8 GB · Ampere)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 437.1 GB/s Peak', vram: '8.00 GB', prefill: '0.81 ms DeltaNet', decode: '388.2 GB/s S4 (88.8%)', status: 'Verified Bare-Metal · 48.8 tok/s MLP' },
+  { hw: 'RTX 5060 (8 GB · Blackwell)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 423.7 GB/s Peak', vram: '7.96 GB', prefill: '1.18 ms DeltaNet', decode: '323.2 GB/s S4 (76.3%)', status: 'Verified Bare-Metal · 46.1 tok/s MLP' },
+  { hw: 'RTX 4060 (8 GB · Ada)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 266.3 GB/s Peak', vram: '8.00 GB', prefill: '0.88 ms DeltaNet', decode: '257.6 GB/s S4 (96.7%)', status: 'Verified Bare-Metal · 43.6 tok/s MLP' },
+  { hw: 'RTX 3060 Ti (8 GB · Ampere)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 437.3 GB/s Peak', vram: '8.00 GB', prefill: '0.83 ms DeltaNet', decode: '291.4 GB/s S4 (66.6%)', status: 'Verified Bare-Metal · 45.1 tok/s MLP' },
+  { hw: 'RTX 2070 SUPER (8 GB · Turing)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 436.8 GB/s Peak', vram: '8.00 GB', prefill: '1.16 ms DeltaNet', decode: '181.3 GB/s S4 (41.5%)', status: 'Verified Bare-Metal · 26.8 tok/s MLP' },
+];
+let matrixView = 'hardware';
+function setMatrixView(v, btn) {
+  matrixView = v;
+  btn.parentElement.querySelectorAll('.pill-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderMatrix();
+}
+function renderMatrix() {
+  const sorted = [...MATRIX_ROWS].sort((a, b) =>
+    matrixView === 'hardware' ? a.hw.localeCompare(b.hw) : a.model.localeCompare(b.model)
+  );
+  document.getElementById('matrix-body').innerHTML = sorted.map(r => `
+    <tr>
+      <td><strong>${esc(r.hw)}</strong></td>
+      <td><strong>${esc(r.model)}</strong></td>
+      <td style="font-family:var(--mono);font-size:12px;">${esc(r.pack)}</td>
+      <td style="font-family:var(--mono);font-weight:700;color:var(--pine);">${esc(r.vram)}</td>
+      <td style="font-family:var(--mono);">${esc(r.prefill)}</td>
+      <td style="font-family:var(--mono);font-weight:700;color:var(--vermilion);">${esc(r.decode)}</td>
+      <td style="font-size:12.5px;color:var(--ink-muted);">${esc(r.status)}</td>
+    </tr>
+  `).join('');
+}
+renderMatrix();
 
 fetch('./benchmarks/qwen38_27b_humaneval_164.json')
   .then(r => r.json())

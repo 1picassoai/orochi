@@ -102,6 +102,14 @@
     </div>
 
     <div class="card">
+      <h2>Community Model &amp; Hardware Requests</h2>
+      <table>
+        <thead><tr><th>UTC Time</th><th>Model</th><th>HF Link</th><th>GPU / VRAM</th><th>System</th><th>Contact</th><th>Use Case</th><th>Country</th></tr></thead>
+        <tbody id="tb-requests"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
       <h2>Recent Events (Salted Hash Only — Zero Raw IPs)</h2>
       <table>
         <thead><tr><th>UTC Time</th><th>Country</th><th>City</th><th>Event</th><th>Page</th><th>Campaign</th><th>Ref</th><th>Device</th><th>Hash</th></tr></thead>
@@ -181,7 +189,13 @@ function render(d) {
     ["GitHub Clicks", t.click_github, "red"],
     ["Sponsor Clicks", t.click_sponsor, "red"],
     ["Teams Clicks", t.click_teams, "red"],
+    ["Model Requests", t.model_requests_count || 0, "pine"],
   ].map(([k, v, cls]) => `<div class="kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div></div>`).join("");
+
+  const reqs = d.model_requests || [];
+  document.getElementById("tb-requests").innerHTML = reqs.length
+    ? reqs.map(r => `<tr><td>${esc((r.ts||"").replace("T"," ").slice(0,19))}</td><td><strong>${esc(r.model_name)}</strong></td><td><a href="${esc(r.hf_url)}" target="_blank" rel="noopener">${esc(r.hf_url.replace(/^https?:\/\/(www\.)?huggingface\.co\//i, "hf.co/"))}</a></td><td>${esc(r.gpu_specs)}</td><td>${esc(r.system_specs)}</td><td>${esc(r.contact)}</td><td>${esc(r.use_case)}</td><td>${esc(r.country)}</td></tr>`).join("")
+    : `<tr><td colspan="8">No model/hardware requests submitted yet</td></tr>`;
 
   document.getElementById("tb-country").innerHTML = d.countries.length
     ? d.countries.map(c => `<tr><td><strong>${esc(c.code)}</strong> ${esc(c.name)}</td><td><strong>${c.uniques}</strong></td><td>${c.pageviews}</td><td>${c.engaged}</td><td>${c.github}</td><td>${c.sponsor}</td><td>${c.teams}</td></tr>`).join("")
