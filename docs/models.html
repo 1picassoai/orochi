@@ -350,8 +350,9 @@
       <span class="brand-text">OROCHI</span>
     </a>
     <div class="nav-links">
-      <a href="./index.html#physics">The Physics</a>
       <a href="./models.html" class="active">Models</a>
+      <a href="./benchmarks.html">Benchmarks</a>
+      <a href="./index.html#physics">The Physics</a>
       <a href="./index.html#indie">Indie Devs</a>
       <a href="./index.html#teams">Teams</a>
     </div>
@@ -396,77 +397,144 @@
         <div>
           <div class="model-top">
             <div>
-              <div class="model-family">Alibaba / Qwen &middot; Hybrid Full Dense</div>
+              <div class="model-family">Alibaba / Qwen &middot; Full Dense</div>
               <h2 class="model-name">Qwen3.8-27B</h2>
             </div>
             <span class="pill pill-live">Verified Live</span>
           </div>
           <p class="model-desc">
-            Flagship <strong>27B dense coding &amp; reasoning model</strong> running live on a single <strong>8 GB RTX 3070</strong> with native thinking mode, OpenAI tool-calling, and 32K context.
+            Flagship <strong>27B full-dense coding &amp; reasoning model</strong> running on a single <strong>8 GB GPU</strong> with thinking mode, tool-calling, and 32K context.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
-              <div class="spec-k">Native Checkpoint</div>
-              <div class="spec-v">55.6 GB BF16 &rarr; Mixed</div>
+              <div class="spec-k">Original Size</div>
+              <div class="spec-v">55.6 GB</div>
             </div>
             <div class="spec-cell">
               <div class="spec-k">Active VRAM</div>
               <div class="spec-v pine">7.67 / 8 GB</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Real B=1 Speed</div>
+              <div class="spec-k">Speed (B=1)</div>
               <div class="spec-v vermilion">26.57 tok/s</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Verified Quality</div>
-              <div class="spec-v pine">89.02% HumanEval</div>
+              <div class="spec-k">HumanEval</div>
+              <div class="spec-v pine">89.02% (146/164)</div>
             </div>
           </div>
         </div>
         <div class="model-foot">
-          <span>146/164 HumanEval &middot; 32K lossless 2-tier KV &middot; Zero PyTorch</span>
-          <a href="./benchmarks.html?model=qwen" style="color:var(--vermilion);font-weight:700;">164-Task CSV &rarr;</a>
+          <span>Verified on 8 GB RTX 3070</span>
+          <a href="./benchmarks.html?model=qwen" style="color:var(--vermilion);font-weight:700;">164-Task Audit &rarr;</a>
         </div>
       </article>
 
-      <!-- 2. Qwen3.5-35B-A3B (MoE DeltaNet) -->
+      <!-- 2. Qwen3.5-35B-A3B (MoE) -->
       <article class="model-card verified" data-status="verified">
         <div>
           <div class="model-top">
             <div>
-              <div class="model-family">Alibaba / Qwen &middot; Hybrid DeltaNet MoE</div>
+              <div class="model-family">Alibaba / Qwen &middot; MoE (3B Active)</div>
               <h2 class="model-name">Qwen3.5-35B-A3B</h2>
             </div>
-            <span class="pill pill-live">Verified Live &middot; 0% CUDA</span>
+            <span class="pill pill-live">Verified Live</span>
           </div>
           <p class="model-desc">
-            Frontier <strong>35B MoE model (3B active/token)</strong> running in crisp <strong>Full 4-bit S4</strong> on a single <strong>8 GB GPU</strong> using our <code>112 KB</code> pure <strong>Vulkan 1.2 engine (0% CUDA, 0% PyTorch)</strong>.
+            Frontier <strong>35B MoE coding &amp; reasoning model</strong> running on a single <strong>8 GB GPU</strong> with thinking mode, OpenAI API, and 8K context.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
-              <div class="spec-k">Native Checkpoint</div>
-              <div class="spec-v">71.9 GB BF16 &rarr; 4-bit S4</div>
+              <div class="spec-k">Original Size</div>
+              <div class="spec-v">71.9 GB</div>
             </div>
             <div class="spec-cell">
               <div class="spec-k">Active VRAM</div>
-              <div class="spec-v pine">7.15 / 8 GB (Vulkan)</div>
+              <div class="spec-v pine">7.15 / 8 GB</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Real B=1 Speed</div>
+              <div class="spec-k">Speed (B=1)</div>
               <div class="spec-v vermilion">30.94 tok/s (41.9 peak)</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Verified Quality</div>
-              <div class="spec-v pine">92.68% HumanEval</div>
+              <div class="spec-k">HumanEval</div>
+              <div class="spec-v pine">92.68% (152/164)</div>
             </div>
           </div>
         </div>
         <div class="model-foot">
-          <span>152/164 HumanEval &middot; 0% CUDA &middot; 0.0 MiB PCIe Weight DMA</span>
-          <a href="./benchmarks.html?model=qwen35" style="color:var(--vermilion);font-weight:700;">164-Task CSV &rarr;</a>
+          <span>Verified on 8 GB RTX 3070</span>
+          <a href="./benchmarks.html?model=qwen35" style="color:var(--vermilion);font-weight:700;">164-Task Audit &rarr;</a>
         </div>
       </article>
 
+    </div>
+
+    <!-- 5-Chip Everyday 8 GB GPU Benchmarks -->
+    <div class="sheet" style="margin-top:28px;padding:26px 28px;">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
+        <div>
+          <div class="kicker">Tested Across 4 GPU Generations</div>
+          <h2 style="margin:4px 0 0;font-size:22px;font-weight:800;">8 GB GPU Hardware Benchmarks</h2>
+        </div>
+        <a class="btn btn-outline" href="./benchmarks.html">Full Hardware Matrix &amp; CSVs &rarr;</a>
+      </div>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12.5px;">
+          <thead>
+            <tr style="border-bottom:1.5px solid var(--rule-dark);color:var(--ink-muted);text-transform:uppercase;font-size:10.5px;">
+              <th style="text-align:left;padding:9px 10px;">GPU (8 GB)</th>
+              <th style="text-align:left;padding:9px 10px;">Generation</th>
+              <th style="text-align:left;padding:9px 10px;">Measured VRAM BW</th>
+              <th style="text-align:left;padding:9px 10px;">4-bit Kernel BW</th>
+              <th style="text-align:left;padding:9px 10px;">MLP Ceiling</th>
+              <th style="text-align:left;padding:9px 10px;">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr style="border-bottom:1px solid var(--rule);">
+              <td style="padding:9px 10px;"><strong>RTX 5060</strong></td>
+              <td style="padding:9px 10px;">Blackwell</td>
+              <td style="padding:9px 10px;">423.7 GB/s</td>
+              <td style="padding:9px 10px;color:var(--pine);font-weight:700;">323.2 GB/s (76.3%)</td>
+              <td style="padding:9px 10px;color:var(--vermilion);font-weight:700;">46.1 tok/s</td>
+              <td style="padding:9px 10px;"><span class="pill pill-live">Verified</span></td>
+            </tr>
+            <tr style="border-bottom:1px solid var(--rule);">
+              <td style="padding:9px 10px;"><strong>RTX 4060</strong></td>
+              <td style="padding:9px 10px;">Ada</td>
+              <td style="padding:9px 10px;">266.3 GB/s</td>
+              <td style="padding:9px 10px;color:var(--pine);font-weight:700;">257.6 GB/s (96.7%)</td>
+              <td style="padding:9px 10px;color:var(--vermilion);font-weight:700;">43.6 tok/s</td>
+              <td style="padding:9px 10px;"><span class="pill pill-live">Verified</span></td>
+            </tr>
+            <tr style="border-bottom:1px solid var(--rule);">
+              <td style="padding:9px 10px;"><strong>RTX 3070</strong></td>
+              <td style="padding:9px 10px;">Ampere</td>
+              <td style="padding:9px 10px;">437.1 GB/s</td>
+              <td style="padding:9px 10px;color:var(--pine);font-weight:700;">388.2 GB/s (88.8%)</td>
+              <td style="padding:9px 10px;color:var(--vermilion);font-weight:700;">48.8 tok/s</td>
+              <td style="padding:9px 10px;"><span class="pill pill-live">Verified</span></td>
+            </tr>
+            <tr style="border-bottom:1px solid var(--rule);">
+              <td style="padding:9px 10px;"><strong>RTX 3060 Ti</strong></td>
+              <td style="padding:9px 10px;">Ampere</td>
+              <td style="padding:9px 10px;">437.3 GB/s</td>
+              <td style="padding:9px 10px;color:var(--pine);font-weight:700;">291.4 GB/s (66.6%)</td>
+              <td style="padding:9px 10px;color:var(--vermilion);font-weight:700;">45.1 tok/s</td>
+              <td style="padding:9px 10px;"><span class="pill pill-live">Verified</span></td>
+            </tr>
+            <tr>
+              <td style="padding:9px 10px;"><strong>RTX 2070 SUPER</strong></td>
+              <td style="padding:9px 10px;">Turing</td>
+              <td style="padding:9px 10px;">436.8 GB/s</td>
+              <td style="padding:9px 10px;color:var(--pine);font-weight:700;">181.3 GB/s (41.5%)</td>
+              <td style="padding:9px 10px;color:var(--vermilion);font-weight:700;">26.8 tok/s</td>
+              <td style="padding:9px 10px;"><span class="pill pill-live">Verified</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <div class="request-band" id="request-model">
