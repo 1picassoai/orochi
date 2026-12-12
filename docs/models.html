@@ -368,13 +368,16 @@
       <div class="kicker">Model Catalog &middot; Per-Architecture Verified Packs</div>
       <h1>Frontier Models Verified on <span class="orochi-word">OROCHI</span></h1>
       <p class="lead">
-        OROCHI compiles native BF16 full-dense checkpoints into custom mixed-precision packs (<code>4.25-bit</code> Hadamard + BF16 outliers on sensitive layers, structured <code>1.1–2.1 bit</code> VQ on dense MLPs) paired with Dual-Brain GPU + CPU RAM co-execution. Every model is calibrated and openly audited before certification.
+        Run frontier open models on the 8 GB&ndash;24 GB GPU you already own &mdash; free for indie developers and small businesses.
       </p>
-      <div style="margin-top:16px;padding:14px 16px;border:1.5px solid var(--vermilion);background:#FBF4EC;border-radius:3px;">
-        <div style="font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--vermilion);margin-bottom:4px;">The OROCHI Moat &middot; Up to 60 GB Models on a Single 8 GB GPU</div>
-        <div style="font-size:14px;color:var(--ink);line-height:1.5;">
-          Standard local engines cap 8 GB GPUs at tiny <code>7B&ndash;12B</code> models. OROCHI's hardware envelope (<code>~7&times;</code> custom compression + Dual-Brain RAM, <code>0.0 MiB</code> PCIe weight streaming): <strong>8 GB GPU</strong> &rarr; up to <strong><code>~60 GB</code> native BF16</strong> (<code>27B</code> dense &amp; <code>35B</code> MoE) &middot; <strong>12&ndash;16 GB GPU</strong> &rarr; up to <code>110 GB</code> (<code>31B&ndash;50B</code> dense) &middot; <strong>24 GB GPU</strong> &rarr; up to <code>150 GB</code> (<code>70B+</code>). Submit any Hugging Face model under 60 GB below and we'll prioritize it by demand.
-        </div>
+      <div style="margin-top:16px;padding:16px 18px;border:1.5px solid var(--vermilion);background:#FBF4EC;border-radius:3px;">
+        <div style="font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--vermilion);margin-bottom:8px;">What OROCHI Unlocks</div>
+        <ul style="margin:0;padding-left:18px;font-size:14.5px;color:var(--ink);line-height:1.65;">
+          <li><strong>8 GB GPU:</strong> Run up to <strong>60 GB models</strong> (27B dense &amp; 35B MoE) &mdash; standard engines cap you at 7B&ndash;12B.</li>
+          <li><strong>12&ndash;16 GB GPU:</strong> Run up to <strong>110 GB models</strong> (31B&ndash;50B) &mdash; next wave.</li>
+          <li><strong>24 GB GPU:</strong> Run up to <strong>150 GB models</strong> (70B+) &mdash; next wave.</li>
+          <li><strong>Pure Vulkan (0% CUDA):</strong> Built to run across NVIDIA, AMD, and Intel GPUs.</li>
+        </ul>
       </div>
       <div class="filter-bar" role="group" aria-label="Filter models">
         <button class="filter-btn active" onclick="filterModels('all', this)">All Models (3)</button>
@@ -400,7 +403,7 @@
             <span class="pill pill-live">Verified Live</span>
           </div>
           <p class="model-desc">
-            Flagship <code>27.8B</code> full-dense coding &amp; reasoning model (<code>55.6 GB</code> native BF16 compiled to <code>7.67 GiB</code> mixed-precision VRAM + Dual-Brain CPU/RAM co-execution). Verified end-to-end on a single 8 GB RTX 3070 with native thinking mode, OpenAI tool-calling, and 32K lossless 2-tier KV cache.
+            Flagship <strong>27B dense coding &amp; reasoning model</strong> running live on a single <strong>8 GB RTX 3070</strong> with native thinking mode, OpenAI tool-calling, and 32K context.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
@@ -438,7 +441,7 @@
             <span class="pill pill-next">Up Next &middot; 8 GB</span>
           </div>
           <p class="model-desc">
-            Frontier <code>35B</code> Sparse Mixture-of-Experts model with only <strong><code>3B</code> active parameters per token</strong> on the exact same Qwen3.5 DeltaNet backbone. Built for ultra-fast local coding and agent workflows on everyday <strong>8 GB GPUs</strong> via Vulkan Compute.
+            Frontier <strong>35B MoE model (3B active/token)</strong> running in crisp <strong>4-bit</strong> on an <strong>8 GB GPU</strong> using our pure <strong>Vulkan engine (0% CUDA)</strong>.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
@@ -476,7 +479,7 @@
             <span class="pill pill-next">Up Next</span>
           </div>
           <p class="model-desc">
-            Google DeepMind's 31B full-dense reasoning &amp; algorithmic coding model (<code>62.0 GB</code> native BF16). Scheduled for our upcoming <strong>12&ndash;16 GB GPU</strong> bare-metal verification wave so weights retain higher precision without aggressive sub-2-bit compression.
+            Google DeepMind's <strong>31B dense reasoning &amp; coding model</strong>, queued for our upcoming <strong>12&ndash;16 GB GPU</strong> wave.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
