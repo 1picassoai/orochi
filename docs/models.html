@@ -381,8 +381,7 @@
       </div>
       <div class="filter-bar" role="group" aria-label="Filter models">
         <button class="filter-btn active" onclick="filterModels('all', this)">All Models (2)</button>
-        <button class="filter-btn" onclick="filterModels('verified', this)">Verified Live (1)</button>
-        <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (1)</button>
+        <button class="filter-btn" onclick="filterModels('verified', this)">Verified Live (2)</button>
       </div>
     </div>
   </div>
@@ -431,40 +430,40 @@
       </article>
 
       <!-- 2. Qwen3.5-35B-A3B (MoE DeltaNet) -->
-      <article class="model-card" data-status="queued">
+      <article class="model-card verified" data-status="verified">
         <div>
           <div class="model-top">
             <div>
               <div class="model-family">Alibaba / Qwen &middot; Hybrid DeltaNet MoE</div>
               <h2 class="model-name">Qwen3.5-35B-A3B</h2>
             </div>
-            <span class="pill pill-next">Testing Live &middot; 8 GB</span>
+            <span class="pill pill-live">Verified Live &middot; 0% CUDA</span>
           </div>
           <p class="model-desc">
-            Frontier <strong>35B MoE model (3B active/token)</strong> running in crisp <strong>4-bit</strong> on an <strong>8 GB GPU</strong> using our pure <strong>Vulkan engine (0% CUDA)</strong>.
+            Frontier <strong>35B MoE model (3B active/token)</strong> running in crisp <strong>Full 4-bit S4</strong> on a single <strong>8 GB GPU</strong> using our <code>112 KB</code> pure <strong>Vulkan 1.2 engine (0% CUDA, 0% PyTorch)</strong>.
           </p>
           <div class="spec-grid">
             <div class="spec-cell">
-              <div class="spec-k">Architecture</div>
-              <div class="spec-v">35B MoE (3B Active)</div>
+              <div class="spec-k">Native Checkpoint</div>
+              <div class="spec-v">71.9 GB BF16 &rarr; 4-bit S4</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Target Hardware</div>
-              <div class="spec-v pine">8 GB GPU (Vulkan)</div>
+              <div class="spec-k">Active VRAM</div>
+              <div class="spec-v pine">7.15 / 8 GB (Vulkan)</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Live Speed (B=1)</div>
-              <div class="spec-v vermilion">20.1 tok/s (0% CUDA)</div>
+              <div class="spec-k">Real B=1 Speed</div>
+              <div class="spec-v vermilion">30.94 tok/s (41.9 peak)</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Audit Status</div>
-              <div class="spec-v">HumanEval Audit Next</div>
+              <div class="spec-k">Verified Quality</div>
+              <div class="spec-v pine">92.68% HumanEval</div>
             </div>
           </div>
         </div>
         <div class="model-foot">
-          <span>Qwen Family v1 &middot; Pure Vulkan 1.2 (0% CUDA)</span>
-          <a href="https://huggingface.co/Qwen/Qwen3.5-35B-A3B" target="_blank" rel="noopener" style="color:var(--vermilion);font-weight:700;">Model Card &rarr;</a>
+          <span>152/164 HumanEval &middot; 0% CUDA &middot; 0.0 MiB PCIe Weight DMA</span>
+          <a href="./benchmarks.html?model=qwen35" style="color:var(--vermilion);font-weight:700;">164-Task CSV &rarr;</a>
         </div>
       </article>
 
