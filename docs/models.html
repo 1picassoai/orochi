@@ -380,9 +380,9 @@
         </ul>
       </div>
       <div class="filter-bar" role="group" aria-label="Filter models">
-        <button class="filter-btn active" onclick="filterModels('all', this)">All Models (3)</button>
+        <button class="filter-btn active" onclick="filterModels('all', this)">All Models (2)</button>
         <button class="filter-btn" onclick="filterModels('verified', this)">Verified Live (1)</button>
-        <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (2)</button>
+        <button class="filter-btn" onclick="filterModels('queued', this)">Up Next (1)</button>
       </div>
     </div>
   </div>
@@ -438,7 +438,7 @@
               <div class="model-family">Alibaba / Qwen &middot; Hybrid DeltaNet MoE</div>
               <h2 class="model-name">Qwen3.5-35B-A3B</h2>
             </div>
-            <span class="pill pill-next">Up Next &middot; 8 GB</span>
+            <span class="pill pill-next">Testing Live &middot; 8 GB</span>
           </div>
           <p class="model-desc">
             Frontier <strong>35B MoE model (3B active/token)</strong> running in crisp <strong>4-bit</strong> on an <strong>8 GB GPU</strong> using our pure <strong>Vulkan engine (0% CUDA)</strong>.
@@ -453,56 +453,18 @@
               <div class="spec-v pine">8 GB GPU (Vulkan)</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Attention Backbone</div>
-              <div class="spec-v vermilion">30 DeltaNet + 10 Full</div>
+              <div class="spec-k">Live Speed (B=1)</div>
+              <div class="spec-v vermilion">20.1 tok/s (0% CUDA)</div>
             </div>
             <div class="spec-cell">
-              <div class="spec-k">Status</div>
-              <div class="spec-v">In Progress</div>
+              <div class="spec-k">Audit Status</div>
+              <div class="spec-v">HumanEval Audit Next</div>
             </div>
           </div>
         </div>
         <div class="model-foot">
-          <span>Qwen Family v1 &middot; Pure Vulkan Compute</span>
+          <span>Qwen Family v1 &middot; Pure Vulkan 1.2 (0% CUDA)</span>
           <a href="https://huggingface.co/Qwen/Qwen3.5-35B-A3B" target="_blank" rel="noopener" style="color:var(--vermilion);font-weight:700;">Model Card &rarr;</a>
-        </div>
-      </article>
-
-      <!-- 3. Google Gemma 4 31B -->
-      <article class="model-card" data-status="queued">
-        <div>
-          <div class="model-top">
-            <div>
-              <div class="model-family">Google DeepMind &middot; Gemma 4 Full Dense</div>
-              <h2 class="model-name">Gemma 4 31B</h2>
-            </div>
-            <span class="pill pill-next">Up Next</span>
-          </div>
-          <p class="model-desc">
-            Google DeepMind's <strong>31B dense reasoning &amp; coding model</strong>, queued for our upcoming <strong>12&ndash;16 GB GPU</strong> wave.
-          </p>
-          <div class="spec-grid">
-            <div class="spec-cell">
-              <div class="spec-k">Native Checkpoint</div>
-              <div class="spec-v">62.0 GB BF16</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Target Hardware</div>
-              <div class="spec-v pine">12&ndash;16 GB GPU</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Speed &amp; Quality</div>
-              <div class="spec-v">Pending audit</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Status</div>
-              <div class="spec-v">Queued Next</div>
-            </div>
-          </div>
-        </div>
-        <div class="model-foot">
-          <span>Google DeepMind &middot; 16 GB Expansion Wave</span>
-          <span>Apache 2.0</span>
         </div>
       </article>
 

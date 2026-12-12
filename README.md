@@ -53,7 +53,7 @@ Every number below is measured live on a single consumer **8 GB RTX 3070** (`7.7
 | Model | Native BF16 | Target / Active VRAM | Real `B=1` Speed | Verified Coding Score | Status |
 | :--- | :---: | :---: | :---: | :--- | :---: |
 | **Qwen3.8-27B** *(27.8B Full Dense · Mixed Pack · 32K 2-Tier KV)* | `55.6 GB` | **`7.67 / 8 GB`** | **`26.57 tok/s`** *(peak `27.30`)* | **`89.02%`** Official HumanEval (`146/164`) · 3-Needle Recall `3/3` @ `9.8K` | **Verified Live** |
-| **Google Gemma 4 31B** *(Full Dense · 16 GB Expansion Wave)* | `62.0 GB` | `12–16 GB GPU` | Pending audit | Scheduled next | Up Next |
+| **Qwen3.5-35B-A3B** *(35B MoE · 3B Active · Full 4-bit S4 · Pure Vulkan 1.2, 0% CUDA)* | `71.9 GB` | **`7.14 / 8 GB`** | **`20.08 tok/s`** | Full 4-bit S4 · HumanEval audit next | Testing Live |
 
 > Full raw 164-task CSV/JSON ledgers (including all 18 failures) and reproducible harnesses live in [`/benchmarks`](./benchmarks/) and interactively at **[orochi.juvina.ai/benchmarks.html](https://orochi.juvina.ai/benchmarks.html)**.
 
