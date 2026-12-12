@@ -4,11 +4,11 @@ const { TableClient } = require("@azure/data-tables");
 const TABLE_NAME = "OrochiEvents";
 
 function checkAuth(req) {
-  const expected = process.env.OROCHI_STATS_KEY || "";
+  const expected = (process.env.OROCHI_STATS_KEY || "").trim();
   if (!expected || expected.length < 8) return false;
   const auth = req.headers["authorization"] || "";
   const hdr = req.headers["x-admin-key"] || "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : String(hdr).trim();
+  const token = hdr ? String(hdr).trim() : (auth.startsWith("Bearer ") ? auth.slice(7).trim() : "");
   if (!token) return false;
   const a = Buffer.from(token);
   const b = Buffer.from(expected);

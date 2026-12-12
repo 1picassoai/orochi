@@ -170,7 +170,7 @@ async function loadStats() {
   errEl.textContent = "";
   try {
     const r = await fetch("/api/stats?hours=" + curHours, {
-      headers: { "Authorization": "Bearer " + adminKey },
+      headers: { "X-Admin-Key": adminKey },
       cache: "no-store",
     });
     if (r.status === 401) {
