@@ -56,7 +56,7 @@ module.exports = async function (context, req) {
 
   const uniquesAll = new Set();
   const scrolledUniques = new Set();
-  let pageviews = 0, clickGithub = 0, clickSponsor = 0, clickTeams = 0, clickModels = 0;
+  let pageviews = 0, clickGithub = 0, clickSponsor = 0, clickTeams = 0, clickModels = 0, clickBench = 0, clickCsv = 0;
 
   const byCountry = new Map();
   const byCampaign = new Map();
@@ -70,17 +70,21 @@ module.exports = async function (context, req) {
     const iph = r.ip_hash || "anon";
     const cc = r.country || "XX";
     const cname = r.country_name || cc;
-    const camp = r.utm_campaign || (r.utm_source ? `${r.utm_source} (no campaign)` : "organic / untagged");
+    const utmC = r.utm_campaign || "";
+    const utmT = r.utm_content || "";
+    const camp = utmC && utmT
+      ? `${utmC} / ${utmT}`
+      : (utmT || utmC || (r.utm_source ? `${r.utm_source} (no group)` : "organic / untagged"));
     const ref = r.ref_host || "direct";
     const pg = r.page || "/";
 
     if (!byCountry.has(cc)) {
-      byCountry.set(cc, { code: cc, name: cname, uniques: new Set(), pageviews: 0, github: 0, sponsor: 0, teams: 0, scrolled: new Set() });
+      byCountry.set(cc, { code: cc, name: cname, uniques: new Set(), pageviews: 0, github: 0, sponsor: 0, teams: 0, bench: 0, csv: 0, scrolled: new Set() });
     }
     const cObj = byCountry.get(cc);
 
     if (!byCampaign.has(camp)) {
-      byCampaign.set(camp, { campaign: camp, source: r.utm_source || "", uniques: new Set(), pageviews: 0, github: 0, sponsor: 0, teams: 0, scrolled: new Set() });
+      byCampaign.set(camp, { campaign: camp, source: r.utm_source || "", group: utmT || "", uniques: new Set(), pageviews: 0, github: 0, sponsor: 0, teams: 0, models: 0, bench: 0, csv: 0, scrolled: new Set() });
     }
     const mObj = byCampaign.get(camp);
 
@@ -115,6 +119,15 @@ module.exports = async function (context, req) {
       mObj.teams++;
     } else if (ev === "click_models") {
       clickModels++;
+      mObj.models++;
+    } else if (ev === "click_benchmarks") {
+      clickBench++;
+      cObj.bench++;
+      mObj.bench++;
+    } else if (ev === "click_csv") {
+      clickCsv++;
+      cObj.csv++;
+      mObj.csv++;
     }
   }
 
@@ -128,6 +141,8 @@ module.exports = async function (context, req) {
       github: c.github,
       sponsor: c.sponsor,
       teams: c.teams,
+      bench: c.bench,
+      csv: c.csv,
     }))
     .sort((a, b) => b.uniques - a.uniques || b.pageviews - a.pageviews);
 
@@ -135,12 +150,16 @@ module.exports = async function (context, req) {
     .map((c) => ({
       campaign: c.campaign,
       source: c.source,
+      group: c.group,
       uniques: c.uniques.size,
       pageviews: c.pageviews,
       engaged: c.scrolled.size,
       github: c.github,
       sponsor: c.sponsor,
       teams: c.teams,
+      models: c.models,
+      bench: c.bench,
+      csv: c.csv,
     }))
     .sort((a, b) => b.uniques - a.uniques || b.pageviews - a.pageviews);
 
@@ -166,7 +185,7 @@ module.exports = async function (context, req) {
       city: r.city,
       page: r.page,
       event: r.event,
-      campaign: r.utm_campaign || r.utm_source || "",
+      campaign: r.utm_campaign && r.utm_content ? `${r.utm_campaign}/${r.utm_content}` : (r.utm_content || r.utm_campaign || r.utm_source || ""),
       ref: r.ref_host,
       device: r.device,
       visitor: r.ip_hash,
@@ -207,6 +226,8 @@ module.exports = async function (context, req) {
         click_sponsor: clickSponsor,
         click_teams: clickTeams,
         click_models: clickModels,
+        click_benchmarks: clickBench,
+        click_csv: clickCsv,
         model_requests_count: model_requests.length,
         devices: byDevice,
       },

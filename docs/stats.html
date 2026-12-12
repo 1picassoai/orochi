@@ -67,18 +67,31 @@
 
     <div class="kpis" id="kpis"></div>
 
+    <div class="card" style="margin-bottom:18px;">
+      <h2>5-Continent X Ads Launch Scoreboard (Live UTM Group Match)</h2>
+      <table>
+        <thead><tr><th>Ad Group</th><th>UTM Tag</th><th>Uniques</th><th>Views</th><th>50% Scroll</th><th>Bench/Models</th><th>CSV</th><th>GitHub</th><th>Sponsor</th></tr></thead>
+        <tbody id="tb-groups"></tbody>
+      </table>
+    </div>
+
+    <div class="card" style="margin-bottom:18px;">
+      <h2>Hourly Pageviews Timeline (UTC)</h2>
+      <div id="chart-hours" style="display:flex;align-items:flex-end;gap:4px;height:90px;padding-top:10px;overflow-x:auto;"></div>
+    </div>
+
     <div class="grid2">
       <div class="card">
         <h2>Country Breakdown (Match X Ads Geo)</h2>
         <table>
-          <thead><tr><th>Country</th><th>Uniques</th><th>Views</th><th>50% Scroll</th><th>GitHub</th><th>Sponsor</th><th>Teams</th></tr></thead>
+          <thead><tr><th>Country</th><th>Uniques</th><th>Views</th><th>50% Scroll</th><th>CSV</th><th>GitHub</th><th>Sponsor</th></tr></thead>
           <tbody id="tb-country"></tbody>
         </table>
       </div>
       <div class="card">
-        <h2>Campaign / UTM Breakdown</h2>
+        <h2>All Campaigns / UTM Breakdown</h2>
         <table>
-          <thead><tr><th>Campaign</th><th>Uniques</th><th>Views</th><th>50% Scroll</th><th>GitHub</th><th>Teams</th></tr></thead>
+          <thead><tr><th>Campaign / Group</th><th>Uniques</th><th>Views</th><th>50% Scroll</th><th>CSV</th><th>GitHub</th><th>Sponsor</th></tr></thead>
           <tbody id="tb-camp"></tbody>
         </table>
       </div>
@@ -186,11 +199,37 @@ function render(d) {
     ["Unique Visitors", t.uniques, "pine"],
     ["Pageviews", t.pageviews, ""],
     ["Human Scroll (50%+)", `${t.engaged_humans} (${t.engaged_pct}%)`, "pine"],
+    ["Audit CSV Clicks", t.click_csv || 0, "pine"],
     ["GitHub Clicks", t.click_github, "red"],
     ["Sponsor Clicks", t.click_sponsor, "red"],
-    ["Teams Clicks", t.click_teams, "red"],
     ["Model Requests", t.model_requests_count || 0, "pine"],
   ].map(([k, v, cls]) => `<div class="kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div></div>`).join("");
+
+  // 5-Continent X Ads Scoreboard
+  const FIVE = [
+    ["A · US / CA / ANZ", "us_ca_anz"],
+    ["B · UK & EU", "uk_eu"],
+    ["C · MENA / Gulf", "mena"],
+    ["D · East Asia (JP/KR/TW/SG)", "east_asia"],
+    ["E · 8 GB Star Engine (IN/BR/SEA)", "star_engine"],
+  ];
+  const byGrp = {};
+  (d.campaigns || []).forEach(c => { if (c.group) byGrp[c.group] = c; });
+  document.getElementById("tb-groups").innerHTML = FIVE.map(([label, tag]) => {
+    const c = byGrp[tag] || { uniques: 0, pageviews: 0, engaged: 0, models: 0, bench: 0, csv: 0, github: 0, sponsor: 0 };
+    const ep = c.uniques ? Math.round((c.engaged / c.uniques) * 100) + "%" : "—";
+    return `<tr><td><strong>${esc(label)}</strong></td><td><code>${esc(tag)}</code></td><td><strong>${c.uniques}</strong></td><td>${c.pageviews}</td><td>${c.engaged} (${ep})</td><td>${(c.models||0)+(c.bench||0)}</td><td><strong>${c.csv||0}</strong></td><td><strong>${c.github}</strong></td><td><strong>${c.sponsor||0}</strong></td></tr>`;
+  }).join("");
+
+  // Hourly bar chart
+  const tl = (d.timeline || []).slice(-36);
+  const maxV = Math.max(1, ...tl.map(x => x.views));
+  document.getElementById("chart-hours").innerHTML = tl.length
+    ? tl.map(x => {
+        const h = Math.max(4, Math.round((x.views / maxV) * 68));
+        return `<div title="${esc(x.hour)}: ${x.views} views" style="flex:1;min-width:14px;display:flex;flex-direction:column;align-items:center;gap:3px;"><span style="font-size:9px;color:var(--ink-muted);">${x.views}</span><div style="width:100%;height:${h}px;background:var(--pine);"></div><span style="font-size:8.5px;color:var(--ink-muted);">${esc(x.hour.slice(11,13))}h</span></div>`;
+      }).join("")
+    : `<div style="color:var(--ink-muted);font-size:12px;">No hourly traffic yet</div>`;
 
   const reqs = d.model_requests || [];
   document.getElementById("tb-requests").innerHTML = reqs.length
@@ -198,12 +237,12 @@ function render(d) {
     : `<tr><td colspan="8">No model/hardware requests submitted yet</td></tr>`;
 
   document.getElementById("tb-country").innerHTML = d.countries.length
-    ? d.countries.map(c => `<tr><td><strong>${esc(c.code)}</strong> ${esc(c.name)}</td><td><strong>${c.uniques}</strong></td><td>${c.pageviews}</td><td>${c.engaged}</td><td>${c.github}</td><td>${c.sponsor}</td><td>${c.teams}</td></tr>`).join("")
+    ? d.countries.map(c => `<tr><td><strong>${esc(c.code)}</strong> ${esc(c.name)}</td><td><strong>${c.uniques}</strong></td><td>${c.pageviews}</td><td>${c.engaged}</td><td>${c.csv||0}</td><td>${c.github}</td><td>${c.sponsor}</td></tr>`).join("")
     : `<tr><td colspan="7">No traffic yet</td></tr>`;
 
   document.getElementById("tb-camp").innerHTML = d.campaigns.length
-    ? d.campaigns.map(c => `<tr><td><strong>${esc(c.campaign)}</strong></td><td><strong>${c.uniques}</strong></td><td>${c.pageviews}</td><td>${c.engaged}</td><td>${c.github}</td><td>${c.teams}</td></tr>`).join("")
-    : `<tr><td colspan="6">No campaigns yet</td></tr>`;
+    ? d.campaigns.map(c => `<tr><td><strong>${esc(c.campaign)}</strong></td><td><strong>${c.uniques}</strong></td><td>${c.pageviews}</td><td>${c.engaged}</td><td>${c.csv||0}</td><td>${c.github}</td><td>${c.sponsor||0}</td></tr>`).join("")
+    : `<tr><td colspan="7">No campaigns yet</td></tr>`;
 
   document.getElementById("tb-ref").innerHTML = d.referrers.map(r => `<tr><td>${esc(r.host)}</td><td><strong>${r.count}</strong></td></tr>`).join("") || `<tr><td colspan="2">None</td></tr>`;
   document.getElementById("tb-pages").innerHTML = d.pages.map(p => `<tr><td>${esc(p.page)}</td><td><strong>${p.count}</strong></td></tr>`).join("") || `<tr><td colspan="2">None</td></tr>`;
