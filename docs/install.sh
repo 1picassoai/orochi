@@ -1,6 +1,6 @@
-#!/usr/bin/env bash
+#!/usr/bin/env sh
 # OROCHI v0.1.0 — 1-Line Linux x86_64 Installer (Pure C++17 + Vulkan 1.2 · 0% CUDA · 0% Python · 0% PyTorch)
-set -euo pipefail
+set -eu
 
 VER="v0.1.0"
 BIN_DIR="${OROCHI_BIN_DIR:-$HOME/.local/bin}"
@@ -11,7 +11,8 @@ mkdir -p "${BIN_DIR}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
-curl -fsSL "${URL}" | tar -xz -C "${TMP_DIR}"
+curl -fsSL "${URL}" -o "${TMP_DIR}/orochi.tar.gz"
+tar -xzf "${TMP_DIR}/orochi.tar.gz" -C "${TMP_DIR}"
 install -m 0755 "${TMP_DIR}/orochi" "${BIN_DIR}/orochi"
 
 echo ""
