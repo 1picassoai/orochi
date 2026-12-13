@@ -86,10 +86,9 @@ No other local inference repo dares to show a genuinely hard multi-file systems 
 
 Every number below is measured live on a single consumer **8 GB RTX 3070** (`B=1` single-user greedy decode `temperature = 0.0`, zero batching, zero speculative drafts, **0% CUDA, 0% Python, 0% 2-bit**):
 
-| Model | Native BF16 | Target GPU | Real `B=1` Speed | Official HumanEval (`pass@1`) | Runtime |
+| Model | Native BF16 | Active VRAM | Real `B=1` Speed | Official HumanEval (`pass@1`) | Runtime |
 | :--- | :---: | :---: | :---: | :--- | :---: |
 | **Qwen/Qwen3.5-35B-A3B** *(35B MoE · 3B Active · 100% 4-bit S4 · 32K S4 KV)* | `71.9 GB` | **`7.38 / 8 GB`** | **`21.35 tok/s` avg**<br />*(`31.15 tok/s` peak)* | **`90.85%`** (`149/164`) · Raw [CSV](./docs/benchmarks/moe_humaneval_164.csv) | `367 KB` Vulkan 1.2 |
-| **Qwen/Qwen3.5-27B** *(27.8B Full Dense · 100% 4-bit S4 · 0% 2-bit)* | `55.6 GB` | **`16 GB+ GPU`** | **All-VRAM** *(16 GB+)* | **`95.45%`** *(105/110 verified)* | `367 KB` Vulkan 1.2 |
 
 > Full raw 164-task CSV/JSON ledgers (including every PASS and every FAIL) live in [`/docs/benchmarks`](./docs/benchmarks/) and interactively at **[orochi.juvina.ai/benchmarks.html](https://orochi.juvina.ai/benchmarks.html)**.
 
