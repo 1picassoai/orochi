@@ -139,32 +139,32 @@
 <header class="head">
   <div class="container">
     <div class="sheet">
-      <div class="kicker">The Receipts Nobody Else Publishes &middot; Single 8 GB GPU &middot; Zero Cherry-Picking</div>
-      <h1>Nobody Else Shows Real Difficult Prompt Wins.<br />OROCHI Proves Serious Engineering Work on 8 GB VRAM.</h1>
+      <div class="kicker">Proof Nobody Else Publishes &middot; Single 8 GB GPU &middot; Zero Cherry-Picking</div>
+      <h1>Nobody Else Shows Real Difficult Prompt Wins.<br />Watch OROCHI Solve Serious Engineering Work Live.</h1>
       <p class="lead">
-        Every other local inference repo flashes a bare <code>tok/s</code> number on a toy prompt and hides what happens when you give it real engineering work &mdash; because 2-bit quants and sloppy kernels fall apart on strict specs. Below is an unedited, brutal TypeScript systems specification (<code>tokenBucketScheduler.ts</code> + <code>tokenBucketScheduler.test.ts</code>: monotonic clock, <code>BigInt</code> safe-integer overflow bounds, zero 32-bit bitwise ops, FIFO lease reclamation, and a 150-step invariant simulation) run live on <strong>official unmodified <code>Qwen/Qwen3.5-35B-A3B</code> (<code>71.9 GB</code> BF16)</strong> using OROCHI's single <strong><code>367 KB</code> Pure C++17 + Vulkan 1.2 binary</strong> &mdash; <strong><code>0% CUDA</code>, <code>0% Python</code>, <code>0% 2-bit</code></strong>.
+        Everyone else flashes a speed screenshot on a toy prompt and hides what happens when you give it real work. Below is one brutal, production-grade coding specification &mdash; full live reasoning, 700+ lines of unedited code and tests, and every grading note &mdash; running locally on a single <strong>8 GB consumer GPU</strong>.
       </p>
 
       <div class="kpi-row">
         <div class="kpi">
-          <div class="kpi-k">Model &amp; Precision</div>
-          <div class="kpi-v">71.9 GB &rarr; 4-bit S4</div>
-          <div class="kpi-s">Qwen3.5-35B-A3B &middot; 0% 2-bit</div>
+          <div class="kpi-k">Frontier Model</div>
+          <div class="kpi-v">71.9 GB</div>
+          <div class="kpi-s">Official Qwen3.5-35B-A3B</div>
         </div>
         <div class="kpi">
-          <div class="kpi-k">Active GPU VRAM</div>
-          <div class="kpi-v pine">7.38 / 8.00 GiB</div>
-          <div class="kpi-s">RTX 3070 8 GB &middot; 32K S4 KV</div>
+          <div class="kpi-k">GPU Used</div>
+          <div class="kpi-v pine">7.4 / 8 GB</div>
+          <div class="kpi-s">Consumer RTX 3070</div>
         </div>
         <div class="kpi">
-          <div class="kpi-k">Live B=1 Speed</div>
-          <div class="kpi-v red">25.3 &ndash; 30.3 tok/s</div>
-          <div class="kpi-s">5,736 tok sustained on Turn 1</div>
+          <div class="kpi-k">Live Speed</div>
+          <div class="kpi-v red">25.3 &ndash; 31.2 tok/s</div>
+          <div class="kpi-s">Sustained across 5,700+ tokens</div>
         </div>
         <div class="kpi">
-          <div class="kpi-k">External Code Audit</div>
+          <div class="kpi-k">External Audit</div>
           <div class="kpi-v pine">5.5 / 8 &rarr; 7.0 / 8</div>
-          <div class="kpi-s">1-shot &rarr; 1 review turn (17.5K ctx)</div>
+          <div class="kpi-s">1-shot &rarr; 1 review turn</div>
         </div>
       </div>
     </div>
@@ -178,7 +178,7 @@
         <div class="kicker">01 &middot; Live Reasoning Visual (&lt;think&gt; Trace)</div>
         <h2>Inside the Model's Reasoning Trace on 8 GB VRAM</h2>
       </div>
-      <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);">100% Full 4-bit S4 &middot; 0% CUDA &middot; 0% Python</span>
+      <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);">Single 8 GB Consumer GPU &middot; Zero Cherry-Picking</span>
     </div>
 
     <div class="think-stage">
@@ -269,9 +269,9 @@
     </div>
 
     <div class="repro">
-      <div class="kicker" style="color:#F0B45A;">Reproduce This Exact Run on Your Own 8 GB GPU (0% CUDA &middot; 0% Python)</div>
-      <h2 style="margin:6px 0 8px;color:#FFFDF9;font-size:22px;">One 367 KB Binary. Any Standard Hugging Face Model.</h2>
-      <p style="margin:0;color:#C9BFAF;font-size:14px;">Install OROCHI, let the hardware probe inspect your GPU automatically, and stream standard unmodified weights on the fly:</p>
+      <div class="kicker" style="color:#F0B45A;">Reproduce This Exact Run on Your Own 8 GB GPU</div>
+      <h2 style="margin:6px 0 8px;color:#FFFDF9;font-size:22px;">Two Commands. Any Standard Model.</h2>
+      <p style="margin:0;color:#C9BFAF;font-size:14px;">Install OROCHI, let it check your GPU automatically, and run the exact same prompt locally in minutes:</p>
       <pre>curl -fsSL https://orochi.juvina.ai/install.sh | sh
 orochi run Qwen/Qwen3.5-35B-A3B --port 8080</pre>
     </div>
@@ -280,7 +280,7 @@ orochi run Qwen/Qwen3.5-35B-A3B --port 8080</pre>
 
 <footer>
   <div class="container foot-inner">
-    <div><span class="orochi-word">OROCHI 大蛇</span> &middot; Pure C++17 + Vulkan 1.2 &middot; 0% CUDA &middot; 0% Python</div>
+    <div><span class="orochi-word">OROCHI 大蛇</span> &middot; Real AI Work on Everyday Hardware</div>
     <div class="foot-links">
       <a href="./index.html">Home</a>
       <a href="./benchmarks.html">164-Task HumanEval Audit</a>
