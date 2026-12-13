@@ -6,10 +6,10 @@
 
   <h1>OROCHI &nbsp;大蛇</h1>
 
-  <p><strong>Run standard 71.9 GB open-weights models on a single 8 GB consumer GPU — 0% CUDA, 0% Python, 0% PyTorch, 0% 2-bit.</strong></p>
+  <p><strong>Everyone else posts synthetic <code>tok/s</code> screenshots on toy prompts. Nobody else publishes real difficult prompt wins. OROCHI proves serious engineering work on a single 8 GB GPU — 0% CUDA, 0% Python, 0% PyTorch, 0% 2-bit.</strong></p>
 
   <p>
-    A single <strong>~390 KB Pure C++17 + Vulkan 1.2</strong> binary with built-in GPU hardware probing, on-the-fly 4-bit <code>S4</code> streaming compression from official Hugging Face weights, Dual-Brain GPU + Host RAM co-execution, Prefix KV caching, and a 32K+ 4-bit <code>S4</code> KV cache.
+    A single <strong>367 KB Pure C++17 + Vulkan 1.2</strong> binary (`149 KB` `.tar.gz`) with built-in GPU hardware probing, on-the-fly <strong>100% Full 4-bit <code>S4</code></strong> streaming compression from official Hugging Face weights, Dual-Brain GPU + Host RAM co-execution, Prefix KV + DeltaNet caching, and a 32K+ 4-bit <code>S4</code> KV cache.
   </p>
 
   <p>
@@ -41,7 +41,7 @@
 OROCHI is **model-agnostic** — no custom model uploads required. Bring your own standard Hugging Face model (Dense or MoE):
 
 ```bash
-# 1. Install the single ~390 KB OROCHI binary (0% CUDA · 0% Python · 0% PyTorch)
+# 1. Install the single 367 KB OROCHI binary (0% CUDA · 0% Python · 0% PyTorch)
 curl -fsSL https://orochi.juvina.ai/install.sh | sh
 
 # 2. Point OROCHI at any official Hugging Face repo or local .safetensors folder
@@ -68,9 +68,11 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 ---
 
-## Real Work Proof — Not Empty `tok/s` Screenshots
+## Real Difficult Prompt Wins — Not Empty `tok/s` Screenshots
 
-See the full unedited **live `<think>` reasoning trace** + **700+ lines of systems-grade TypeScript & Jest tests** (`tokenBucketScheduler.ts` + `tokenBucketScheduler.test.ts` — scored **`5.5/8 → 7.0/8`** on external audit at `17.5K` context inside `7.38 / 8.00 GiB` VRAM) at **[orochi.juvina.ai/proof.html](https://orochi.juvina.ai/proof.html)**.
+No other local inference repo dares to show a genuinely hard multi-file systems prompt running end-to-end on an 8 GB card — no verbatim `<think>` trace, no unedited 700+ line output, no honest line-by-line grading deductions, and no raw 164/164 audit ledger. **OROCHI shows all of it:**
+
+- **Hard Systems Spec (`tokenBucketScheduler.ts` + `tokenBucketScheduler.test.ts`):** Monotonic clock, `BigInt` pre-addition safe-integer overflow bounds, zero 32-bit bitwise ops, FIFO lease reclamation, and a 150-step invariant Jest suite — **verbatim 6,922-char `<think>` trace** + unedited Turn 1 (**`5.5/8`** @ `25.33 tok/s`) & Turn 2 (**`7.0/8`** @ `17,488` ctx inside `7.38 / 8.00 GiB` VRAM): **[orochi.juvina.ai/proof.html](https://orochi.juvina.ai/proof.html)**
 
 ---
 
@@ -80,8 +82,8 @@ Every number below is measured live on a single consumer **8 GB RTX 3070** (`B=1
 
 | Model | Native BF16 | Active VRAM | Real `B=1` Speed | Official HumanEval (`pass@1`) | Runtime |
 | :--- | :---: | :---: | :---: | :--- | :---: |
-| **Qwen/Qwen3.5-35B-A3B** *(35B MoE · 3B Active · 100% 4-bit S4 · 32K S4 KV)* | `71.9 GB` | **`7.38 / 8 GB`** | **`21.35 tok/s` avg**<br />*(`31.15 tok/s` peak)* | **`90.85%`** (`149/164`) · Raw [CSV](./docs/benchmarks/moe_humaneval_164.csv) | `387 KB` Vulkan 1.2 |
-| **Qwen/Qwen3.5-27B** *(27.8B Full Dense · 100% 4-bit S4 Dual-Brain · 0% 2-bit)* | `55.6 GB` | **`7.53 / 8 GB`** | **`2.02 tok/s`** *(8 GB DDR4)*<br />*(`25+ tok/s` on 16 GB GPU)* | **Verified live** *(audit running)* | `387 KB` Vulkan 1.2 |
+| **Qwen/Qwen3.5-35B-A3B** *(35B MoE · 3B Active · 100% 4-bit S4 · 32K S4 KV)* | `71.9 GB` | **`7.38 / 8 GB`** | **`21.35 tok/s` avg**<br />*(`31.15 tok/s` peak)* | **`90.85%`** (`149/164`) · Raw [CSV](./docs/benchmarks/moe_humaneval_164.csv) | `367 KB` Vulkan 1.2 |
+| **Qwen/Qwen3.5-27B** *(27.8B Full Dense · 100% 4-bit S4 Dual-Brain · 0% 2-bit)* | `55.6 GB` | **`7.53 / 8 GB`** | **`2.0 tok/s`** *(8 GB DDR4)*<br />*(16 GB+ runs all-VRAM)* | **`97.14%`** *(34/35 live · audit running)* | `367 KB` Vulkan 1.2 |
 
 > Full raw 164-task CSV/JSON ledgers (including every PASS and every FAIL) live in [`/docs/benchmarks`](./docs/benchmarks/) and interactively at **[orochi.juvina.ai/benchmarks.html](https://orochi.juvina.ai/benchmarks.html)**.
 
