@@ -6,10 +6,16 @@
 
   <h1>OROCHI &nbsp;大蛇</h1>
 
+  <p>
+    <a href="https://github.com/1picassoai/orochi">
+      <img src="./assets/star-callout.svg" alt="★ ★ If OROCHI earns your respect on your GPU, leave a Star to back independent bare-metal AI ★ ★" width="760" />
+    </a>
+  </p>
+
   <p><strong>Everyone else posts synthetic <code>tok/s</code> screenshots on toy prompts. Nobody else publishes real difficult prompt wins. OROCHI proves serious engineering work on a single 8 GB GPU — 0% CUDA, 0% Python, 0% PyTorch, 0% 2-bit.</strong></p>
 
   <p>
-    A single <strong>367 KB Pure C++17 + Vulkan 1.2</strong> binary (`149 KB` `.tar.gz`) with built-in GPU hardware probing, on-the-fly <strong>100% Full 4-bit <code>S4</code></strong> streaming compression from official Hugging Face weights, Dual-Brain GPU + Host RAM co-execution, Prefix KV + DeltaNet caching, and a 32K+ 4-bit <code>S4</code> KV cache.
+    A single <strong>367 KB Pure C++17 + Vulkan 1.2</strong> binary (<code>149 KB</code> <code>.tar.gz</code>) with built-in GPU hardware probing, on-the-fly <strong>100% Full 4-bit <code>S4</code></strong> streaming compression from official Hugging Face weights, Dual-Brain GPU + Host RAM co-execution, Prefix KV + DeltaNet caching, and a 32K+ 4-bit <code>S4</code> KV cache.
   </p>
 
   <p>

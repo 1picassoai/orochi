@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="44" viewBox="0 0 760 44" role="img" aria-label="If OROCHI earns your respect on your GPU, leave a Star to back independent bare-metal AI">
+  <rect x="1" y="1" width="758" height="42" rx="6" fill="#191714" stroke="#B8351A" stroke-width="1.5"/>
+  <text x="380" y="27" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" letter-spacing="0.3" fill="#F0B45A">
+    <tspan fill="#FFD166">&#9733; &#9733;</tspan>
+    <tspan dx="10" fill="#F5D08A">If OROCHI earns your respect on your GPU, leave a Star to back independent bare-metal AI</tspan>
+    <tspan dx="10" fill="#FFD166">&#9733; &#9733;</tspan>
+  </text>
+</svg>
