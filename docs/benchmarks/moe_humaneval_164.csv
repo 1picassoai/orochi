@@ -1,0 +1,219 @@
+task_id,passed,tps,tokens,sec,err
+HumanEval/0,True,18.3,189,17.81,
+HumanEval/1,True,18.79,217,18.04,
+HumanEval/2,True,16.98,96,12.18,
+HumanEval/3,True,20.66,156,13.5,
+HumanEval/4,True,17.72,165,16.24,
+HumanEval/5,True,20.55,144,13.03,
+HumanEval/6,True,21.93,213,17.07,
+HumanEval/7,True,17.14,111,13.09,
+HumanEval/8,True,24.54,155,13.41,
+HumanEval/9,True,15.47,160,18.04,
+HumanEval/10,True,21.86,275,20.29,
+HumanEval/11,True,19.84,163,14.26,
+HumanEval/12,True,20.3,164,13.79,
+HumanEval/13,True,19.64,106,9.75,
+HumanEval/14,True,17.7,83,10.25,
+HumanEval/15,True,19.64,91,10.28,
+HumanEval/16,True,23.02,80,7.09,
+HumanEval/17,True,17.86,247,23.36,
+HumanEval/18,True,17.31,172,16.01,
+HumanEval/19,True,27.74,227,13.34,
+HumanEval/20,True,25.03,310,19.16,
+HumanEval/21,True,18.91,237,20.26,
+HumanEval/22,True,22.14,118,10.41,
+HumanEval/23,True,22.36,52,5.64,
+HumanEval/24,True,20.06,146,11.77,
+HumanEval/25,True,19.95,212,17.59,
+HumanEval/26,True,23.61,117,9.15,
+HumanEval/27,True,18.69,64,7.49,
+HumanEval/28,True,17.75,69,9.15,
+HumanEval/29,True,22.98,106,9.1,
+HumanEval/30,True,17.24,138,15.52,
+HumanEval/31,True,21.7,212,15.98,
+HumanEval/32,False,20.16,654,44.93,"t call last):
+  File ""/tmp/tmpa7hvn1l8.py"", line 91, in <module>
+    check(find_zero)
+  File ""/tmp/tmpa7hvn1l8.py"", line 87, in check
+    assert math.fabs(poly(coeffs, solution)) < 1e-4
+AssertionError"
+HumanEval/33,True,21.1,275,22.57,
+HumanEval/34,True,18.57,86,10.0,
+HumanEval/35,True,21.61,148,13.05,
+HumanEval/36,True,22.89,138,10.91,
+HumanEval/37,True,21.17,235,18.49,
+HumanEval/38,False,22.55,268,19.28,"in <module>
+    check(decode_cyclic)
+  File ""/tmp/tmptqx_9uva.py"", line 35, in check
+    encoded_str = encode_cyclic(str)
+NameError: name 'encode_cyclic' is not defined. Did you mean: 'decode_cyclic'?"
+HumanEval/39,True,16.94,248,21.22,
+HumanEval/40,True,18.92,338,24.89,
+HumanEval/41,True,20.58,212,17.75,
+HumanEval/42,True,20.46,131,13.57,
+HumanEval/43,True,20.89,200,17.24,
+HumanEval/44,True,20.11,168,13.07,
+HumanEval/45,True,14.31,59,7.89,
+HumanEval/46,True,19.61,321,24.77,
+HumanEval/47,True,23.1,169,12.69,
+HumanEval/48,True,22.74,86,7.86,
+HumanEval/49,True,20.47,146,13.93,
+HumanEval/50,True,21.65,132,11.37,
+HumanEval/51,True,26.1,165,12.97,
+HumanEval/52,True,20.57,99,9.73,
+HumanEval/53,True,20.5,62,7.5,
+HumanEval/54,True,17.6,160,16.35,
+HumanEval/55,True,19.54,137,13.01,
+HumanEval/56,True,23.89,171,11.9,
+HumanEval/57,True,19.01,173,14.05,
+HumanEval/58,True,20.33,141,13.09,
+HumanEval/59,True,23.49,191,12.42,
+HumanEval/60,True,20.35,124,11.15,
+HumanEval/61,True,20.5,155,13.86,
+HumanEval/62,True,20.44,210,16.17,
+HumanEval/63,True,21.47,268,20.25,
+HumanEval/64,True,19.74,215,18.56,
+HumanEval/65,True,24.55,189,12.58,
+HumanEval/66,True,25.51,139,11.79,
+HumanEval/67,True,17.28,395,35.58,
+HumanEval/68,True,18.48,220,26.42,
+HumanEval/69,True,28.1,226,15.05,
+HumanEval/70,True,25.23,247,14.84,
+HumanEval/71,True,20.4,218,16.0,
+HumanEval/72,True,20.53,216,23.71,
+HumanEval/73,True,19.46,225,20.1,
+HumanEval/74,True,20.64,263,22.32,
+HumanEval/75,True,19.17,243,18.29,
+HumanEval/76,False,19.23,367,24.62,".py"", line 65, in check
+    assert candidate(1, 12)==True, ""This prints if this assert fails 2 (also good for debugging!)""
+AssertionError: This prints if this assert fails 2 (also good for debugging!)"
+HumanEval/77,True,22.1,255,18.61,
+HumanEval/78,True,18.24,382,34.08,
+HumanEval/79,True,17.35,235,23.28,
+HumanEval/80,True,24.2,195,12.91,
+HumanEval/81,True,16.24,287,32.12,
+HumanEval/82,True,23.77,166,11.65,
+HumanEval/83,True,21.14,325,17.95,
+HumanEval/84,True,17.61,207,18.94,
+HumanEval/85,True,19.04,117,10.47,
+HumanEval/86,True,24.97,199,13.13,
+HumanEval/87,True,16.93,355,32.92,
+HumanEval/88,True,22.71,304,22.92,
+HumanEval/89,True,18.76,261,20.02,
+HumanEval/90,True,21.89,225,17.52,
+HumanEval/91,True,23.91,260,15.54,
+HumanEval/92,True,14.75,222,25.01,
+HumanEval/93,False,26.88,306,16.55,"py"", line 41, in check
+    assert candidate('Mudasir') == 'mWDCSKR', ""This prints if this assert fails 2 (good for debugging!)""
+AssertionError: This prints if this assert fails 2 (good for debugging!)"
+HumanEval/94,True,18.03,464,39.96,
+HumanEval/95,True,27.22,165,13.41,
+HumanEval/96,True,16.76,301,24.78,
+HumanEval/97,True,24.27,152,13.74,
+HumanEval/98,True,21.79,125,10.09,
+HumanEval/99,True,26.81,211,13.84,
+HumanEval/100,True,20.93,227,16.54,
+HumanEval/101,True,27.91,153,11.69,
+HumanEval/102,True,23.8,163,11.09,
+HumanEval/103,True,19.01,258,21.41,
+HumanEval/104,True,25.18,177,12.9,
+HumanEval/105,True,22.84,247,20.89,
+HumanEval/106,True,15.99,241,24.84,
+HumanEval/107,True,23.18,325,22.51,
+HumanEval/108,True,20.42,233,18.46,
+HumanEval/109,False,20.63,549,39.06,".py"", line 56, in check
+    assert candidate([3, 4, 5, 1, 2])==True, ""This prints if this assert fails 1 (good for debugging!)""
+AssertionError: This prints if this assert fails 1 (good for debugging!)"
+HumanEval/110,True,21.38,340,29.41,
+HumanEval/111,True,21.01,252,18.29,
+HumanEval/112,True,19.97,242,20.89,
+HumanEval/113,True,24.95,331,20.61,
+HumanEval/114,True,17.63,192,16.46,
+HumanEval/115,True,25.6,348,32.0,
+HumanEval/116,False,19.64,262,20.85,":
+  File ""/tmp/tmpmg2los55.py"", line 41, in <module>
+    check(sort_array)
+  File ""/tmp/tmpmg2los55.py"", line 28, in check
+    assert candidate([-2,-3,-4,-5,-6]) == [-4, -2, -6, -5, -3]
+AssertionError"
+HumanEval/117,True,26.65,301,20.43,
+HumanEval/118,True,22.02,278,19.32,
+HumanEval/119,True,18.18,301,27.89,
+HumanEval/120,True,21.96,287,20.98,
+HumanEval/121,True,20.44,165,14.05,
+HumanEval/122,True,24.17,212,16.28,
+HumanEval/123,True,20.97,336,24.76,
+HumanEval/124,True,23.67,632,43.66,
+HumanEval/125,False,19.44,223,18.77,"ck (most recent call last):
+  File ""/tmp/tmplp96500g.py"", line 36, in <module>
+    check(split_words)
+  File ""/tmp/tmplp96500g.py"", line 30, in check
+    assert candidate(""abcdef"") == 3
+AssertionError"
+HumanEval/126,False,25.19,355,26.03," line 51, in check
+    assert candidate([1, 2, 2, 3, 3, 4]) == True, ""This prints if this assert fails 7 (good for debugging!)""
+AssertionError: This prints if this assert fails 7 (good for debugging!)"
+HumanEval/127,False,14.41,373,37.62,"cent call last):
+  File ""/tmp/tmpg8y89l2y.py"", line 68, in <module>
+    check(intersection)
+  File ""/tmp/tmpg8y89l2y.py"", line 56, in check
+    assert candidate((-1, 1), (0, 4)) == ""NO""
+AssertionError"
+HumanEval/128,True,27.8,244,13.9,
+HumanEval/129,True,21.58,624,46.98,
+HumanEval/130,False,17.59,768,53.62,"File ""/tmp/tmpd49mpake.py"", line 1
+    ```python
+    ^
+SyntaxError: invalid syntax"
+HumanEval/131,True,28.44,136,8.38,
+HumanEval/132,False,17.71,280,22.37,"ecent call last):
+  File ""/tmp/tmpo3j2g34j.py"", line 56, in <module>
+    check(is_nested)
+  File ""/tmp/tmpo3j2g34j.py"", line 38, in check
+    assert candidate('[]]]]]]][[[[[]') == False
+AssertionError"
+HumanEval/133,True,22.28,184,17.22,
+HumanEval/134,False,23.5,269,16.85,"):
+  File ""/tmp/tmp_x0ts4bk.py"", line 55, in <module>
+    check(check_if_last_char_is_a_letter)
+  File ""/tmp/tmp_x0ts4bk.py"", line 46, in check
+    assert candidate(""eeeee e "") == False
+AssertionError"
+HumanEval/135,True,19.61,163,12.94,
+HumanEval/136,True,15.83,211,22.44,
+HumanEval/137,True,28.55,245,14.21,
+HumanEval/138,True,19.07,187,13.27,
+HumanEval/139,True,19.28,169,14.84,
+HumanEval/140,False,23.25,243,16.62,"e(""Yellow Yellow  Dirty  Fellow"") == ""Yellow_Yellow__Dirty__Fellow"", ""This prints if this assert fails 3 (good for debugging!)""
+AssertionError: This prints if this assert fails 3 (good for debugging!)"
+HumanEval/141,True,21.19,399,26.66,
+HumanEval/142,True,16.94,240,26.05,
+HumanEval/143,True,28.03,278,15.61,
+HumanEval/144,True,18.15,268,24.93,
+HumanEval/145,False,26.24,248,15.55,"tmp/tmpxyhoimmi.py"", line 40, in <module>
+    check(order_by_points)
+  File ""/tmp/tmpxyhoimmi.py"", line 28, in check
+    assert candidate([1, 11, -1, -11, -12]) == [-1, -11, 1, -12, 11]
+AssertionError"
+HumanEval/146,True,23.49,260,15.9,
+HumanEval/147,True,17.47,577,40.2,
+HumanEval/148,True,29.68,138,17.98,
+HumanEval/149,True,29.8,257,14.9,
+HumanEval/150,True,31.15,170,9.09,
+HumanEval/151,True,27.99,226,12.97,
+HumanEval/152,True,18.73,258,26.05,
+HumanEval/153,True,26.59,290,23.06,
+HumanEval/154,True,22.14,191,15.28,
+HumanEval/155,True,15.47,132,14.04,
+HumanEval/156,True,26.37,283,19.17,
+HumanEval/157,True,20.71,198,14.03,
+HumanEval/158,True,19.49,186,16.55,
+HumanEval/159,True,23.66,358,28.06,
+HumanEval/160,True,15.92,368,31.42,
+HumanEval/161,True,30.46,192,11.63,
+HumanEval/162,True,26.52,119,8.1,
+HumanEval/163,False,20.02,167,14.36,"le ""/tmp/tmpirih7601.py"", line 32, in <module>
+    check(generate_integers)
+  File ""/tmp/tmpirih7601.py"", line 22, in check
+    assert candidate(2, 10) == [2, 4, 6, 8], ""Test 1""
+AssertionError: Test 1"

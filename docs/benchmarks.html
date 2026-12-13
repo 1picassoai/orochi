@@ -99,10 +99,9 @@
     </a>
     <div class="nav-links">
       <a href="./index.html#models-live">Models</a>
+      <a href="./proof.html" style="color:var(--vermilion);font-weight:700;">Real Work Proof</a>
       <a href="./benchmarks.html" class="active">Benchmarks</a>
-      <a href="./index.html#physics">The Physics</a>
-      <a href="./index.html#indie">Indie Devs</a>
-      <a href="./index.html#teams">Teams</a>
+      <a href="https://github.com/1picassoai/orochi/blob/main/INSTALL.md" target="_blank" rel="noopener">Install</a>
     </div>
     <div class="nav-cta">
       <a class="btn" href="./index.html">&larr; Home</a>
@@ -279,7 +278,7 @@ function renderTable() {
 }
 
 const MATRIX_ROWS = [
-  { hw: 'RTX 3070 (8 GB · Ampere)', model: 'Qwen3.5-35B-A3B (MoE · 0% CUDA)', pack: '71.9 GB BF16 → Full 4-bit S4', vram: '7.15 / 8 GB', prefill: '43.9 tok/s (Vulkan)', decode: '30.94 tok/s (41.9 peak)', status: 'Verified Live · 92.68% HumanEval (152/164)' },
+  { hw: 'RTX 3070 (8 GB · Ampere)', model: 'Qwen/Qwen3.5-35B-A3B (MoE · 0% CUDA · v0.1.0)', pack: '71.9 GB BF16 → 100% Full 4-bit S4', vram: '7.38 / 8 GB', prefill: '32K S4 KV + Prefix Cache', decode: '21.35 avg (31.15 peak)', status: 'v0.1.0 Verified · 90.85% HumanEval (149/164)' },
   { hw: 'RTX 3070 (8 GB · Ampere)', model: 'Qwen3.8-27B (Dense DeltaNet)', pack: '55.6 GB BF16 → Mixed VQ/S4', vram: '7.67 / 8 GB', prefill: 'Verified B=1', decode: '26.57 tok/s', status: 'Verified Live · 89.02% HumanEval (146/164)' },
   { hw: 'RTX 5060 (8 GB · Blackwell)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 423.7 GB/s Peak', vram: '7.96 GB', prefill: '1.18 ms DeltaNet', decode: '323.2 GB/s S4 (76.3%)', status: 'Verified Bare-Metal · 46.1 tok/s MLP' },
   { hw: 'RTX 4060 (8 GB · Ada)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 266.3 GB/s Peak', vram: '8.00 GB', prefill: '0.88 ms DeltaNet', decode: '257.6 GB/s S4 (96.7%)', status: 'Verified Bare-Metal · 43.6 tok/s MLP' },
@@ -313,10 +312,10 @@ renderMatrix();
 
 const AUDITS = {
   qwen35: {
-    json: './benchmarks/qwen35_35b_a3b_humaneval_164.json',
-    csv:  './benchmarks/qwen35_35b_a3b_humaneval_164.csv',
-    vram: '7.15 / 8 GB',
-    lead: 'Every single one of the 164 official OpenAI HumanEval tasks executed live on <strong>Qwen3.5-35B-A3B</strong> (<code>35B</code> MoE / <code>3B</code> active, <code>71.9 GB</code> native BF16 packed to Full 4-bit S4) on a single consumer <strong>8 GB RTX 3070</strong> using our <code>112 KB</code> pure <strong>Vulkan 1.2 engine (0% CUDA, 0% PyTorch, 0.0 MiB PCIe weight DMA)</strong> &mdash; inspect every PASS and FAIL below, or download the raw CSV directly.'
+    json: './benchmarks/moe_humaneval_164.json',
+    csv:  './benchmarks/moe_humaneval_164.csv',
+    vram: '7.38 / 8 GB',
+    lead: 'Every single one of the 164 official OpenAI HumanEval tasks executed live on official unmodified <strong>Qwen/Qwen3.5-35B-A3B</strong> (<code>35B</code> MoE / <code>3B</code> active, <code>71.9 GB</code> native BF16 streamed &amp; compressed on the fly to 100% Full 4-bit S4, 0% 2-bit) on a single consumer <strong>8 GB RTX 3070</strong> using our shipped <strong><code>367 KB</code> Pure C++17 + Vulkan 1.2 binary (0% CUDA, 0% Python, 0% PyTorch, 32K S4 KV)</strong> &mdash; inspect every PASS and FAIL below, or download the raw CSV directly.'
   },
   qwen: {
     json: './benchmarks/qwen38_27b_humaneval_164.json',
