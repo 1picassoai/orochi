@@ -1,7 +1,7 @@
-# Installing & Running OROCHI
+# Installing & Running OROCHI (`v0.2.0`)
 
-OROCHI is a single, self-contained **Pure C++17 + Vulkan 1.2** binary (`~367 KB`) — **0% CUDA, 0% Python, 0% PyTorch, 0% 2-bit**.  
-It runs standard, unmodified open-weights models (Dense or MoE) directly on consumer GPUs (NVIDIA, AMD, or Intel).
+OROCHI is a single, self-contained **Pure C++17 + Vulkan 1.2** binary (`831 KB`, `341 KB` `.tar.gz`) — **0% CUDA, 0% Python, 0% PyTorch**.  
+It runs standard, unmodified open-weights models (Full Dense or MoE) directly on consumer GPUs (NVIDIA, AMD, or Intel).
 
 > **Requirements:** Linux `x86_64` with any Vulkan 1.2–capable GPU (NVIDIA, AMD, or Intel).  
 > Standard desktop Linux drivers already include `libvulkan.so.1`. On minimal/headless Ubuntu or Docker containers, install `sudo apt install -y libvulkan1 libegl1` (NVIDIA) or `sudo apt install -y libvulkan1 mesa-vulkan-drivers` (AMD/Intel). No CUDA Toolkit, no Vulkan SDK, no Python, and no PyTorch needed.
@@ -19,7 +19,7 @@ curl -fsSL https://orochi.juvina.ai/install.sh | sh
 Or download the binary directly from **[GitHub Releases](https://github.com/1picassoai/orochi/releases)**, extract it, and make it executable:
 
 ```bash
-tar -xzf orochi-v0.1.0-linux-x86_64.tar.gz
+tar -xzf orochi-v0.2.0-linux-x86_64.tar.gz
 chmod +x orochi
 ```
 
@@ -42,38 +42,39 @@ Example live output on an 8 GB consumer GPU:
   GPU Device        : NVIDIA GeForce RTX 3070
   Dedicated VRAM    : 8.00 GiB
   Real GDDR BW      : 428.6 GB/s (measured live)
-  Precision Floor   : 100% Full 4-bit S4 (0% 2-bit · 0% 3-bit)
-  71.9 GB 35B MoE   : READY (Dual-Brain GPU+RAM · 100% 4-bit S4)
-  55.6 GB 27B Dense : Dual-Brain GPU+RAM (4-bit S4 · 16 GB+ for all-GPU)
+  MoE Precision     : 100% Full 4-bit S4 (0% 2-bit)
+  71.9 GB 35B MoE   : READY (Dual-Brain GPU+RAM)
+  55.6 GB 27B Dense : READY (Dual-Brain GPU+RAM)
   <=14B Dense (28G) : FITS 100% ON GPU (4-bit S4)
 ================================================================
 ```
 
 ---
 
-## Step 3 — Run Your Own Model (Dense or MoE)
+## Step 3 — Run Any Standard Model (Full Dense or MoE)
 
-OROCHI is **model-agnostic** — there are no custom OROCHI model repos to download. Point `orochi run` at any standard Hugging Face repo ID or local folder containing `config.json` and `.safetensors` weights:
+OROCHI is **model-agnostic** — no custom model repos required. Point `orochi run` at any standard Hugging Face repo ID or local folder containing `config.json` and `.safetensors` weights:
 
 ```bash
-# Option A: Official Hugging Face model ID (Dense or MoE)
-orochi run Qwen/Qwen3.5-27B
-# or
-orochi run Qwen/Qwen3.5-35B-A3B
+# Full Dense 27B (55.6 GB BF16) on an 8 GB GPU:
+orochi run Qwen/Qwen3.8-27B --port 8080
 
-# Option B: Any local directory with config.json + .safetensors
-orochi run /path/to/your/model
+# Or 35B MoE (71.9 GB BF16) on an 8 GB GPU:
+orochi run Qwen/Qwen3.5-35B-A3B --port 8080
+
+# Or any local directory with config.json + .safetensors:
+orochi run /path/to/your/model --port 8080
 ```
 
 ### What Happens Automatically on First Run
 
 1. **Hardware Probe Runs First** — OROCHI measures your exact GPU VRAM and real memory bandwidth.
-2. **Model Inspection (`config.json`)** — automatically detects Dense vs. MoE architecture, layer dimensions, attention/router layout, and model size.
-3. **One-Time On-The-Fly Compression** — streams **1 `.safetensors` shard at a time** (minimal temp disk usage), compresses directly on your GPU into OROCHI's hardware-fitted layout, cleans up the temporary shard, and saves a local `.oro` cache on your machine.
+2. **Model Inspection (`config.json`)** — automatically detects Dense vs. MoE architecture and fits the model to your hardware.
+3. **One-Time On-The-Fly Packing** — streams **1 `.safetensors` shard at a time** (minimal temp disk usage), compresses directly into OROCHI's hardware-fitted layout, cleans up the temporary shard, and saves a local `.oro` cache.
 4. **Starts Serving Immediately** — launches both:
    - **Web Chat UI:** `http://127.0.0.1:8080`
    - **OpenAI-Compatible API:** `http://127.0.0.1:8080/v1/chat/completions`
-5. **Fast Restarts (`~5s`)** — every subsequent `orochi run ...` loads straight from your local `.oro` cache with zero re-compression.
+5. **Fast Restarts** — subsequent `orochi run ...` launches load straight from your local `.oro` cache with zero re-downloading.
 
 ### Quick API Test
 
@@ -88,6 +89,6 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 ---
 
-## Need Help or Running a Different Model?
+## Need Help or Testing a Different Model?
 
-If you have any issues installing OROCHI or running your model, please let us know in the **[GitHub Issues](https://github.com/1picassoai/orochi/issues)** section and include the output of `orochi probe` along with the model you tried.
+If you run into any issues installing OROCHI or running your model, please open an issue in **[GitHub Issues](https://github.com/1picassoai/orochi/issues)** with your `orochi probe` output and model name.

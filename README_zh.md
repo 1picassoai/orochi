@@ -1,0 +1,82 @@
+<div align="center">
+  <p>
+    <a href="./README.md">English</a> &middot;
+    <strong>中文</strong> &middot;
+    <a href="./README_ja.md">日本語</a>
+  </p>
+
+  <a href="https://orochi.juvina.ai">
+    <img src="./assets/orochi-icon.png" alt="OROCHI" width="112" height="112" />
+  </a>
+
+  <h1>OROCHI &nbsp;大蛇</h1>
+
+  <p><strong>在单张 8 GB 消费级显卡上流畅运行 55 GB+ 全稠密（Full Dense）27B 与 72 GB MoE 大模型 —— 纯 C++17 + Vulkan 1.2（0% CUDA、0% Python、0% PyTorch）。</strong></p>
+
+  <p>
+    仅 <strong>831 KB</strong> 的单一原生可执行文件（<code>341 KB</code> <code>.tar.gz</code>），内置 GPU 自动探测、标准 Hugging Face <code>.safetensors</code> 流式边下边压缩、GPU + 内存双脑协同，以及本地 Web 对话界面与 OpenAI 兼容 API。
+  </p>
+
+  <p>
+    <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/badge/release-v0.2.0%20Linux%20x86__64-215440?style=flat-square" alt="Release v0.2.0" /></a>
+    <img src="https://img.shields.io/badge/runtime-Pure%20Vulkan%201.2%20(0%25%20CUDA)-B8351A?style=flat-square" alt="Pure Vulkan 1.2" />
+    <img src="https://img.shields.io/badge/27B%20Dense%208GB-16.18%20tok%2Fs%20%7C%2072.56%25%20HE-215440?style=flat-square" alt="27B Dense" />
+    <img src="https://img.shields.io/badge/35B%20MoE%208GB-21.35%20tok%2Fs%20%7C%2090.85%25%20HE-B8351A?style=flat-square" alt="35B MoE" />
+  </p>
+
+  <p>
+    <a href="./INSTALL.md"><strong>安装与快速开始</strong></a> &middot;
+    <a href="https://orochi.juvina.ai/proof.html"><strong>真实难题实战证明 (&lt;think&gt; + 代码)</strong></a> &middot;
+    <a href="https://orochi.juvina.ai/benchmarks.html">164 题 HumanEval 完整审计</a> &middot;
+    <a href="https://orochi.juvina.ai">官网</a> &middot;
+    <a href="https://github.com/1picassoai/orochi/issues">Issues 反馈</a>
+  </p>
+
+  <br />
+  <a href="https://orochi.juvina.ai">
+    <img src="./assets/orochi-architecture.gif" alt="OROCHI — 纯 Vulkan 1.2 裸金属推理引擎" width="100%" />
+  </a>
+</div>
+
+---
+
+## 两行命令安装并运行（Linux `x86_64` · 支持 NVIDIA / AMD / Intel Vulkan 1.2）
+
+OROCHI **不绑定单一模型**，无需下载魔改权重，直接指向任意标准 Hugging Face 仓库或本地 `.safetensors` 目录即可：
+
+```bash
+# 1. 一键安装仅 831 KB 的 OROCHI 单文件引擎（0% CUDA · 0% Python · 0% PyTorch）
+curl -fsSL https://orochi.juvina.ai/install.sh | sh
+
+# 2. 在 8 GB 显卡上直接运行 55.6 GB 全稠密 27B 或 71.9 GB 35B MoE 模型：
+orochi run Qwen/Qwen3.8-27B --port 8080
+# 或
+orochi run Qwen/Qwen3.5-35B-A3B --port 8080
+```
+
+**首次运行会自动完成：**
+1. **硬件探测（`orochi probe`）** — 0.2 秒实测显存容量与真实带宽。
+2. **自动解析模型（`config.json`）** — 自动识别 Dense / MoE 结构并适配你的硬件。
+3. **流式单分片打包** — 每次仅处理一个 `.safetensors` 分片并保存本地 `.oro` 缓存，自动清理临时文件。
+4. **立即启动服务** — 自动拉起本地 **Web 对话界面**（`http://127.0.0.1:8080`）和 **OpenAI 兼容 API**（`/v1/chat/completions`），可直接接入 Cursor、Cline、Codex 等工具。
+
+---
+
+## 实测 164/164 官方 HumanEval 基准（`v0.2.0` · 单张 8 GB RTX 3070）
+
+以下全部数据均在单张消费级 **8 GB RTX 3070** 上实测（单并发 `B=1` 官方 `pass@1`、无批处理作弊、无草稿投机、**0% CUDA、0% Python、0% PyTorch**）：
+
+| 模型 | 原始 BF16 体积 | 运行模式 | 实测显存占用 | 真实 `B=1` 速度 | 官方 HumanEval (`pass@1`) |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| **Qwen/Qwen3.8-27B**<br />*（27.8B 全稠密）* | `55.6 GB` | 混合 4-bit / 2-bit · 双脑协同 | **`7.47 / 8 GB`** | **`16.18 tok/s` 平均**<br />*（峰值 `17.39 tok/s`）* | **`72.56%`** (`119/164`) · 原始 [CSV](./docs/benchmarks/qwen38_27b_humaneval_164.csv) |
+| **Qwen/Qwen3.5-35B-A3B**<br />*（35B MoE · 3B 激活）* | `71.9 GB` | 全 4-bit · 双脑协同 | **`7.38 / 8 GB`** | **`21.35 tok/s` 平均**<br />*（峰值 `31.15 tok/s`）* | **`90.85%`** (`149/164`) · 原始 [CSV](./docs/benchmarks/moe_humaneval_164.csv) |
+
+> 全部 164 题原始 CSV/JSON（包含每一道通过与失败的记录）均公开发布在 [`/docs/benchmarks`](./docs/benchmarks/) 与 **[orochi.juvina.ai/benchmarks.html](https://orochi.juvina.ai/benchmarks.html)**。
+
+---
+
+## 社区与支持
+
+- **问题反馈与新模型测试：** 欢迎在 **[GitHub Issues](https://github.com/1picassoai/orochi/issues)** 贴出你的 `orochi probe` 输出和想测试的模型名称（支持中文提问）。
+- **公益使命：** 本项目收益支持 **Down Syndrome UK**（[downsyndromeuk.co.uk/think-again](https://downsyndromeuk.co.uk/think-again)）。
+- **联系作者：** [vinn.joseph@Juvina.onmicrosoft.com](mailto:vinn.joseph@Juvina.onmicrosoft.com)

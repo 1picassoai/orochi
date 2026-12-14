@@ -1,0 +1,5 @@
+# Keep GitHub Language bar clean and focused on the core engine
+docs/** linguist-vendored
+api/** linguist-vendored
+benchmarks/** linguist-vendored
+assets/** linguist-vendored

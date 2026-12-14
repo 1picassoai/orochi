@@ -174,7 +174,7 @@
 
       ctx.fillStyle = '#191714';
       ctx.font = '800 ' + (W < 520 ? '10px' : '11.5px') + ' ui-monospace, Menlo, monospace';
-      ctx.fillText('8 GB · 20.4 tok/s', 0, 11);
+      ctx.fillText('8 GB · 21.4 tok/s', 0, 11);
       ctx.restore();
     }
   }
