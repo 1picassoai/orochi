@@ -14,13 +14,13 @@
   <p><strong>在单张 8 GB 消费级显卡上流畅运行 55 GB+ 全稠密（Full Dense）27B 与 72 GB MoE 大模型 —— 纯 C++17 + Vulkan 1.2（0% CUDA、0% Python、0% PyTorch）。</strong></p>
 
   <p>
-    仅 <strong>831 KB</strong> 的单一原生可执行文件（<code>341 KB</code> <code>.tar.gz</code>），内置 GPU 自动探测、标准 Hugging Face <code>.safetensors</code> 流式边下边压缩、GPU + 内存双脑协同，以及本地 Web 对话界面与 OpenAI 兼容 API。
+    仅 <strong>847 KB</strong> 的单一原生可执行文件（<code>348 KB</code> <code>.tar.gz</code>），内置 GPU 自动探测、标准 Hugging Face <code>.safetensors</code> 流式边下边压缩、GPU + 内存双脑协同，以及本地 Web 对话界面与 OpenAI 兼容 API。
   </p>
 
   <p>
     <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/badge/release-v0.2.0%20Linux%20x86__64-215440?style=flat-square" alt="Release v0.2.0" /></a>
     <img src="https://img.shields.io/badge/runtime-Pure%20Vulkan%201.2%20(0%25%20CUDA)-B8351A?style=flat-square" alt="Pure Vulkan 1.2" />
-    <img src="https://img.shields.io/badge/27B%20Dense%208GB-16.18%20tok%2Fs%20%7C%2072.56%25%20HE-215440?style=flat-square" alt="27B Dense" />
+    <img src="https://img.shields.io/badge/27B%20Dense%208GB-16.77%20tok%2Fs%20%7C%2078.05%25%20HE-215440?style=flat-square" alt="27B Dense" />
     <img src="https://img.shields.io/badge/35B%20MoE%208GB-21.35%20tok%2Fs%20%7C%2090.85%25%20HE-B8351A?style=flat-square" alt="35B MoE" />
   </p>
 
@@ -45,7 +45,7 @@
 OROCHI **不绑定单一模型**，无需下载魔改权重，直接指向任意标准 Hugging Face 仓库或本地 `.safetensors` 目录即可：
 
 ```bash
-# 1. 一键安装仅 831 KB 的 OROCHI 单文件引擎（0% CUDA · 0% Python · 0% PyTorch）
+# 1. 一键安装仅 847 KB 的 OROCHI 单文件引擎（0% CUDA · 0% Python · 0% PyTorch）
 curl -fsSL https://orochi.juvina.ai/install.sh | sh
 
 # 2. 在 8 GB 显卡上直接运行 55.6 GB 全稠密 27B 或 71.9 GB 35B MoE 模型：
@@ -68,7 +68,7 @@ orochi run Qwen/Qwen3.5-35B-A3B --port 8080
 
 | 模型 | 原始 BF16 体积 | 运行模式 | 实测显存占用 | 真实 `B=1` 速度 | 官方 HumanEval (`pass@1`) |
 | :--- | :---: | :--- | :---: | :---: | :--- |
-| **Qwen/Qwen3.8-27B**<br />*（27.8B 全稠密）* | `55.6 GB` | 混合 4-bit / 2-bit · 双脑协同 | **`7.47 / 8 GB`** | **`16.18 tok/s` 平均**<br />*（峰值 `17.39 tok/s`）* | **`72.56%`** (`119/164`) · 原始 [CSV](./docs/benchmarks/qwen38_27b_humaneval_164.csv) |
+| **Qwen/Qwen3.8-27B**<br />*（27.8B 全稠密）* | `55.6 GB` | 混合 4-bit / 2-bit · 双脑协同 | **`7.47 / 8 GB`** | **`16.77 tok/s` 平均**<br />*（峰值 `17.62 tok/s`）* | **`78.05%`** (`128/164`) · 原始 [CSV](./docs/benchmarks/qwen38_27b_humaneval_164.csv) |
 | **Qwen/Qwen3.5-35B-A3B**<br />*（35B MoE · 3B 激活）* | `71.9 GB` | 全 4-bit · 双脑协同 | **`7.38 / 8 GB`** | **`21.35 tok/s` 平均**<br />*（峰值 `31.15 tok/s`）* | **`90.85%`** (`149/164`) · 原始 [CSV](./docs/benchmarks/moe_humaneval_164.csv) |
 
 > 全部 164 题原始 CSV/JSON（包含每一道通过与失败的记录）均公开发布在 [`/docs/benchmarks`](./docs/benchmarks/) 与 **[orochi.juvina.ai/benchmarks.html](https://orochi.juvina.ai/benchmarks.html)**。

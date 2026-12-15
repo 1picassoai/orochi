@@ -1,6 +1,6 @@
 # Installing & Running OROCHI (`v0.2.0`)
 
-OROCHI is a single, self-contained **Pure C++17 + Vulkan 1.2** binary (`831 KB`, `341 KB` `.tar.gz`) — **0% CUDA, 0% Python, 0% PyTorch**.  
+OROCHI is a single, self-contained **Pure C++17 + Vulkan 1.2** binary (`847 KB`, `348 KB` `.tar.gz`) — **0% CUDA, 0% Python, 0% PyTorch**.  
 It runs standard, unmodified open-weights models (Full Dense or MoE) directly on consumer GPUs (NVIDIA, AMD, or Intel).
 
 > **Requirements:** Linux `x86_64` with any Vulkan 1.2–capable GPU (NVIDIA, AMD, or Intel).  

@@ -14,13 +14,13 @@
   <p><strong>Run 55 GB+ Full Dense &amp; 72 GB MoE frontier models on a single 8 GB GPU — Pure C++17 + Vulkan 1.2 (0% CUDA, 0% Python, 0% PyTorch).</strong></p>
 
   <p>
-    A single <strong>831 KB</strong> native binary (<code>341 KB</code> <code>.tar.gz</code>) with built-in GPU probing, on-the-fly streaming packing from standard Hugging Face <code>.safetensors</code>, Dual-Brain GPU + Host RAM execution, and a built-in Web UI + OpenAI-compatible API.
+    A single <strong>847 KB</strong> native binary (<code>348 KB</code> <code>.tar.gz</code>) with built-in GPU probing, on-the-fly streaming packing from standard Hugging Face <code>.safetensors</code>, Dual-Brain GPU + Host RAM execution, and a built-in Web UI + OpenAI-compatible API.
   </p>
 
   <p>
     <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/badge/release-v0.2.0%20Linux%20x86__64-215440?style=flat-square" alt="Release v0.2.0" /></a>
     <img src="https://img.shields.io/badge/runtime-Pure%20Vulkan%201.2%20(0%25%20CUDA)-B8351A?style=flat-square" alt="Pure Vulkan 1.2" />
-    <img src="https://img.shields.io/badge/27B%20Dense%208GB-16.18%20tok%2Fs%20%7C%2072.56%25%20HE-215440?style=flat-square" alt="27B Dense" />
+    <img src="https://img.shields.io/badge/27B%20Dense%208GB-16.77%20tok%2Fs%20%7C%2078.05%25%20HE-215440?style=flat-square" alt="27B Dense" />
     <img src="https://img.shields.io/badge/35B%20MoE%208GB-21.35%20tok%2Fs%20%7C%2090.85%25%20HE-B8351A?style=flat-square" alt="35B MoE" />
   </p>
 
@@ -45,7 +45,7 @@
 OROCHI is **model-agnostic** — no custom model uploads required. Point it at any standard Hugging Face repo or local `.safetensors` folder:
 
 ```bash
-# 1. Install the single 831 KB OROCHI binary (0% CUDA · 0% Python · 0% PyTorch)
+# 1. Install the single 847 KB OROCHI binary (0% CUDA · 0% Python · 0% PyTorch)
 curl -fsSL https://orochi.juvina.ai/install.sh | sh
 
 # 2. Run a 55.6 GB Full Dense 27B model or 71.9 GB 35B MoE model on an 8 GB GPU:
@@ -70,7 +70,7 @@ Every number below is measured live on a single consumer **8 GB RTX 3070** (`B=1
 
 | Model | Native BF16 | Mode | Active VRAM | Real `B=1` Speed | Official HumanEval (`pass@1`) |
 | :--- | :---: | :--- | :---: | :---: | :--- |
-| **Qwen/Qwen3.8-27B**<br />*(27.8B Full Dense)* | `55.6 GB` | Mixed 4-bit / 2-bit · Dual-Brain | **`7.47 / 8 GB`** | **`16.18 tok/s` avg**<br />*(`17.39 tok/s` peak)* | **`72.56%`** (`119/164`) · Raw [CSV](./docs/benchmarks/qwen38_27b_humaneval_164.csv) |
+| **Qwen/Qwen3.8-27B**<br />*(27.8B Full Dense)* | `55.6 GB` | Mixed 4-bit / 2-bit · Dual-Brain | **`7.47 / 8 GB`** | **`16.77 tok/s` avg**<br />*(`17.62 tok/s` peak)* | **`78.05%`** (`128/164`) · Raw [CSV](./docs/benchmarks/qwen38_27b_humaneval_164.csv) |
 | **Qwen/Qwen3.5-35B-A3B**<br />*(35B MoE · 3B Active)* | `71.9 GB` | Full 4-bit · Dual-Brain | **`7.38 / 8 GB`** | **`21.35 tok/s` avg**<br />*(`31.15 tok/s` peak)* | **`90.85%`** (`149/164`) · Raw [CSV](./docs/benchmarks/moe_humaneval_164.csv) |
 
 > Full raw 164-task CSV/JSON ledgers (including every PASS and every FAIL) live in [`/docs/benchmarks`](./docs/benchmarks/) and interactively at **[orochi.juvina.ai/benchmarks.html](https://orochi.juvina.ai/benchmarks.html)**.

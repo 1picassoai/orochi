@@ -4,1323 +4,1323 @@
   "backend": "Vulkan 1.2 (0% CUDA, 0% Python)",
   "vram_gib": 7.469,
   "total": 164,
-  "passed": 119,
-  "pass_at_1_pct": 72.56,
-  "avg_tps": 16.18,
-  "peak_tps": 17.39,
-  "elapsed_sec": 2019.9,
+  "passed": 128,
+  "pass_at_1_pct": 78.05,
+  "avg_tps": 16.77,
+  "peak_tps": 17.62,
+  "elapsed_sec": 2255.7,
   "results": [
     {
       "task_id": "HumanEval/0",
       "passed": true,
-      "tps": 16.1,
-      "tokens": 172,
-      "sec": 15.89,
+      "tps": 15.41,
+      "tokens": 176,
+      "sec": 19.52,
       "err": ""
     },
     {
       "task_id": "HumanEval/1",
       "passed": false,
-      "tps": 16.01,
-      "tokens": 130,
-      "sec": 12.85,
-      "err": "(separate_paren_groups)\n  File \"/tmp/tmpyzjlcubq.py\", line 35, in check\n    assert candidate('(()()) ((())) () ((())()())') == [\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "tps": 0.0,
+      "tokens": 0,
+      "sec": 6.03,
+      "err": "(separate_paren_groups)\n  File \"/tmp/tmp0koldkt2.py\", line 23, in check\n    assert candidate('(()()) ((())) () ((())()())') == [\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/2",
       "passed": true,
-      "tps": 16.14,
-      "tokens": 23,
-      "sec": 5.26,
+      "tps": 14.7,
+      "tokens": 96,
+      "sec": 11.09,
       "err": ""
     },
     {
       "task_id": "HumanEval/3",
       "passed": true,
-      "tps": 14.21,
+      "tps": 17.11,
       "tokens": 56,
-      "sec": 8.79,
+      "sec": 8.49,
       "err": ""
     },
     {
       "task_id": "HumanEval/4",
-      "passed": false,
-      "tps": 15.82,
-      "tokens": 59,
-      "sec": 8.77,
-      "err": "File \"/tmp/tmpj1a32p20.py\", line 7\n    return sum(abs(x - mean for x in numbers) / len(numbers)\n              ^\nSyntaxError: '(' was never closed"
+      "passed": true,
+      "tps": 16.66,
+      "tokens": 165,
+      "sec": 15.02,
+      "err": ""
     },
     {
       "task_id": "HumanEval/5",
       "passed": true,
-      "tps": 15.56,
-      "tokens": 72,
-      "sec": 8.73,
+      "tps": 17.14,
+      "tokens": 79,
+      "sec": 9.25,
       "err": ""
     },
     {
       "task_id": "HumanEval/6",
       "passed": true,
-      "tps": 15.86,
-      "tokens": 102,
-      "sec": 11.09,
+      "tps": 16.17,
+      "tokens": 122,
+      "sec": 12.68,
       "err": ""
     },
     {
       "task_id": "HumanEval/7",
       "passed": true,
-      "tps": 15.94,
-      "tokens": 42,
-      "sec": 6.75,
+      "tps": 16.72,
+      "tokens": 111,
+      "sec": 10.99,
       "err": ""
     },
     {
       "task_id": "HumanEval/8",
       "passed": true,
-      "tps": 16.04,
-      "tokens": 160,
-      "sec": 14.77,
+      "tps": 16.91,
+      "tokens": 173,
+      "sec": 15.34,
       "err": ""
     },
     {
       "task_id": "HumanEval/9",
       "passed": true,
-      "tps": 14.86,
-      "tokens": 144,
-      "sec": 14.1,
+      "tps": 16.78,
+      "tokens": 168,
+      "sec": 14.6,
       "err": ""
     },
     {
       "task_id": "HumanEval/10",
       "passed": false,
-      "tps": 16.15,
-      "tokens": 232,
-      "sec": 20.33,
-      "err": "^^^^^^\n  File \"/tmp/tmpb2qmuynh.py\", line 18, in make_palindrome\n    if is_palindrome(string[i:]):\n       ^^^^^^^^^^^^^\nNameError: name 'is_palindrome' is not defined. Did you mean: 'make_palindrome'?"
+      "tps": 16.97,
+      "tokens": 1024,
+      "sec": 66.47,
+      "err": "File \"/tmp/tmpmh3r_w19.py\", line 22\n    Let's say the string is `s`.\n       ^\nSyntaxError: unterminated string literal (detected at line 22)"
     },
     {
       "task_id": "HumanEval/11",
       "passed": true,
-      "tps": 15.92,
-      "tokens": 108,
-      "sec": 10.65,
+      "tps": 16.58,
+      "tokens": 109,
+      "sec": 10.68,
       "err": ""
     },
     {
       "task_id": "HumanEval/12",
       "passed": true,
-      "tps": 15.92,
+      "tps": 16.81,
       "tokens": 42,
-      "sec": 7.05,
+      "sec": 7.91,
       "err": ""
     },
     {
       "task_id": "HumanEval/13",
       "passed": true,
-      "tps": 15.84,
-      "tokens": 122,
-      "sec": 11.12,
+      "tps": 17.13,
+      "tokens": 78,
+      "sec": 8.23,
       "err": ""
     },
     {
       "task_id": "HumanEval/14",
       "passed": true,
-      "tps": 15.86,
+      "tps": 16.52,
       "tokens": 83,
-      "sec": 8.29,
+      "sec": 8.27,
       "err": ""
     },
     {
       "task_id": "HumanEval/15",
       "passed": true,
-      "tps": 14.1,
+      "tps": 17.37,
       "tokens": 33,
-      "sec": 5.76,
+      "sec": 5.53,
       "err": ""
     },
     {
       "task_id": "HumanEval/16",
       "passed": true,
-      "tps": 16.02,
+      "tps": 16.2,
       "tokens": 25,
-      "sec": 5.25,
+      "sec": 5.18,
       "err": ""
     },
     {
       "task_id": "HumanEval/17",
       "passed": true,
-      "tps": 16.15,
-      "tokens": 72,
-      "sec": 10.95,
+      "tps": 16.83,
+      "tokens": 245,
+      "sec": 21.5,
       "err": ""
     },
     {
       "task_id": "HumanEval/18",
       "passed": true,
-      "tps": 15.81,
-      "tokens": 95,
-      "sec": 9.96,
+      "tps": 15.84,
+      "tokens": 98,
+      "sec": 10.46,
       "err": ""
     },
     {
       "task_id": "HumanEval/19",
       "passed": true,
-      "tps": 15.7,
-      "tokens": 119,
-      "sec": 12.04,
+      "tps": 17.39,
+      "tokens": 172,
+      "sec": 14.95,
       "err": ""
     },
     {
       "task_id": "HumanEval/20",
       "passed": true,
-      "tps": 16.06,
-      "tokens": 159,
-      "sec": 16.18,
+      "tps": 17.53,
+      "tokens": 301,
+      "sec": 23.8,
       "err": ""
     },
     {
       "task_id": "HumanEval/21",
       "passed": true,
-      "tps": 14.65,
-      "tokens": 88,
-      "sec": 11.01,
+      "tps": 17.46,
+      "tokens": 203,
+      "sec": 16.93,
       "err": ""
     },
     {
       "task_id": "HumanEval/22",
       "passed": true,
-      "tps": 16.02,
+      "tps": 15.28,
       "tokens": 111,
-      "sec": 11.28,
+      "sec": 11.59,
       "err": ""
     },
     {
       "task_id": "HumanEval/23",
       "passed": true,
-      "tps": 16.17,
-      "tokens": 52,
-      "sec": 5.88,
+      "tps": 17.45,
+      "tokens": 20,
+      "sec": 4.03,
       "err": ""
     },
     {
       "task_id": "HumanEval/24",
       "passed": true,
-      "tps": 15.11,
-      "tokens": 52,
-      "sec": 6.4,
+      "tps": 16.97,
+      "tokens": 73,
+      "sec": 7.41,
       "err": ""
     },
     {
       "task_id": "HumanEval/25",
       "passed": true,
-      "tps": 15.32,
-      "tokens": 85,
-      "sec": 10.88,
+      "tps": 17.29,
+      "tokens": 206,
+      "sec": 17.52,
       "err": ""
     },
     {
       "task_id": "HumanEval/26",
       "passed": true,
-      "tps": 15.81,
-      "tokens": 133,
-      "sec": 12.26,
+      "tps": 16.99,
+      "tokens": 118,
+      "sec": 11.05,
       "err": ""
     },
     {
       "task_id": "HumanEval/27",
       "passed": true,
-      "tps": 15.91,
-      "tokens": 57,
-      "sec": 6.34,
+      "tps": 17.09,
+      "tokens": 22,
+      "sec": 4.2,
       "err": ""
     },
     {
       "task_id": "HumanEval/28",
       "passed": true,
-      "tps": 16.17,
+      "tps": 17.12,
       "tokens": 69,
-      "sec": 7.39,
+      "sec": 7.36,
       "err": ""
     },
     {
       "task_id": "HumanEval/29",
       "passed": true,
-      "tps": 16.02,
+      "tps": 15.38,
       "tokens": 106,
-      "sec": 11.23,
+      "sec": 11.08,
       "err": ""
     },
     {
       "task_id": "HumanEval/30",
       "passed": true,
-      "tps": 15.69,
+      "tps": 17.16,
       "tokens": 27,
-      "sec": 6.55,
+      "sec": 6.75,
       "err": ""
     },
     {
       "task_id": "HumanEval/31",
       "passed": true,
-      "tps": 15.54,
-      "tokens": 76,
-      "sec": 9.47,
+      "tps": 16.88,
+      "tokens": 88,
+      "sec": 10.11,
       "err": ""
     },
     {
       "task_id": "HumanEval/32",
       "passed": false,
-      "tps": 15.97,
+      "tps": 16.92,
       "tokens": 1024,
-      "sec": 73.29,
-      "err": "\"/tmp/tmp4rx4_qhx.py\", line 11, in <listcomp>\n    return sum([coeff * math.pow(x, i) for i, coeff in enumerate(xs)])\n                        ^^^^^^^^^^^^^^\nTypeError: must be real number, not NoneType"
+      "sec": 70.21,
+      "err": "\"/tmp/tmpww12ek_d.py\", line 11, in <listcomp>\n    return sum([coeff * math.pow(x, i) for i, coeff in enumerate(xs)])\n                        ^^^^^^^^^^^^^^\nTypeError: must be real number, not NoneType"
     },
     {
       "task_id": "HumanEval/33",
-      "passed": false,
-      "tps": 15.81,
-      "tokens": 255,
-      "sec": 21.9,
-      "err": " = sorted(result[i for i in range(len(result)) if i % 3 == 0])\n                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nSyntaxError: invalid syntax. Perhaps you forgot a comma?"
+      "passed": true,
+      "tps": 17.01,
+      "tokens": 235,
+      "sec": 20.02,
+      "err": ""
     },
     {
       "task_id": "HumanEval/34",
       "passed": true,
-      "tps": 15.51,
+      "tps": 16.4,
       "tokens": 18,
-      "sec": 4.8,
+      "sec": 4.95,
       "err": ""
     },
     {
       "task_id": "HumanEval/35",
       "passed": true,
-      "tps": 15.63,
-      "tokens": 96,
-      "sec": 10.61,
+      "tps": 16.54,
+      "tokens": 18,
+      "sec": 5.25,
       "err": ""
     },
     {
       "task_id": "HumanEval/36",
       "passed": true,
-      "tps": 15.59,
-      "tokens": 49,
-      "sec": 7.04,
+      "tps": 15.96,
+      "tokens": 63,
+      "sec": 8.07,
       "err": ""
     },
     {
       "task_id": "HumanEval/37",
-      "passed": false,
-      "tps": 15.87,
-      "tokens": 1024,
-      "sec": 69.62,
-      "err": "3])\n                 ^^^^^^^^^^^^^^^^^^^^\n  File \"/tmp/tmpuqtr_hkw.py\", line 19, in sort_even\n    result.append(even_elements[i])\n                  ~~~~~~~~~~~~~^^^\nIndexError: list index out of range"
+      "passed": true,
+      "tps": 16.84,
+      "tokens": 89,
+      "sec": 11.01,
+      "err": ""
     },
     {
       "task_id": "HumanEval/38",
       "passed": false,
-      "tps": 16.15,
-      "tokens": 142,
-      "sec": 15.01,
-      "err": "lic)\n  File \"/tmp/tmpmy7vpc2z.py\", line 24, in check\n    encoded_str = encode_cyclic(str)\n                  ^^^^^^^^^^^^^\nNameError: name 'encode_cyclic' is not defined. Did you mean: 'decode_cyclic'?"
+      "tps": 16.56,
+      "tokens": 110,
+      "sec": 13.3,
+      "err": "lic)\n  File \"/tmp/tmph76zv8t5.py\", line 22, in check\n    encoded_str = encode_cyclic(str)\n                  ^^^^^^^^^^^^^\nNameError: name 'encode_cyclic' is not defined. Did you mean: 'decode_cyclic'?"
     },
     {
       "task_id": "HumanEval/39",
       "passed": true,
-      "tps": 16.0,
-      "tokens": 185,
-      "sec": 15.92,
+      "tps": 16.88,
+      "tokens": 242,
+      "sec": 19.02,
       "err": ""
     },
     {
       "task_id": "HumanEval/40",
       "passed": true,
-      "tps": 16.04,
+      "tps": 16.57,
       "tokens": 77,
-      "sec": 10.95,
+      "sec": 11.26,
       "err": ""
     },
     {
       "task_id": "HumanEval/41",
       "passed": true,
-      "tps": 16.06,
+      "tps": 17.03,
       "tokens": 19,
-      "sec": 7.08,
+      "sec": 7.34,
       "err": ""
     },
     {
       "task_id": "HumanEval/42",
       "passed": true,
-      "tps": 15.23,
-      "tokens": 131,
-      "sec": 13.39,
+      "tps": 16.76,
+      "tokens": 25,
+      "sec": 7.27,
       "err": ""
     },
     {
       "task_id": "HumanEval/43",
-      "passed": false,
-      "tps": 16.64,
-      "tokens": 1024,
-      "sec": 67.76,
-      "err": "<module>\n    check(pairs_sum_to_zero)\n  File \"/tmp/tmp7ntgutu1.py\", line 14, in check\n    assert candidate([2, 4, -5, 3, 5, 7]) == True\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "passed": true,
+      "tps": 16.66,
+      "tokens": 47,
+      "sec": 9.29,
+      "err": ""
     },
     {
       "task_id": "HumanEval/44",
       "passed": true,
-      "tps": 16.07,
-      "tokens": 67,
-      "sec": 8.55,
+      "tps": 16.85,
+      "tokens": 69,
+      "sec": 8.74,
       "err": ""
     },
     {
       "task_id": "HumanEval/45",
       "passed": true,
-      "tps": 16.72,
+      "tps": 17.13,
       "tokens": 59,
-      "sec": 6.24,
+      "sec": 6.34,
       "err": ""
     },
     {
       "task_id": "HumanEval/46",
       "passed": true,
-      "tps": 16.77,
-      "tokens": 137,
-      "sec": 14.66,
+      "tps": 17.2,
+      "tokens": 251,
+      "sec": 21.57,
       "err": ""
     },
     {
       "task_id": "HumanEval/47",
       "passed": true,
-      "tps": 16.48,
-      "tokens": 147,
-      "sec": 12.65,
+      "tps": 16.2,
+      "tokens": 144,
+      "sec": 12.86,
       "err": ""
     },
     {
       "task_id": "HumanEval/48",
       "passed": true,
-      "tps": 16.5,
+      "tps": 16.8,
       "tokens": 86,
-      "sec": 8.72,
+      "sec": 9.18,
       "err": ""
     },
     {
       "task_id": "HumanEval/49",
       "passed": true,
-      "tps": 15.42,
+      "tps": 17.26,
       "tokens": 133,
-      "sec": 13.46,
+      "sec": 12.87,
       "err": ""
     },
     {
       "task_id": "HumanEval/50",
       "passed": false,
-      "tps": 16.85,
+      "tps": 17.21,
       "tokens": 68,
-      "sec": 8.19,
-      "err": "e_shift)\n  File \"/tmp/tmpj5ohdy4i.py\", line 21, in check\n    encoded_str = encode_shift(str)\n                  ^^^^^^^^^^^^\nNameError: name 'encode_shift' is not defined. Did you mean: 'decode_shift'?"
+      "sec": 8.36,
+      "err": "e_shift)\n  File \"/tmp/tmpoarqawub.py\", line 21, in check\n    encoded_str = encode_shift(str)\n                  ^^^^^^^^^^^^\nNameError: name 'encode_shift' is not defined. Did you mean: 'decode_shift'?"
     },
     {
       "task_id": "HumanEval/51",
       "passed": true,
-      "tps": 16.55,
-      "tokens": 38,
-      "sec": 7.56,
+      "tps": 16.56,
+      "tokens": 39,
+      "sec": 7.98,
       "err": ""
     },
     {
       "task_id": "HumanEval/52",
       "passed": true,
-      "tps": 16.5,
+      "tps": 16.92,
       "tokens": 28,
-      "sec": 5.55,
+      "sec": 5.75,
       "err": ""
     },
     {
       "task_id": "HumanEval/53",
       "passed": true,
-      "tps": 16.73,
+      "tps": 17.19,
       "tokens": 62,
-      "sec": 6.75,
+      "sec": 6.76,
       "err": ""
     },
     {
       "task_id": "HumanEval/54",
       "passed": true,
-      "tps": 16.49,
-      "tokens": 160,
-      "sec": 15.3,
+      "tps": 16.5,
+      "tokens": 30,
+      "sec": 7.79,
       "err": ""
     },
     {
       "task_id": "HumanEval/55",
       "passed": true,
-      "tps": 16.6,
-      "tokens": 101,
-      "sec": 9.07,
+      "tps": 15.64,
+      "tokens": 138,
+      "sec": 12.1,
       "err": ""
     },
     {
       "task_id": "HumanEval/56",
       "passed": true,
-      "tps": 13.86,
-      "tokens": 71,
-      "sec": 9.29,
+      "tps": 17.09,
+      "tokens": 156,
+      "sec": 13.53,
       "err": ""
     },
     {
       "task_id": "HumanEval/57",
       "passed": true,
-      "tps": 16.61,
-      "tokens": 84,
-      "sec": 9.18,
+      "tps": 16.98,
+      "tokens": 78,
+      "sec": 8.92,
       "err": ""
     },
     {
       "task_id": "HumanEval/58",
       "passed": true,
-      "tps": 16.88,
+      "tps": 16.93,
       "tokens": 30,
-      "sec": 6.74,
+      "sec": 7.13,
       "err": ""
     },
     {
       "task_id": "HumanEval/59",
-      "passed": false,
-      "tps": 16.76,
-      "tokens": 144,
-      "sec": 11.99,
-      "err": "e \"/tmp/tmpr0kdncov.py\", line 33, in <module>\n    check(largest_prime_factor)\n  File \"/tmp/tmpr0kdncov.py\", line 26, in check\n    assert candidate(27) == 3\n           ^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "passed": true,
+      "tps": 16.46,
+      "tokens": 148,
+      "sec": 12.61,
+      "err": ""
     },
     {
       "task_id": "HumanEval/60",
       "passed": true,
-      "tps": 16.96,
-      "tokens": 27,
-      "sec": 6.09,
+      "tps": 16.7,
+      "tokens": 124,
+      "sec": 12.23,
       "err": ""
     },
     {
       "task_id": "HumanEval/61",
       "passed": true,
-      "tps": 17.1,
-      "tokens": 153,
-      "sec": 13.04,
+      "tps": 16.77,
+      "tokens": 156,
+      "sec": 14.43,
       "err": ""
     },
     {
       "task_id": "HumanEval/62",
-      "passed": true,
-      "tps": 16.74,
-      "tokens": 31,
-      "sec": 6.5,
-      "err": ""
+      "passed": false,
+      "tps": 16.67,
+      "tokens": 34,
+      "sec": 7.02,
+      "err": "le>\n    check(derivative)\n  File \"/tmp/tmp2gbpjrcf.py\", line 11, in check\n    assert candidate([3, 1, 2, 4, 5]) == [1, 4, 12, 20]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/63",
       "passed": true,
-      "tps": 15.06,
-      "tokens": 102,
-      "sec": 12.59,
+      "tps": 17.12,
+      "tokens": 148,
+      "sec": 14.86,
       "err": ""
     },
     {
       "task_id": "HumanEval/64",
       "passed": true,
-      "tps": 17.14,
-      "tokens": 180,
-      "sec": 15.71,
+      "tps": 17.25,
+      "tokens": 196,
+      "sec": 16.89,
       "err": ""
     },
     {
       "task_id": "HumanEval/65",
       "passed": true,
-      "tps": 16.95,
-      "tokens": 50,
+      "tps": 17.28,
+      "tokens": 46,
       "sec": 6.86,
       "err": ""
     },
     {
       "task_id": "HumanEval/66",
       "passed": true,
-      "tps": 16.95,
+      "tps": 14.02,
       "tokens": 26,
-      "sec": 6.35,
+      "sec": 7.19,
       "err": ""
     },
     {
       "task_id": "HumanEval/67",
       "passed": false,
-      "tps": 17.08,
-      "tokens": 30,
-      "sec": 9.82,
-      "err": "i.py\", line 2, in fruit_distribution\n    return n - int(s.split()[0]) - int(s.split()[2])\n                                   ^^^^^^^^^^^^^^^^^\nValueError: invalid literal for int() with base 10: 'and'"
+      "tps": 16.89,
+      "tokens": 117,
+      "sec": 15.73,
+      "err": "^^^^^^^^^^^^^^^^^^\n  File \"/tmp/tmp1v49yco_.py\", line 6, in fruit_distribution\n    oranges = int(s.split()[2])\n              ^^^^^^^^^^^^^^^^^\nValueError: invalid literal for int() with base 10: 'and'"
     },
     {
       "task_id": "HumanEval/68",
-      "passed": true,
-      "tps": 17.25,
-      "tokens": 116,
-      "sec": 17.76,
-      "err": ""
+      "passed": false,
+      "tps": 16.95,
+      "tokens": 69,
+      "sec": 15.9,
+      "err": "y\", line 31, in <module>\n    check(pluck)\n  File \"/tmp/tmpe8eo6bnl.py\", line 17, in check\n    assert candidate([4,2,3]) == [2, 1], \"Error\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Error"
     },
     {
       "task_id": "HumanEval/69",
       "passed": true,
-      "tps": 16.31,
+      "tps": 17.09,
       "tokens": 57,
-      "sec": 10.31,
+      "sec": 10.03,
       "err": ""
     },
     {
       "task_id": "HumanEval/70",
       "passed": true,
-      "tps": 16.87,
-      "tokens": 58,
-      "sec": 8.63,
+      "tps": 16.42,
+      "tokens": 82,
+      "sec": 10.49,
       "err": ""
     },
     {
       "task_id": "HumanEval/71",
       "passed": true,
-      "tps": 17.0,
-      "tokens": 98,
-      "sec": 10.75,
+      "tps": 15.44,
+      "tokens": 96,
+      "sec": 11.59,
       "err": ""
     },
     {
       "task_id": "HumanEval/72",
       "passed": true,
-      "tps": 17.19,
+      "tps": 17.38,
       "tokens": 29,
-      "sec": 9.91,
+      "sec": 10.68,
       "err": ""
     },
     {
       "task_id": "HumanEval/73",
       "passed": true,
-      "tps": 16.79,
-      "tokens": 34,
-      "sec": 7.94,
+      "tps": 17.03,
+      "tokens": 206,
+      "sec": 18.48,
       "err": ""
     },
     {
       "task_id": "HumanEval/74",
       "passed": true,
-      "tps": 17.08,
-      "tokens": 52,
-      "sec": 10.27,
+      "tps": 17.18,
+      "tokens": 94,
+      "sec": 13.19,
       "err": ""
     },
     {
       "task_id": "HumanEval/75",
-      "passed": true,
-      "tps": 16.46,
-      "tokens": 390,
-      "sec": 27.52,
-      "err": ""
+      "passed": false,
+      "tps": 16.77,
+      "tokens": 184,
+      "sec": 15.05,
+      "err": " \"/tmp/tmpd5n2l8y6.py\", line 40, in <module>\n    check(is_multiply_prime)\n  File \"/tmp/tmpd5n2l8y6.py\", line 29, in check\n    assert candidate(8) == True\n           ^^^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/76",
       "passed": false,
-      "tps": 16.81,
-      "tokens": 78,
-      "sec": 10.1,
-      "err": " candidate(1, 12)==True, \"This prints if this assert fails 2 (also good for debugging!)\"\n           ^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: This prints if this assert fails 2 (also good for debugging!)"
+      "tps": 16.95,
+      "tokens": 100,
+      "sec": 12.23,
+      "err": "ile \"/tmp/tmp38_rswqt.py\", line 2\n    \"\"\"Your task is to write a function that returns true if a number x is a simple\n    ^\nSyntaxError: unterminated triple-quoted string literal (detected at line 28)"
     },
     {
       "task_id": "HumanEval/77",
       "passed": false,
-      "tps": 16.66,
-      "tokens": 26,
-      "sec": 6.28,
-      "err": "\"/tmp/tmprb81ua2a.py\", line 2, in iscube\n    return int(a ** (1/3)) ** 3 == a\n           ^^^^^^^^^^^^^^^\nTypeError: int() argument must be a string, a bytes-like object or a real number, not 'complex'"
+      "tps": 17.2,
+      "tokens": 62,
+      "sec": 8.63,
+      "err": "))\n           ^^^^^^^^^^^^^\n  File \"/tmp/tmpw13j61bj.py\", line 4, in iscube\n    return math.floor(-a ** (1/3)) ** 3 == -a\n           ^^^^^^^^^^^^^^^^^^^^^^^\nTypeError: must be real number, not complex"
     },
     {
       "task_id": "HumanEval/78",
       "passed": true,
-      "tps": 16.97,
-      "tokens": 28,
-      "sec": 12.5,
+      "tps": 17.62,
+      "tokens": 51,
+      "sec": 14.44,
       "err": ""
     },
     {
       "task_id": "HumanEval/79",
       "passed": true,
-      "tps": 16.92,
+      "tps": 16.23,
       "tokens": 27,
-      "sec": 7.33,
+      "sec": 7.8,
       "err": ""
     },
     {
       "task_id": "HumanEval/80",
       "passed": true,
-      "tps": 15.95,
+      "tps": 16.79,
       "tokens": 80,
-      "sec": 9.88,
+      "sec": 9.98,
       "err": ""
     },
     {
       "task_id": "HumanEval/81",
       "passed": true,
-      "tps": 17.39,
-      "tokens": 308,
-      "sec": 27.73,
+      "tps": 16.85,
+      "tokens": 290,
+      "sec": 27.53,
       "err": ""
     },
     {
       "task_id": "HumanEval/82",
       "passed": true,
-      "tps": 16.62,
-      "tokens": 68,
-      "sec": 7.7,
+      "tps": 16.63,
+      "tokens": 103,
+      "sec": 10.1,
       "err": ""
     },
     {
       "task_id": "HumanEval/83",
       "passed": false,
-      "tps": 16.78,
-      "tokens": 54,
-      "sec": 5.92,
-      "err": "  File \"/tmp/tmpei_2pbkw.py\", line 22, in <module>\n    check(starts_one_ends)\n  File \"/tmp/tmpei_2pbkw.py\", line 12, in check\n    assert candidate(2) == 18\n           ^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "tps": 16.35,
+      "tokens": 47,
+      "sec": 5.76,
+      "err": "  File \"/tmp/tmpl9cycwd7.py\", line 22, in <module>\n    check(starts_one_ends)\n  File \"/tmp/tmpl9cycwd7.py\", line 12, in check\n    assert candidate(2) == 18\n           ^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/84",
-      "passed": false,
-      "tps": 16.87,
-      "tokens": 24,
-      "sec": 7.23,
-      "err": "tmpubvf2kyd.py\", line 20, in <module>\n    check(solve)\n  File \"/tmp/tmpubvf2kyd.py\", line 9, in check\n    assert candidate(1000) == \"1\", \"Error\"\n           ^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Error"
+      "passed": true,
+      "tps": 16.77,
+      "tokens": 178,
+      "sec": 16.86,
+      "err": ""
     },
     {
       "task_id": "HumanEval/85",
       "passed": true,
-      "tps": 17.06,
-      "tokens": 42,
-      "sec": 5.41,
+      "tps": 17.31,
+      "tokens": 89,
+      "sec": 8.29,
       "err": ""
     },
     {
       "task_id": "HumanEval/86",
-      "passed": false,
-      "tps": 16.87,
-      "tokens": 27,
-      "sec": 6.88,
-      "err": "e 2, in anti_shuffle\n    return ' '.join(sorted(word) for word in s.split(' '))\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nTypeError: sequence item 0: expected str instance, list found"
+      "passed": true,
+      "tps": 16.97,
+      "tokens": 65,
+      "sec": 9.46,
+      "err": ""
     },
     {
       "task_id": "HumanEval/87",
       "passed": true,
-      "tps": 16.97,
-      "tokens": 87,
-      "sec": 15.16,
+      "tps": 17.56,
+      "tokens": 79,
+      "sec": 15.04,
       "err": ""
     },
     {
       "task_id": "HumanEval/88",
       "passed": true,
-      "tps": 16.8,
-      "tokens": 59,
-      "sec": 11.12,
+      "tps": 17.62,
+      "tokens": 141,
+      "sec": 16.04,
       "err": ""
     },
     {
       "task_id": "HumanEval/89",
       "passed": false,
-      "tps": 16.98,
-      "tokens": 156,
-      "sec": 14.05,
-      "err": "  assert candidate('hi') == 'lm', \"This prints if this assert fails 1 (good for debugging!)\"\n           ^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: This prints if this assert fails 1 (good for debugging!)"
+      "tps": 17.07,
+      "tokens": 359,
+      "sec": 26.07,
+      "err": "File \"/tmp/tmppxgbbclg.py\", line 3\n    Let's verify with the examples:\n       ^\nSyntaxError: unterminated string literal (detected at line 3)"
     },
     {
       "task_id": "HumanEval/90",
-      "passed": false,
-      "tps": 17.05,
-      "tokens": 33,
-      "sec": 6.93,
-      "err": "/tmppcjygidb.py\", line 23, in <module>\n    check(next_smallest)\n  File \"/tmp/tmppcjygidb.py\", line 13, in check\n    assert candidate([1, 1]) == None\n           ^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "passed": true,
+      "tps": 14.76,
+      "tokens": 54,
+      "sec": 9.06,
+      "err": ""
     },
     {
       "task_id": "HumanEval/91",
       "passed": false,
-      "tps": 17.19,
-      "tokens": 1024,
-      "sec": 64.16,
-      "err": "module>\n    check(is_bored)\n  File \"/tmp/tmpemhne8ts.py\", line 30, in check\n    assert candidate(\"Is the sky blue?\") == 0, \"Test 2\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Test 2"
+      "tps": 16.92,
+      "tokens": 167,
+      "sec": 15.07,
+      "err": "module>\n    check(is_bored)\n  File \"/tmp/tmp6y061bhg.py\", line 26, in check\n    assert candidate(\"Is the sky blue?\") == 0, \"Test 2\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Test 2"
     },
     {
       "task_id": "HumanEval/92",
       "passed": true,
-      "tps": 16.28,
-      "tokens": 57,
-      "sec": 9.01,
+      "tps": 17.1,
+      "tokens": 61,
+      "sec": 9.45,
       "err": ""
     },
     {
       "task_id": "HumanEval/93",
       "passed": false,
-      "tps": 17.04,
-      "tokens": 536,
-      "sec": 36.29,
+      "tps": 16.74,
+      "tokens": 190,
+      "sec": 16.54,
       "err": " candidate('TEST') == 'tgst', \"This prints if this assert fails 1 (good for debugging!)\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: This prints if this assert fails 1 (good for debugging!)"
     },
     {
       "task_id": "HumanEval/94",
       "passed": true,
-      "tps": 17.12,
-      "tokens": 174,
-      "sec": 20.8,
+      "tps": 16.89,
+      "tokens": 149,
+      "sec": 20.32,
       "err": ""
     },
     {
       "task_id": "HumanEval/95",
-      "passed": false,
-      "tps": 16.94,
-      "tokens": 67,
-      "sec": 10.58,
-      "err": "^^^^^^^\n  File \"/tmp/tmphvm1d0eo.py\", line 5, in <genexpr>\n    lower_case = all(key.lower() == key for key in dict)\n                     ^^^^^^^^^\nAttributeError: 'int' object has no attribute 'lower'"
+      "passed": true,
+      "tps": 17.28,
+      "tokens": 116,
+      "sec": 14.4,
+      "err": ""
     },
     {
       "task_id": "HumanEval/96",
       "passed": true,
-      "tps": 14.08,
-      "tokens": 62,
-      "sec": 10.47,
+      "tps": 16.41,
+      "tokens": 99,
+      "sec": 12.52,
       "err": ""
     },
     {
       "task_id": "HumanEval/97",
       "passed": true,
-      "tps": 17.03,
+      "tps": 17.32,
       "tokens": 29,
-      "sec": 6.55,
+      "sec": 6.81,
       "err": ""
     },
     {
       "task_id": "HumanEval/98",
       "passed": true,
-      "tps": 16.97,
-      "tokens": 41,
-      "sec": 5.89,
+      "tps": 17.37,
+      "tokens": 59,
+      "sec": 7.13,
       "err": ""
     },
     {
       "task_id": "HumanEval/99",
       "passed": true,
-      "tps": 17.1,
-      "tokens": 1024,
-      "sec": 66.12,
+      "tps": 17.08,
+      "tokens": 217,
+      "sec": 19.36,
       "err": ""
     },
     {
       "task_id": "HumanEval/100",
       "passed": true,
-      "tps": 16.87,
-      "tokens": 29,
-      "sec": 7.15,
+      "tps": 17.26,
+      "tokens": 189,
+      "sec": 17.37,
       "err": ""
     },
     {
       "task_id": "HumanEval/101",
       "passed": true,
-      "tps": 16.91,
-      "tokens": 20,
-      "sec": 5.97,
+      "tps": 16.53,
+      "tokens": 33,
+      "sec": 7.12,
       "err": ""
     },
     {
       "task_id": "HumanEval/102",
-      "passed": false,
-      "tps": 16.73,
-      "tokens": 55,
-      "sec": 7.55,
-      "err": "e \"/tmp/tmpar6wdf1h.py\", line 24, in <module>\n    check(choose_num)\n  File \"/tmp/tmpar6wdf1h.py\", line 12, in check\n    assert candidate(13, 12) == -1\n           ^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "passed": true,
+      "tps": 16.83,
+      "tokens": 60,
+      "sec": 8.14,
+      "err": ""
     },
     {
       "task_id": "HumanEval/103",
       "passed": true,
-      "tps": 16.78,
-      "tokens": 53,
-      "sec": 8.96,
+      "tps": 16.59,
+      "tokens": 50,
+      "sec": 9.26,
       "err": ""
     },
     {
       "task_id": "HumanEval/104",
       "passed": true,
-      "tps": 17.13,
-      "tokens": 150,
-      "sec": 13.6,
+      "tps": 17.0,
+      "tokens": 166,
+      "sec": 14.98,
       "err": ""
     },
     {
       "task_id": "HumanEval/105",
       "passed": true,
-      "tps": 17.2,
+      "tps": 15.27,
       "tokens": 85,
-      "sec": 15.45,
+      "sec": 16.3,
       "err": ""
     },
     {
       "task_id": "HumanEval/106",
       "passed": true,
-      "tps": 16.64,
-      "tokens": 110,
-      "sec": 11.74,
+      "tps": 16.88,
+      "tokens": 111,
+      "sec": 12.03,
       "err": ""
     },
     {
       "task_id": "HumanEval/107",
       "passed": true,
-      "tps": 16.42,
-      "tokens": 92,
-      "sec": 13.47,
+      "tps": 16.97,
+      "tokens": 306,
+      "sec": 26.49,
       "err": ""
     },
     {
       "task_id": "HumanEval/108",
       "passed": false,
-      "tps": 17.06,
-      "tokens": 1024,
-      "sec": 65.16,
-      "err": "File \"/tmp/tmpsmtkf44n.py\", line 70\n    def check(candidate):\nIndentationError: expected an indented block after 'for' statement on line 3"
+      "tps": 16.85,
+      "tokens": 108,
+      "sec": 11.9,
+      "err": "^^^^^^^^\n  File \"/tmp/tmp3kvlfop_.py\", line 11, in <genexpr>\n    digit_sum = sum(int(digit) for digit in num_str)\n                    ^^^^^^^^^^\nValueError: invalid literal for int() with base 10: '-'"
     },
     {
       "task_id": "HumanEval/109",
       "passed": true,
-      "tps": 16.96,
-      "tokens": 1019,
-      "sec": 70.46,
+      "tps": 17.21,
+      "tokens": 416,
+      "sec": 35.73,
       "err": ""
     },
     {
       "task_id": "HumanEval/110",
       "passed": true,
-      "tps": 16.15,
-      "tokens": 333,
-      "sec": 27.93,
+      "tps": 17.05,
+      "tokens": 283,
+      "sec": 24.47,
       "err": ""
     },
     {
       "task_id": "HumanEval/111",
       "passed": true,
-      "tps": 16.73,
-      "tokens": 86,
-      "sec": 11.13,
+      "tps": 16.37,
+      "tokens": 105,
+      "sec": 12.77,
       "err": ""
     },
     {
       "task_id": "HumanEval/112",
       "passed": true,
-      "tps": 16.05,
-      "tokens": 40,
-      "sec": 8.73,
+      "tps": 16.97,
+      "tokens": 51,
+      "sec": 9.95,
       "err": ""
     },
     {
       "task_id": "HumanEval/113",
       "passed": true,
-      "tps": 17.34,
-      "tokens": 300,
-      "sec": 24.19,
+      "tps": 17.25,
+      "tokens": 69,
+      "sec": 11.29,
       "err": ""
     },
     {
       "task_id": "HumanEval/114",
       "passed": false,
-      "tps": 16.25,
-      "tokens": 58,
-      "sec": 7.45,
+      "tps": 16.91,
+      "tokens": 151,
+      "sec": 13.08,
       "err": " 3, 4, 1, 2, 4]) == 1, \"This prints if this assert fails 1 (good for debugging!)\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: This prints if this assert fails 1 (good for debugging!)"
     },
     {
       "task_id": "HumanEval/115",
       "passed": false,
-      "tps": 16.29,
-      "tokens": 39,
-      "sec": 14.94,
-      "err": "\"/tmp/tmp5vuikjj5.py\", line 3, in max_fill\n    total_water = sum(sum(row for row in grid))\n                      ^^^^^^^^^^^^^^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'list'"
+      "tps": 16.53,
+      "tokens": 54,
+      "sec": 15.34,
+      "err": "check(max_fill)\n  File \"/tmp/tmp_0tjrs0j.py\", line 21, in check\n    assert candidate([[1,1,1,1], [1,1,1,1]], 9) == 2, \"Error\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Error"
     },
     {
       "task_id": "HumanEval/116",
       "passed": true,
-      "tps": 15.89,
+      "tps": 16.32,
       "tokens": 30,
-      "sec": 8.34,
+      "sec": 8.76,
       "err": ""
     },
     {
       "task_id": "HumanEval/117",
-      "passed": false,
-      "tps": 15.89,
-      "tokens": 69,
-      "sec": 11.26,
-      "err": "in check\n    assert candidate(\"Uncle sam\", 3) == [\"Uncle\"], \"Fifth test error: \" + str(candidate(\"Uncle sam\", 3))\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Fifth test error: []"
+      "passed": true,
+      "tps": 17.03,
+      "tokens": 82,
+      "sec": 12.82,
+      "err": ""
     },
     {
       "task_id": "HumanEval/118",
-      "passed": false,
-      "tps": 15.59,
-      "tokens": 83,
-      "sec": 11.3,
-      "err": "vowels and word[i-1].lower() not in vowels and word[i+1].lower() not in vowels:\n                                                                         ~~~~^^^^^\nIndexError: string index out of range"
+      "passed": true,
+      "tps": 16.77,
+      "tokens": 102,
+      "sec": 12.44,
+      "err": ""
     },
     {
       "task_id": "HumanEval/119",
       "passed": true,
-      "tps": 15.79,
-      "tokens": 187,
-      "sec": 18.3,
+      "tps": 17.03,
+      "tokens": 112,
+      "sec": 13.47,
       "err": ""
     },
     {
       "task_id": "HumanEval/120",
       "passed": true,
-      "tps": 16.41,
-      "tokens": 352,
-      "sec": 30.08,
+      "tps": 17.0,
+      "tokens": 297,
+      "sec": 26.28,
       "err": ""
     },
     {
       "task_id": "HumanEval/121",
       "passed": true,
-      "tps": 15.7,
+      "tps": 15.94,
       "tokens": 42,
-      "sec": 7.03,
+      "sec": 7.78,
       "err": ""
     },
     {
       "task_id": "HumanEval/122",
       "passed": true,
-      "tps": 15.92,
-      "tokens": 33,
-      "sec": 7.54,
+      "tps": 16.82,
+      "tokens": 34,
+      "sec": 7.84,
       "err": ""
     },
     {
       "task_id": "HumanEval/123",
-      "passed": false,
-      "tps": 16.38,
-      "tokens": 86,
-      "sec": 13.6,
-      "err": "n <module>\n    check(get_odd_collatz)\n  File \"/tmp/tmp2tku_zh2.py\", line 16, in check\n    assert candidate(14) == [1, 5, 7, 11, 13, 17]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "passed": true,
+      "tps": 16.98,
+      "tokens": 100,
+      "sec": 14.79,
+      "err": ""
     },
     {
       "task_id": "HumanEval/124",
-      "passed": true,
-      "tps": 15.96,
-      "tokens": 265,
-      "sec": 26.76,
-      "err": ""
+      "passed": false,
+      "tps": 17.33,
+      "tokens": 260,
+      "sec": 25.54,
+      "err": "71h.py\", line 74, in <module>\n    check(valid_date)\n  File \"/tmp/tmphk9ln71h.py\", line 41, in check\n    assert candidate('03-11-2000') == True\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/125",
       "passed": false,
-      "tps": 16.09,
-      "tokens": 68,
-      "sec": 9.71,
-      "err": " \"/tmp/tmpj80gd07f.py\", line 22, in <module>\n    check(split_words)\n  File \"/tmp/tmpj80gd07f.py\", line 17, in check\n    assert candidate(\"aaabb\") == 2\n           ^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "tps": 16.63,
+      "tokens": 67,
+      "sec": 9.9,
+      "err": " \"/tmp/tmpy06b1lxj.py\", line 22, in <module>\n    check(split_words)\n  File \"/tmp/tmpy06b1lxj.py\", line 17, in check\n    assert candidate(\"aaabb\") == 2\n           ^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/126",
       "passed": true,
-      "tps": 16.27,
-      "tokens": 939,
-      "sec": 66.25,
+      "tps": 17.11,
+      "tokens": 132,
+      "sec": 17.48,
       "err": ""
     },
     {
       "task_id": "HumanEval/127",
       "passed": false,
-      "tps": 16.16,
-      "tokens": 165,
-      "sec": 19.29,
-      "err": "\", line 42, in <module>\n    check(intersection)\n  File \"/tmp/tmp9tlnqtj7.py\", line 29, in check\n    assert candidate((1, 2), (2, 3)) == \"NO\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "tps": 16.61,
+      "tokens": 204,
+      "sec": 22.09,
+      "err": " line 44, in <module>\n    check(intersection)\n  File \"/tmp/tmp8kmqopmx.py\", line 32, in check\n    assert candidate((-1, 1), (0, 4)) == \"NO\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/128",
       "passed": true,
-      "tps": 15.84,
-      "tokens": 78,
-      "sec": 9.93,
+      "tps": 16.54,
+      "tokens": 99,
+      "sec": 11.32,
       "err": ""
     },
     {
       "task_id": "HumanEval/129",
       "passed": false,
-      "tps": 16.13,
+      "tps": 17.09,
       "tokens": 1024,
-      "sec": 77.27,
-      "err": "\"/tmp/tmp39tj2obo.py\", line 146, in check\n    assert candidate([[1, 2, 3], [4, 5, 6], [7, 8, 9]], 3) == [1, 2, 1]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "sec": 74.31,
+      "err": "File \"/tmp/tmpp7kuotct.py\", line 60\n    def check(candidate):\nIndentationError: expected an indented block after 'if' statement on line 26"
     },
     {
       "task_id": "HumanEval/130",
       "passed": false,
-      "tps": 16.18,
-      "tokens": 1024,
-      "sec": 71.74,
-      "err": "7mqqolfb.py\", line 90, in <module>\n    check(tri)\n  File \"/tmp/tmp7mqqolfb.py\", line 76, in check\n    assert candidate(3) == [1, 3, 2.0, 8.0]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "tps": 16.92,
+      "tokens": 118,
+      "sec": 16.8,
+      "err": "File \"/tmp/tmphf7t25yx.py\", line 12, in tri\n    result.append(result[i - 1] + result[i - 2] + result[i])\n                                                  ~~~~~~^^^\nIndexError: list index out of range"
     },
     {
       "task_id": "HumanEval/131",
-      "passed": true,
-      "tps": 15.99,
-      "tokens": 170,
-      "sec": 14.14,
-      "err": ""
+      "passed": false,
+      "tps": 16.78,
+      "tokens": 59,
+      "sec": 7.27,
+      "err": "l last):\n  File \"/tmp/tmpnrtcwzol.py\", line 26, in <module>\n    check(digits)\n  File \"/tmp/tmpnrtcwzol.py\", line 15, in check\n    assert candidate(54) == 5\n           ^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/132",
       "passed": false,
-      "tps": 15.9,
-      "tokens": 755,
-      "sec": 52.77,
-      "err": "sert candidate('[[]]') == True, \"This prints if this assert fails 1 (good for debugging!)\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: This prints if this assert fails 1 (good for debugging!)"
+      "tps": 16.46,
+      "tokens": 95,
+      "sec": 11.39,
+      "err": "/tmp9ww5kk8k.py\", line 40, in <module>\n    check(is_nested)\n  File \"/tmp/tmp9ww5kk8k.py\", line 30, in check\n    assert candidate('[[]][[') == True\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/133",
       "passed": true,
-      "tps": 16.06,
-      "tokens": 30,
-      "sec": 8.01,
+      "tps": 16.94,
+      "tokens": 31,
+      "sec": 8.44,
       "err": ""
     },
     {
       "task_id": "HumanEval/134",
       "passed": false,
-      "tps": 16.19,
-      "tokens": 1024,
-      "sec": 68.68,
-      "err": "heck_if_last_char_is_a_letter\n    if not txt or txt[-1] not in txt[-1].isalpha() or txt[-1] in '':\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nTypeError: argument of type 'bool' is not iterable"
+      "tps": 17.04,
+      "tokens": 42,
+      "sec": 8.27,
+      "err": "e 26, in <module>\n    check(check_if_last_char_is_a_letter)\n  File \"/tmp/tmpgazd34h8.py\", line 10, in check\n    assert candidate(\"apple\") == False\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/135",
       "passed": false,
-      "tps": 16.1,
-      "tokens": 52,
-      "sec": 7.6,
-      "err": "mp/tmp2d3w3bgg.py\", line 21, in <module>\n    check(can_arrange)\n  File \"/tmp/tmp2d3w3bgg.py\", line 11, in check\n    assert candidate([1,2,4,3,5])==3\n           ^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "tps": 0.0,
+      "tokens": 0,
+      "sec": 4.62,
+      "err": "mp/tmpf44i464x.py\", line 27, in <module>\n    check(can_arrange)\n  File \"/tmp/tmpf44i464x.py\", line 17, in check\n    assert candidate([1,2,4,3,5])==3\n           ^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/136",
       "passed": true,
-      "tps": 16.27,
-      "tokens": 90,
-      "sec": 11.0,
+      "tps": 16.11,
+      "tokens": 74,
+      "sec": 10.46,
       "err": ""
     },
     {
       "task_id": "HumanEval/137",
-      "passed": true,
-      "tps": 16.27,
-      "tokens": 97,
-      "sec": 11.5,
-      "err": ""
+      "passed": false,
+      "tps": 16.97,
+      "tokens": 79,
+      "sec": 11.05,
+      "err": "q8ojtnnk.py\", line 32, in <module>\n    check(compare_one)\n  File \"/tmp/tmpq8ojtnnk.py\", line 22, in check\n    assert candidate(1, \"2,3\") == \"2,3\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/138",
-      "passed": false,
-      "tps": 14.15,
-      "tokens": 92,
-      "sec": 9.99,
-      "err": "tmp/tmp8csomm6d.py\", line 22, in <module>\n    check(is_equal_to_sum_even)\n  File \"/tmp/tmp8csomm6d.py\", line 14, in check\n    assert candidate(8) == True\n           ^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "passed": true,
+      "tps": 16.91,
+      "tokens": 108,
+      "sec": 10.13,
+      "err": ""
     },
     {
       "task_id": "HumanEval/139",
       "passed": false,
-      "tps": 15.86,
-      "tokens": 40,
-      "sec": 6.81,
-      "err": "de.py\", line 20, in <module>\n    check(special_factorial)\n  File \"/tmp/tmpue2470de.py\", line 11, in check\n    assert candidate(4) == 288, \"Test 4\"\n           ^^^^^^^^^^^^^^^^^^^\nAssertionError: Test 4"
+      "tps": 16.84,
+      "tokens": 230,
+      "sec": 18.24,
+      "err": "3u.py\", line 40, in <module>\n    check(special_factorial)\n  File \"/tmp/tmptvut1c3u.py\", line 31, in check\n    assert candidate(4) == 288, \"Test 4\"\n           ^^^^^^^^^^^^^^^^^^^\nAssertionError: Test 4"
     },
     {
       "task_id": "HumanEval/140",
       "passed": false,
-      "tps": 16.03,
-      "tokens": 74,
-      "sec": 9.26,
+      "tps": 16.84,
+      "tokens": 72,
+      "sec": 9.24,
       "err": "is assert fails 3 (good for debugging!)\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: This prints if this assert fails 3 (good for debugging!)"
     },
     {
       "task_id": "HumanEval/141",
       "passed": true,
-      "tps": 15.79,
-      "tokens": 111,
-      "sec": 14.96,
+      "tps": 16.05,
+      "tokens": 199,
+      "sec": 20.78,
       "err": ""
     },
     {
       "task_id": "HumanEval/142",
-      "passed": true,
-      "tps": 15.89,
-      "tokens": 78,
-      "sec": 11.42,
-      "err": ""
+      "passed": false,
+      "tps": 17.17,
+      "tokens": 94,
+      "sec": 12.44,
+      "err": "\n    check(sum_squares)\n  File \"/tmp/tmp20bgmw2q.py\", line 21, in check\n    assert candidate([-1,-1,-1,-1,-1,-1,-1,-1,-1]) == -3\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/143",
       "passed": true,
-      "tps": 16.02,
-      "tokens": 152,
-      "sec": 15.5,
+      "tps": 17.03,
+      "tokens": 141,
+      "sec": 14.71,
       "err": ""
     },
     {
       "task_id": "HumanEval/144",
       "passed": true,
-      "tps": 16.18,
-      "tokens": 111,
-      "sec": 13.43,
+      "tps": 16.49,
+      "tokens": 62,
+      "sec": 10.14,
       "err": ""
     },
     {
       "task_id": "HumanEval/145",
       "passed": false,
-      "tps": 16.0,
-      "tokens": 38,
-      "sec": 7.42,
-      "err": " sorted(nums, key=lambda x: (sum(abs(int(digit)) for digit in str(x)), nums.index(x)))\n                                               ^^^^^^^^^^\nValueError: invalid literal for int() with base 10: '-'"
+      "tps": 16.97,
+      "tokens": 158,
+      "sec": 14.68,
+      "err": "turn sorted(nums, key=lambda x: sum(int(d) for d in str(abs(x)))) if x != 0 else 0)\n                                                                                        ^\nSyntaxError: unmatched ')'"
     },
     {
       "task_id": "HumanEval/146",
       "passed": true,
-      "tps": 15.69,
-      "tokens": 98,
-      "sec": 11.55,
+      "tps": 15.36,
+      "tokens": 86,
+      "sec": 11.3,
       "err": ""
     },
     {
       "task_id": "HumanEval/147",
-      "passed": true,
-      "tps": 15.79,
-      "tokens": 112,
-      "sec": 13.62,
-      "err": ""
+      "passed": false,
+      "tps": 17.03,
+      "tokens": 1024,
+      "sec": 67.03,
+      "err": ":\n  File \"/tmp/tmpz5_rdak0.py\", line 68, in <module>\n    check(get_max_triples)\n  File \"/tmp/tmpz5_rdak0.py\", line 62, in check\n    assert candidate(5) == 1\n           ^^^^^^^^^^^^^^^^^\nAssertionError"
     },
     {
       "task_id": "HumanEval/148",
-      "passed": true,
-      "tps": 15.72,
-      "tokens": 120,
-      "sec": 15.52,
-      "err": ""
+      "passed": false,
+      "tps": 16.88,
+      "tokens": 142,
+      "sec": 16.8,
+      "err": "(\"Neptune\", \"Venus\"))  \n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Fourth test error: ('Uranus', 'Saturn', 'Jupiter', 'Mars', 'Earth')"
     },
     {
       "task_id": "HumanEval/149",
-      "passed": false,
-      "tps": 16.35,
-      "tokens": 32,
-      "sec": 9.62,
-      "err": ", line 16, in check\n    assert candidate(['aaaa', 'bbbb', 'dd', 'cc']) == [\"cc\", \"dd\", \"aaaa\", \"bbbb\"]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "passed": true,
+      "tps": 17.09,
+      "tokens": 67,
+      "sec": 11.49,
+      "err": ""
     },
     {
       "task_id": "HumanEval/150",
       "passed": true,
-      "tps": 15.38,
+      "tps": 16.94,
       "tokens": 143,
-      "sec": 13.37,
+      "sec": 12.81,
       "err": ""
     },
     {
       "task_id": "HumanEval/151",
       "passed": true,
-      "tps": 15.31,
-      "tokens": 43,
-      "sec": 8.38,
+      "tps": 16.37,
+      "tokens": 54,
+      "sec": 9.29,
       "err": ""
     },
     {
       "task_id": "HumanEval/152",
       "passed": true,
-      "tps": 16.12,
+      "tps": 16.65,
       "tokens": 30,
-      "sec": 10.22,
+      "sec": 11.36,
       "err": ""
     },
     {
       "task_id": "HumanEval/153",
-      "passed": false,
-      "tps": 15.51,
-      "tokens": 68,
-      "sec": 14.09,
-      "err": " 4, in Strongest_Extension\n    if (ext.upper() - ext.lower()) > (strongest.upper() - strongest.lower()):\n        ~~~~~~~~~~~~^~~~~~~~~~~~~\nTypeError: unsupported operand type(s) for -: 'str' and 'str'"
+      "passed": true,
+      "tps": 17.35,
+      "tokens": 156,
+      "sec": 19.31,
+      "err": ""
     },
     {
       "task_id": "HumanEval/154",
-      "passed": false,
-      "tps": 15.64,
-      "tokens": 35,
-      "sec": 7.31,
-      "err": "\n    check(cycpattern_check)\n  File \"/tmp/tmp7oingoik.py\", line 15, in check\n    assert  candidate(\"efef\",\"fee\") == True , \"test #3\"\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: test #3"
+      "passed": true,
+      "tps": 16.97,
+      "tokens": 78,
+      "sec": 10.04,
+      "err": ""
     },
     {
       "task_id": "HumanEval/155",
       "passed": true,
-      "tps": 14.59,
-      "tokens": 121,
-      "sec": 11.8,
+      "tps": 16.63,
+      "tokens": 82,
+      "sec": 8.57,
       "err": ""
     },
     {
       "task_id": "HumanEval/156",
       "passed": false,
-      "tps": 15.76,
+      "tps": 17.12,
       "tokens": 1024,
-      "sec": 69.64,
-      "err": "/tmph7qbgrh8.py\", line 135, in <module>\n    check(int_to_mini_roman)\n  File \"/tmp/tmph7qbgrh8.py\", line 115, in check\n    assert candidate(19) == 'xix'\n           ^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "sec": 64.79,
+      "err": "File \"/tmp/tmpx1bcg7nn.py\", line 99\n    def check(candidate):\nIndentationError: expected an indented block after 'if' statement on line 85"
     },
     {
       "task_id": "HumanEval/157",
       "passed": true,
-      "tps": 15.33,
-      "tokens": 53,
-      "sec": 8.06,
+      "tps": 17.29,
+      "tokens": 145,
+      "sec": 13.24,
       "err": ""
     },
     {
       "task_id": "HumanEval/158",
       "passed": true,
-      "tps": 15.04,
-      "tokens": 29,
-      "sec": 6.82,
+      "tps": 16.04,
+      "tokens": 191,
+      "sec": 17.28,
       "err": ""
     },
     {
       "task_id": "HumanEval/159",
-      "passed": true,
-      "tps": 15.82,
-      "tokens": 65,
-      "sec": 14.52,
-      "err": ""
+      "passed": false,
+      "tps": 17.02,
+      "tokens": 59,
+      "sec": 14.47,
+      "err": ", line 25, in <module>\n    check(eat)\n  File \"/tmp/tmpfjcs39u1.py\", line 13, in check\n    assert candidate(5, 6, 10) == [11, 4], \"Error\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Error"
     },
     {
       "task_id": "HumanEval/160",
-      "passed": false,
-      "tps": 15.31,
-      "tokens": 53,
-      "sec": 11.4,
-      "err": ">\n    check(do_algebra)\n  File \"/tmp/tmpnohwtzmh.py\", line 12, in check\n    assert candidate(['+', '*', '-'], [2, 3, 4, 5]) == 9\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError"
+      "passed": true,
+      "tps": 17.05,
+      "tokens": 54,
+      "sec": 11.64,
+      "err": ""
     },
     {
       "task_id": "HumanEval/161",
       "passed": true,
-      "tps": 15.83,
-      "tokens": 55,
-      "sec": 8.29,
+      "tps": 16.96,
+      "tokens": 40,
+      "sec": 7.43,
       "err": ""
     },
     {
       "task_id": "HumanEval/162",
       "passed": true,
-      "tps": 15.71,
-      "tokens": 42,
-      "sec": 7.19,
+      "tps": 16.86,
+      "tokens": 120,
+      "sec": 11.26,
       "err": ""
     },
     {
       "task_id": "HumanEval/163",
-      "passed": false,
-      "tps": 15.99,
-      "tokens": 45,
-      "sec": 7.36,
-      "err": "le>\n    check(generate_integers)\n  File \"/tmp/tmpkhmp2woo.py\", line 8, in check\n    assert candidate(2, 10) == [2, 4, 6, 8], \"Test 1\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Test 1"
+      "passed": true,
+      "tps": 15.78,
+      "tokens": 159,
+      "sec": 14.97,
+      "err": ""
     }
   ]
 }
