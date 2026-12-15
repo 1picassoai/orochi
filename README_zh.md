@@ -75,6 +75,16 @@ orochi run Qwen/Qwen3.5-35B-A3B --port 8080
 
 ---
 
+## 即将支持的模型路线
+
+OROCHI 面向主流开源权重打造，**不绑定单一模型**。接下来将陆续支持：
+- **GLM-4.5 Air**（智谱 AI）
+- **Ling**（百灵 / InclusionAI）
+- **Gemma**（Google）
+- **持续跟进全部最新主流开源大模型**（Dense 与 MoE）—— 欢迎在 [GitHub Issues](https://github.com/1picassoai/orochi/issues) 留言你想优先支持的模型。
+
+---
+
 ## 社区与支持
 
 - **问题反馈与新模型测试：** 欢迎在 **[GitHub Issues](https://github.com/1picassoai/orochi/issues)** 贴出你的 `orochi probe` 输出和想测试的模型名称（支持中文提问）。

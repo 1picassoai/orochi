@@ -75,6 +75,16 @@ orochi run Qwen/Qwen3.5-35B-A3B --port 8080
 
 ---
 
+## 今後の対応予定モデル
+
+OROCHI は特定のチェックポイントに依存せず、最新のオープンウェイトモデルへ順次対応していきます：
+- **GLM-4.5 Air**（Zhipu AI）
+- **Ling**（InclusionAI）
+- **Gemma**（Google）
+- **その他すべての最新主要オープンウェイトモデル**（Dense・MoE）— ご希望のモデルは [GitHub Issues](https://github.com/1picassoai/orochi/issues) よりお気軽にリクエストください。
+
+---
+
 ## コミュニティ＆サポート
 
 - **不具合報告・モデル検証：** `orochi probe` の出力とモデル名を添えて **[GitHub Issues](https://github.com/1picassoai/orochi/issues)** までお寄せください。

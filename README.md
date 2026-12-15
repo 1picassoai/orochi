@@ -77,6 +77,16 @@ Every number below is measured live on a single consumer **8 GB RTX 3070** (`B=1
 
 ---
 
+## Upcoming Model Support
+
+OROCHI is built to be **model-agnostic** across standard open-weights releases. Coming next:
+- **GLM-4.5 Air** (Zhipu AI)
+- **Ling** (InclusionAI)
+- **Gemma** (Google)
+- **All major latest open-weights releases** (Dense & MoE) as they drop — request a model anytime in [GitHub Issues](https://github.com/1picassoai/orochi/issues).
+
+---
+
 ## Real Difficult Prompt Wins — Not Empty `tok/s` Screenshots
 
 - **Hard Systems Spec (`tokenBucketScheduler.ts` + 150-step Jest suite):** Verbatim `<think>` trace + unedited 700+ line output graded line-by-line (**`5.5/8`** Turn 1 @ `25.33 tok/s`, **`7.0/8`** Turn 2 @ `17,488` ctx inside `7.38 / 8.00 GiB` VRAM): **[orochi.juvina.ai/proof.html](https://orochi.juvina.ai/proof.html)**
