@@ -206,20 +206,30 @@ function render(d) {
     ["Model Requests", t.model_requests_count || 0, "pine"],
   ].map(([k, v, cls]) => `<div class="kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div></div>`).join("");
 
-  // 5-Continent X Ads Scoreboard
+  // 5-Continent X Ads Scoreboard (matches both v0.1 & v0.2.0 UTM naming)
   const FIVE = [
-    ["A · US / CA / ANZ", "us_ca_anz"],
-    ["B · UK & EU", "uk_eu"],
-    ["C · MENA / Gulf", "mena"],
-    ["D · East Asia (JP/KR/TW/SG)", "east_asia"],
-    ["E · 8 GB Star Engine (IN/BR/SEA)", "star_engine"],
+    ["A · US / CA / ANZ", "us_ca_anz", /us_ca_anz|orochi_na/i],
+    ["B · UK & EU", "uk_eu", /uk_eu|orochi_eu|orochi_uk/i],
+    ["C · MENA / Gulf", "mena", /mena|orochi_mena/i],
+    ["D · East Asia (JP/KR/TW/SG)", "east_asia", /east_?asia/i],
+    ["E · 8 GB Star Engine (IN/BR/SEA)", "star_engine", /star_?engine/i],
   ];
-  const byGrp = {};
-  (d.campaigns || []).forEach(c => { if (c.group) byGrp[c.group] = c; });
-  document.getElementById("tb-groups").innerHTML = FIVE.map(([label, tag]) => {
-    const c = byGrp[tag] || { uniques: 0, pageviews: 0, engaged: 0, models: 0, bench: 0, csv: 0, github: 0, sponsor: 0 };
-    const ep = c.uniques ? Math.round((c.engaged / c.uniques) * 100) + "%" : "—";
-    return `<tr><td><strong>${esc(label)}</strong></td><td><code>${esc(tag)}</code></td><td><strong>${c.uniques}</strong></td><td>${c.pageviews}</td><td>${c.engaged} (${ep})</td><td>${(c.models||0)+(c.bench||0)}</td><td><strong>${c.csv||0}</strong></td><td><strong>${c.github}</strong></td><td><strong>${c.sponsor||0}</strong></td></tr>`;
+  document.getElementById("tb-groups").innerHTML = FIVE.map(([label, tag, rx]) => {
+    const agg = { uniques: 0, pageviews: 0, engaged: 0, models: 0, bench: 0, csv: 0, github: 0, sponsor: 0 };
+    (d.campaigns || []).forEach(c => {
+      if (rx.test(c.group || "") || rx.test(c.campaign || "")) {
+        agg.uniques += c.uniques || 0;
+        agg.pageviews += c.pageviews || 0;
+        agg.engaged += c.engaged || 0;
+        agg.models += c.models || 0;
+        agg.bench += c.bench || 0;
+        agg.csv += c.csv || 0;
+        agg.github += c.github || 0;
+        agg.sponsor += c.sponsor || 0;
+      }
+    });
+    const ep = agg.uniques ? Math.round((agg.engaged / agg.uniques) * 100) + "%" : "—";
+    return `<tr><td><strong>${esc(label)}</strong></td><td><code>${esc(tag)}</code></td><td><strong>${agg.uniques}</strong></td><td>${agg.pageviews}</td><td>${agg.engaged} (${ep})</td><td>${agg.models+agg.bench}</td><td><strong>${agg.csv}</strong></td><td><strong>${agg.github}</strong></td><td><strong>${agg.sponsor}</strong></td></tr>`;
   }).join("");
 
   // Hourly bar chart

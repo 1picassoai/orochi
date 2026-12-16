@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>OROCHI 大蛇 — Real AI Work on the 8 GB GPU You Already Own</title>
 <link rel="icon" type="image/png" href="./favicon.png" />
-<meta name="description" content="Everyone else shows speed tricks. OROCHI proves real, difficult coding work on a single 8 GB GPU — running 70 GB frontier AI models with zero cloud bills and zero vendor lock-in. 90.85% HumanEval. 7.0/8 hard engineering audit." />
-<meta property="og:title" content="OROCHI 大蛇 — Everyone Else Shows Speed Tricks. OROCHI Proves Real Work." />
-<meta property="og:description" content="Run frontier 70 GB AI models on the 8 GB GPU you already own — NVIDIA, AMD, or Intel. 90.85% (149/164) HumanEval and full unedited reasoning + 700+ lines of hard code published in the open." />
+<meta name="description" content="OROCHI v0.2.0 runs 55.6 GB Qwen3.8-27B (Full Dense) and 71.9 GB Qwen3.5-35B-A3B (MoE) locally on a single 8 GB GPU — pure C++17 + Vulkan 1.2, 0% CUDA, 0% Python, 348 KB download." />
+<meta property="og:title" content="OROCHI v0.2.0 大蛇 — Run 55.6 GB Full Dense &amp; 71.9 GB MoE on an 8 GB GPU" />
+<meta property="og:description" content="Run 55.6 GB Qwen3.8-27B Dense (16.77 tok/s · 78.05% HumanEval) and 71.9 GB Qwen3.5-35B-A3B MoE (31 tok/s · 90.85% HumanEval) on an 8 GB NVIDIA, AMD, or Intel GPU. Zero CUDA, zero Python." />
 <meta property="og:image" content="https://orochi.juvina.ai/assets/orochi-burn-llm.gif" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:image" content="https://orochi.juvina.ai/assets/orochi-burn-llm.gif" />
@@ -660,37 +660,37 @@
         <span class="hero-orochi">OROCHI</span>
       </div>
 
-      <h1 class="hero-tagline">Everyone else shows speed tricks.<br /><em>OROCHI proves real work on an 8 GB GPU.</em></h1>
+      <h1 class="hero-tagline">55.6 GB Full Dense &amp; 71.9 GB MoE.<br /><em>Running live on the 8 GB GPU you already own.</em></h1>
       <p class="hero-lead">
-        No one else publishes a genuinely difficult coding problem solved end-to-end on everyday hardware. <strong>OROCHI</strong> runs frontier 70 GB AI models on the <strong>8 GB graphics card you already own</strong> &mdash; no cloud bills, no NVIDIA lock-in, and no dumbed-down answers.
+        <strong>OROCHI v0.2.0</strong> is a single <strong>348 KB</strong> bare-metal C++17 + Vulkan 1.2 runtime (<strong>0% CUDA, 0% Python, 0% PyTorch</strong>) that runs <strong>Qwen3.8-27B Full Dense (55.6 GB)</strong> and <strong>Qwen3.5-35B-A3B MoE (71.9 GB)</strong> inside <strong>8 GB VRAM</strong> &mdash; with full 164-task HumanEval benchmarks published in the open.
       </p>
 
       <div class="hero-actions">
-        <a class="btn btn-accent" href="./proof.html">See Real Work Proof &rarr;</a>
-        <a class="btn btn-primary" href="https://github.com/1picassoai/orochi/blob/main/INSTALL.md" target="_blank" rel="noopener">Install OROCHI Free</a>
-        <a class="btn btn-outline" href="./benchmarks.html">164-Task Benchmark</a>
+        <a class="btn btn-accent" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">&#9733; Star &amp; Open GitHub Repo &rarr;</a>
+        <a class="btn btn-primary" href="https://github.com/1picassoai/orochi/releases/latest" target="_blank" rel="noopener">Download v0.2.0 (348 KB)</a>
+        <a class="btn btn-outline" href="./benchmarks.html">164-Task Benchmarks</a>
       </div>
 
       <div class="proof-strip">
         <div class="proof-item">
-          <div class="proof-k">Frontier Scale</div>
-          <div class="proof-v">71.9 GB</div>
-          <div class="proof-s">Runs on a single 8 GB GPU</div>
+          <div class="proof-k">Full Dense 27B (v0.2.0)</div>
+          <div class="proof-v">55.6 GB</div>
+          <div class="proof-s">7.47 / 8 GB VRAM &middot; 16.77 tok/s &middot; 78.05% HumanEval</div>
         </div>
         <div class="proof-item">
-          <div class="proof-k">Verified Coding</div>
-          <div class="proof-v pine">90.85%</div>
-          <div class="proof-s">149/164 HumanEval &middot; 7.0/8 Hard Prompt</div>
+          <div class="proof-k">Frontier MoE 35B</div>
+          <div class="proof-v pine">71.9 GB</div>
+          <div class="proof-s">8 GB VRAM &middot; 31 tok/s peak &middot; 90.85% HumanEval</div>
         </div>
         <div class="proof-item">
-          <div class="proof-k">Alien Engineering</div>
-          <div class="proof-v vermilion">&lt; 1 MB</div>
-          <div class="proof-s">Smaller than a photo &middot; Beats 15 GB stacks</div>
+          <div class="proof-k">Bare-Metal Runtime</div>
+          <div class="proof-v vermilion">348 KB</div>
+          <div class="proof-s">0% CUDA &middot; 0% Python &middot; 0% PyTorch</div>
         </div>
         <div class="proof-item">
           <div class="proof-k">Zero Lock-In</div>
           <div class="proof-v pine">Any GPU</div>
-          <div class="proof-s">NVIDIA &middot; AMD &middot; Intel &middot; 31 tok/s peak</div>
+          <div class="proof-s">NVIDIA &middot; AMD &middot; Intel &middot; OpenAI API ready</div>
         </div>
       </div>
     </div>
