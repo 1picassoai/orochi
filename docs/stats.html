@@ -90,8 +90,10 @@
         <div id="meta-ts" class="meta"></div>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;">
-        <button class="btn" onclick="setHours(24, this)">24h</button>
-        <button class="btn active" onclick="setHours(72, this)">72h</button>
+        <button class="btn" onclick="setHours(1, this)">1h</button>
+        <button class="btn" onclick="setHours(6, this)">6h</button>
+        <button class="btn active" onclick="setHours(24, this)">24h</button>
+        <button class="btn" onclick="setHours(72, this)">72h</button>
         <button class="btn" onclick="setHours(168, this)">7d</button>
         <button class="btn active" id="btn-auto" onclick="toggleAuto()">Auto: 30s</button>
         <button class="btn" onclick="loadStats(true)">Refresh</button>
@@ -167,7 +169,7 @@
 
 <script>
 let adminKey = sessionStorage.getItem("orochi_admin_key") || "";
-let curHours = 72;
+let curHours = 24;
 let autoOn = true;
 let autoSec = 30;
 let autoTimer = null;
