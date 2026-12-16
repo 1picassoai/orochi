@@ -23,10 +23,14 @@
   .btn-out.active { background: var(--vermilion); color: #fff; border-color: var(--vermilion); }
   .err { color: var(--vermilion); margin-top: 10px; font-size: 12px; }
   .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 16px; border-bottom: 1.5px solid var(--rule-dark); margin-bottom: 20px; }
-  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .sec-label { font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--vermilion); margin: 6px 0 8px; display: flex; align-items: center; justify-content: space-between; }
+  .sec-label span.sub { font-weight: 400; color: var(--ink-muted); letter-spacing: 0.04em; text-transform: none; }
   .kpi { background: var(--sheet); border: 1.5px solid var(--rule-dark); padding: 14px 16px; }
+  .kpi.gh { border-color: var(--pine); background: #F4FAF7; }
   .kpi .k { font-size: 10.5px; text-transform: uppercase; color: var(--ink-muted); letter-spacing: 0.08em; }
   .kpi .v { font-size: 24px; font-weight: 800; margin-top: 4px; }
+  .kpi .s { font-size: 10.5px; color: var(--ink-muted); margin-top: 3px; }
   .kpi .v.pine { color: var(--pine); }
   .kpi .v.red { color: var(--vermilion); }
   .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-bottom: 18px; }
@@ -60,11 +64,16 @@
         <button class="btn btn-out" onclick="setHours(24, this)">24h</button>
         <button class="btn btn-out active" onclick="setHours(72, this)">72h</button>
         <button class="btn btn-out" onclick="setHours(168, this)">7d</button>
+        <button class="btn btn-out" id="btn-auto" onclick="toggleAuto()">Auto: 30s</button>
         <button class="btn btn-out" onclick="loadStats()">Refresh</button>
         <button class="btn btn-out" onclick="logout()">Lock</button>
       </div>
     </div>
 
+    <div class="sec-label"><span>LIVE GITHUB REPO (github.com/1picassoai/orochi)</span><span class="sub" id="gh-meta">Real-time via GitHub API</span></div>
+    <div class="kpis" id="kpis-gh"></div>
+
+    <div class="sec-label"><span>WEBSITE TRAFFIC (orochi.juvina.ai ONLY — excludes direct-to-GitHub ad clicks)</span><span class="sub" id="site-meta"></span></div>
     <div class="kpis" id="kpis"></div>
 
     <div class="card" style="margin-bottom:18px;">
@@ -135,9 +144,73 @@
 <script>
 let adminKey = sessionStorage.getItem("orochi_admin_key") || "";
 let curHours = 72;
+let autoOn = true;
+let autoSec = 30;
+let autoTimer = null;
 
 function esc(s) {
   return String(s || "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[c]));
+}
+
+function startAutoTimer() {
+  if (autoTimer) clearInterval(autoTimer);
+  autoSec = 30;
+  updateAutoBtn();
+  autoTimer = setInterval(() => {
+    if (!autoOn || !adminKey || document.hidden) return;
+    autoSec--;
+    if (autoSec <= 0) {
+      autoSec = 30;
+      loadStats();
+    }
+    updateAutoBtn();
+  }, 1000);
+}
+
+function updateAutoBtn() {
+  const b = document.getElementById("btn-auto");
+  if (!b) return;
+  b.textContent = autoOn ? `Auto: ${autoSec}s` : "Auto: OFF";
+  b.classList.toggle("active", autoOn);
+}
+
+function toggleAuto() {
+  autoOn = !autoOn;
+  autoSec = 30;
+  updateAutoBtn();
+}
+
+async function loadGitHubLive() {
+  try {
+    const [rRepo, rRel] = await Promise.all([
+      fetch("https://api.github.com/repos/1picassoai/orochi", { cache: "no-store" }),
+      fetch("https://api.github.com/repos/1picassoai/orochi/releases", { cache: "no-store" }),
+    ]);
+    const repo = rRepo.ok ? await rRepo.json() : null;
+    const rels = rRel.ok ? await rRel.json() : [];
+    let v020Dl = 0, totalDl = 0;
+    (Array.isArray(rels) ? rels : []).forEach(rel => {
+      (rel.assets || []).forEach(a => {
+        if (/\.tar\.gz$|\.zip$|\.exe$/i.test(a.name || "")) {
+          totalDl += a.download_count || 0;
+          if (rel.tag_name === "v0.2.0") v020Dl += a.download_count || 0;
+        }
+      });
+    });
+    const stars = repo ? (repo.stargazers_count || 0) : "—";
+    const forks = repo ? (repo.forks_count || 0) : "—";
+    const watchers = repo ? (repo.subscribers_count || 0) : "—";
+    document.getElementById("kpis-gh").innerHTML = [
+      ["GitHub Stars", stars, "red", "github.com/1picassoai/orochi"],
+      ["v0.2.0 Binary DLs", v020Dl, "pine", "orochi-v0.2.0-linux-x86_64.tar.gz"],
+      ["All Binary DLs", totalDl, "pine", "v0.1.0 + v0.2.0 combined"],
+      ["GitHub Forks", forks, "", "Public forks"],
+      ["Repo Watchers", watchers, "", "Subscribed to releases"],
+    ].map(([k, v, cls, sub]) => `<div class="kpi gh"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="s">${sub}</div></div>`).join("");
+    document.getElementById("gh-meta").textContent = "Live GitHub API · synced " + new Date().toISOString().slice(11, 19) + " UTC";
+  } catch (ex) {
+    document.getElementById("gh-meta").textContent = "GitHub API rate-limited (retries automatically)";
+  }
 }
 
 async function unlock(e) {
@@ -149,26 +222,30 @@ async function unlock(e) {
     try { localStorage.setItem("orochi_ignore_me", "1"); } catch (_) {}
     document.getElementById("gate").style.display = "none";
     document.getElementById("dash").style.display = "block";
+    startAutoTimer();
   }
 }
 
 function logout() {
   sessionStorage.removeItem("orochi_admin_key");
   adminKey = "";
+  if (autoTimer) clearInterval(autoTimer);
   document.getElementById("dash").style.display = "none";
   document.getElementById("gate").style.display = "block";
 }
 
 function setHours(h, btn) {
   curHours = h;
-  document.querySelectorAll(".top .btn-out").forEach(b => b.classList.remove("active"));
+  document.querySelectorAll(".top .btn-out").forEach(b => { if (b.id !== "btn-auto") b.classList.remove("active"); });
   if (btn) btn.classList.add("active");
+  autoSec = 30;
   loadStats();
 }
 
 async function loadStats() {
   const errEl = document.getElementById("gate-err");
   errEl.textContent = "";
+  loadGitHubLive();
   try {
     const r = await fetch("/api/stats?hours=" + curHours, {
       headers: { "X-Admin-Key": adminKey },
@@ -184,6 +261,8 @@ async function loadStats() {
       return false;
     }
     render(d);
+    autoSec = 30;
+    updateAutoBtn();
     return true;
   } catch (ex) {
     errEl.textContent = "Network error: " + ex.message;
@@ -193,18 +272,22 @@ async function loadStats() {
 
 function render(d) {
   const t = d.totals;
+  const ghConv = t.uniques ? ((t.click_github / t.uniques) * 100).toFixed(1) + "%" : "—";
+  const botPct = t.uniques ? Math.max(0, 100 - (t.engaged_pct || 0)) + "%" : "—";
   document.getElementById("meta-ts").textContent =
-    `Window: last ${d.hours}h · Updated: ${d.generated_at} · Desktop: ${t.devices.desktop} / Mobile: ${t.devices.mobile} · Filtered self/Ipswich: ${t.filtered_owner || 0} (datacenter & headless bots dropped at edge)`;
+    `Window: last ${d.hours}h · Updated: ${d.generated_at} · Desktop: ${t.devices.desktop} / Mobile: ${t.devices.mobile} · Filtered self/Ipswich: ${t.filtered_owner || 0}`;
+  document.getElementById("site-meta").textContent =
+    `Zero-interaction / likely bounce-or-bot share: ${botPct}`;
 
   document.getElementById("kpis").innerHTML = [
-    ["Unique Visitors", t.uniques, "pine"],
-    ["Pageviews", t.pageviews, ""],
-    ["Human Scroll (50%+)", `${t.engaged_humans} (${t.engaged_pct}%)`, "pine"],
-    ["Audit CSV Clicks", t.click_csv || 0, "pine"],
-    ["GitHub Clicks", t.click_github, "red"],
-    ["Sponsor Clicks", t.click_sponsor, "red"],
-    ["Model Requests", t.model_requests_count || 0, "pine"],
-  ].map(([k, v, cls]) => `<div class="kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div></div>`).join("");
+    ["Site Unique Visitors", t.uniques, "pine", "orochi.juvina.ai visitors"],
+    ["Site Pageviews", t.pageviews, "", "Total site loads"],
+    ["Verified Humans", `${t.engaged_humans} (${t.engaged_pct}%)`, "pine", "Moved mouse, scrolled, or stayed ≥3s"],
+    ["Site → GitHub Clicks", t.click_github, "red", `${ghConv} of site visitors clicked repo`],
+    ["Audit CSV Clicks", t.click_csv || 0, "pine", "Raw HumanEval proof downloads"],
+    ["Sponsor / OEM Clicks", t.click_sponsor, "red", "GitHub Sponsors / commercial"],
+    ["Model Requests", t.model_requests_count || 0, "pine", "Community form submissions"],
+  ].map(([k, v, cls, sub]) => `<div class="kpi"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="s">${sub}</div></div>`).join("");
 
   // 5-Continent X Ads Scoreboard (matches both v0.1 & v0.2.0 UTM naming)
   const FIVE = [
@@ -267,6 +350,7 @@ if (adminKey) {
     if (ok) {
       document.getElementById("gate").style.display = "none";
       document.getElementById("dash").style.display = "block";
+      startAutoTimer();
     }
   });
 }
