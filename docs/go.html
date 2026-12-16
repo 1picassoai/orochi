@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<title>OROCHI — Opening GitHub...</title>
+<style>
+  body { margin: 0; background: #0D1117; color: #E6EDF3; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; display: grid; place-items: center; min-height: 100vh; font-size: 13px; }
+  a { color: #58A6FF; text-decoration: none; }
+</style>
+</head>
+<body>
+<div>Opening <a href="https://github.com/1picassoai/orochi">github.com/1picassoai/orochi</a>...</div>
+<script>
+(function () {
+  var dest = "https://github.com/1picassoai/orochi";
+  try {
+    var q = new URLSearchParams(window.location.search);
+    var src = q.get("src") || q.get("utm_source") || "x_comic";
+    var cmp = q.get("c") || q.get("utm_campaign") || "hold_my_tea";
+    var body = JSON.stringify({
+      event: "click_github",
+      page: "/go",
+      utm_source: src,
+      utm_campaign: cmp,
+      utm_content: "direct_go",
+      ref: document.referrer || "",
+      device: window.innerWidth <= 820 ? "mobile" : "desktop"
+    });
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon("/api/hit", new Blob([body], { type: "application/json" }));
+    } else {
+      fetch("/api/hit", { method: "POST", headers: { "Content-Type": "application/json" }, body: body, keepalive: true }).catch(function(){});
+    }
+  } catch (_) {}
+  setTimeout(function () { window.location.replace(dest); }, 80);
+})();
+</script>
+</body>
+</html>

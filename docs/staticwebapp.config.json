@@ -1,6 +1,10 @@
 {
   "routes": [
     {
+      "route": "/go",
+      "rewrite": "/go.html"
+    },
+    {
       "route": "/stats",
       "rewrite": "/stats.html"
     },
