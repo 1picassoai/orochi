@@ -849,7 +849,7 @@
             </tr>
             <tr>
               <td><strong>App Footprint</strong> (Smaller than a photo)</td>
-              <td><span class="badge-pass">847 KB (348 KB gz)</span></td>
+              <td><span class="badge-pass">393 KB Linux / 764 KB Win</span></td>
               <td><strong>Replaces 15 GB+ stacks</strong></td>
             </tr>
           </tbody>
@@ -926,16 +926,19 @@
     <div class="indie-grid">
       <div class="card">
         <h3>Install &amp; Run</h3>
-        <p class="card-sub">Linux x86_64 &middot; NVIDIA, AMD &amp; Intel GPUs &middot; Built-in Web UI &amp; Local API</p>
+        <p class="card-sub">Windows &amp; Linux x86_64 &middot; NVIDIA, AMD &amp; Intel GPUs &middot; Built-in Web UI &amp; Local API</p>
         <div class="code-sheet">
-<span class="c-muted"># 1. Install OROCHI</span>
+<span class="c-muted"># 1. Install OROCHI (Windows PowerShell)</span>
+irm https://orochi.juvina.ai/install.ps1 | iex
+
+<span class="c-muted">#    Or Linux x86_64</span>
 curl -fsSL https://orochi.juvina.ai/install.sh | sh
 
 <span class="c-muted"># 2. Check your GPU automatically</span>
 orochi probe
 
 <span class="c-muted"># 3. Run any standard model from Hugging Face</span>
-orochi run <span class="c-hi">Qwen/Qwen3.5-35B-A3B</span> --port 8080
+orochi run <span class="c-hi">Qwen/Qwen3.8-27B</span> --port 8080
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:10px;">
           <a class="btn btn-accent" href="https://github.com/1picassoai/orochi/blob/main/INSTALL.md" target="_blank" rel="noopener">Full Install Guide &rarr;</a>

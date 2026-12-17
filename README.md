@@ -18,7 +18,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/badge/release-v0.2.1%20Linux%20x86__64-215440?style=flat-square" alt="Release v0.2.1" /></a>
+    <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/badge/release-v0.2.1%20Windows%20%26%20Linux%20x86__64-215440?style=flat-square" alt="Release v0.2.1" /></a>
     <img src="https://img.shields.io/badge/runtime-Pure%20Vulkan%201.2%20(0%25%20CUDA)-B8351A?style=flat-square" alt="Pure Vulkan 1.2" />
     <img src="https://img.shields.io/badge/27B%20Dense%208GB-16.77%20tok%2Fs%20%7C%2078.05%25%20HE-215440?style=flat-square" alt="27B Dense" />
     <img src="https://img.shields.io/badge/35B%20MoE%208GB-21.35%20tok%2Fs%20%7C%2090.85%25%20HE-B8351A?style=flat-square" alt="35B MoE" />
@@ -41,12 +41,23 @@
 
 ---
 
-## Install & Run in 2 Commands (Linux `x86_64` · NVIDIA, AMD & Intel Vulkan 1.2)
+## Install & Run in 2 Commands (Windows & Linux `x86_64` · NVIDIA, AMD & Intel Vulkan 1.2)
 
 OROCHI is **model-agnostic** — no custom model uploads required. Point it at any standard Hugging Face repo or local `.safetensors` folder:
 
+**Windows (`x86_64` PowerShell — zero DLLs, zero CUDA, zero Python):**
+```powershell
+# 1. Install orochi.exe (764 KB zip · native Vulkan 1.2 via vulkan-1.dll)
+irm https://orochi.juvina.ai/install.ps1 | iex
+
+# 2. Probe your GPU & run 55.6 GB Full Dense, 71.9 GB MoE, or Day-0 Nemotron Decision 8B:
+orochi probe
+orochi run Qwen/Qwen3.8-27B --port 8080
+```
+
+**Linux (`x86_64`):**
 ```bash
-# 1. Install the single 958 KB OROCHI binary (0% CUDA · 0% Python · 0% PyTorch)
+# 1. Install the single 958 KB OROCHI binary (393 KB .tar.gz · 0% CUDA · 0% Python)
 curl -fsSL https://orochi.juvina.ai/install.sh | sh
 
 # 2. Run 55.6 GB Full Dense, 71.9 GB MoE, or Day-0 NVIDIA Nemotron 3.5 Decision 8B on an 8 GB GPU:
