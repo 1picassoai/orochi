@@ -226,16 +226,16 @@ async function loadGitHubLive(force) {
     }
     if (rRel.ok) {
       const rels = await rRel.json();
-      let v020 = 0, tot = 0;
-      (Array.isArray(rels) ? rels : []).forEach(rel => {
+      let latest = 0, tot = 0;
+      (Array.isArray(rels) ? rels : []).forEach((rel, idx) => {
         (rel.assets || []).forEach(a => {
           if (/\.tar\.gz$|\.zip$|\.exe$/i.test(a.name || "")) {
             tot += a.download_count || 0;
-            if (rel.tag_name === "v0.2.0") v020 += a.download_count || 0;
+            if (idx === 0 || rel.tag_name === "v0.2.1") latest += a.download_count || 0;
           }
         });
       });
-      ghCache.v020Dl = v020;
+      ghCache.v020Dl = latest;
       ghCache.totalDl = tot;
     }
     if (rRepo.ok || rRel.ok) {
@@ -315,7 +315,7 @@ function renderCards(d) {
 
   document.getElementById("kpis").innerHTML = [
     ["GitHub Stars", stars, "accent", "hot", "github.com/1picassoai/orochi"],
-    ["v0.2.0 Downloads", v020, "green", "hl", `${totDl} total across all releases`],
+    ["v0.2.1 Downloads", v020, "green", "hl", `${totDl} total across all releases`],
     ["GitHub Link Clicks", t.click_github, "accent", "hot", "Tracked /go + site repo clicks"],
     ["Site Visitors", t.uniques, "blue", "", `${t.pageviews} views on orochi.juvina.ai`],
     ["Verified Humans", `${t.engaged_humans} (${t.engaged_pct}%)`, "green", "", "Real humans (non-bounce)"],

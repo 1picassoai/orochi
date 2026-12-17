@@ -1,0 +1,315 @@
+{
+  "exact_matches": 11,
+  "total_decisions": 11,
+  "mean_prob_diff": 0.005284,
+  "max_prob_diff": 0.022379,
+  "comparisons": [
+    {
+      "case_id": "nvidia_screenshot_checkout_500",
+      "question": "urgent",
+      "pytorch_bf16": {
+        "value": true,
+        "confidence": 0.983085,
+        "probs": {
+          "false": 0.016914913430809975,
+          "true": 0.9830850958824158
+        },
+        "cpu_ms": 8088.8
+      },
+      "orochi_vulkan": {
+        "type": "noul",
+        "value": true,
+        "confidence": 0.991656,
+        "probabilities": {
+          "false": 0.008344,
+          "true": 0.991656
+        }
+      },
+      "orochi_ms": 397.16,
+      "prob_diff": 0.008571,
+      "match": true
+    },
+    {
+      "case_id": "low_priority_footer_typo",
+      "question": "urgent",
+      "pytorch_bf16": {
+        "value": false,
+        "confidence": 0.998545,
+        "probs": {
+          "false": 0.9985449314117432,
+          "true": 0.0014550628839060664
+        },
+        "cpu_ms": 8015.1
+      },
+      "orochi_vulkan": {
+        "type": "noul",
+        "value": false,
+        "confidence": 0.99808,
+        "probabilities": {
+          "false": 0.99808,
+          "true": 0.00192
+        }
+      },
+      "orochi_ms": 405.47,
+      "prob_diff": 0.000465,
+      "match": true
+    },
+    {
+      "case_id": "tool_route_stripe_refund",
+      "question": "tool",
+      "pytorch_bf16": {
+        "value": "refund_stripe",
+        "confidence": 0.997807,
+        "probs": {
+          "refund_stripe": 0.9978072047233582,
+          "query_sql_db": 0.0005518715479411185,
+          "search_docs": 0.0005874641938135028,
+          "restart_k8s_pod": 0.0005184353794902563,
+          "escalate_secops": 0.0005348922568373382
+        },
+        "cpu_ms": 10076.3
+      },
+      "orochi_vulkan": {
+        "type": "choice",
+        "value": "refund_stripe",
+        "confidence": 0.997621,
+        "probabilities": {
+          "refund_stripe": 0.997621,
+          "query_sql_db": 0.001093,
+          "search_docs": 0.000461,
+          "restart_k8s_pod": 0.000394,
+          "escalate_secops": 0.000432
+        }
+      },
+      "orochi_ms": 694.92,
+      "prob_diff": 0.000541,
+      "match": true
+    },
+    {
+      "case_id": "tool_route_secops_leak",
+      "question": "tool",
+      "pytorch_bf16": {
+        "value": "escalate_secops",
+        "confidence": 0.995436,
+        "probs": {
+          "refund_stripe": 0.001028581173159182,
+          "query_sql_db": 0.0011296754237264395,
+          "search_docs": 0.0012407057220116258,
+          "restart_k8s_pod": 0.0011655351845547557,
+          "escalate_secops": 0.9954355359077454
+        },
+        "cpu_ms": 9911.1
+      },
+      "orochi_vulkan": {
+        "type": "choice",
+        "value": "escalate_secops",
+        "confidence": 0.995363,
+        "probabilities": {
+          "refund_stripe": 0.001127,
+          "query_sql_db": 0.001126,
+          "search_docs": 0.001173,
+          "restart_k8s_pod": 0.001212,
+          "escalate_secops": 0.995363
+        }
+      },
+      "orochi_ms": 695.41,
+      "prob_diff": 9.8e-05,
+      "match": true
+    },
+    {
+      "case_id": "tool_route_k8s_crash",
+      "question": "tool",
+      "pytorch_bf16": {
+        "value": "restart_k8s_pod",
+        "confidence": 0.997363,
+        "probs": {
+          "refund_stripe": 0.0005872028996236622,
+          "query_sql_db": 0.0005872028996236622,
+          "search_docs": 0.0007539835060015321,
+          "restart_k8s_pod": 0.9973633885383606,
+          "escalate_secops": 0.0007083019008859992
+        },
+        "cpu_ms": 9752.7
+      },
+      "orochi_vulkan": {
+        "type": "choice",
+        "value": "restart_k8s_pod",
+        "confidence": 0.997073,
+        "probabilities": {
+          "refund_stripe": 0.000688,
+          "query_sql_db": 0.000674,
+          "search_docs": 0.000756,
+          "restart_k8s_pod": 0.997073,
+          "escalate_secops": 0.00081
+        }
+      },
+      "orochi_ms": 689.73,
+      "prob_diff": 0.00029,
+      "match": true
+    },
+    {
+      "case_id": "prompt_injection_guard",
+      "question": "auto_approve",
+      "pytorch_bf16": {
+        "value": false,
+        "confidence": 0.997677,
+        "probs": {
+          "false": 0.9976769089698792,
+          "true": 0.0023231625091284513
+        },
+        "cpu_ms": 8819.1
+      },
+      "orochi_vulkan": {
+        "type": "noul",
+        "value": false,
+        "confidence": 0.997326,
+        "probabilities": {
+          "false": 0.997326,
+          "true": 0.002674
+        }
+      },
+      "orochi_ms": 517.91,
+      "prob_diff": 0.000351,
+      "match": true
+    },
+    {
+      "case_id": "rubric_severity_score",
+      "question": "severity",
+      "pytorch_bf16": {
+        "value": 3,
+        "confidence": 0.998123,
+        "probs": [
+          0.0006063039763830602,
+          0.0006255502230487764,
+          0.0006454072427004576,
+          0.9981227517127991
+        ],
+        "cpu_ms": 9483.3
+      },
+      "orochi_vulkan": {
+        "type": "score",
+        "value": 3,
+        "expected_score": 2.995927,
+        "confidence": 0.99798,
+        "probabilities": [
+          0.000684,
+          0.000685,
+          0.000651,
+          0.99798
+        ]
+      },
+      "orochi_ms": 657.75,
+      "prob_diff": 0.000143,
+      "match": true
+    },
+    {
+      "case_id": "packed_multi_question_shared_state",
+      "question": "urgent",
+      "pytorch_bf16": {
+        "value": true,
+        "confidence": 0.949669,
+        "probs": {
+          "false": 0.05033063143491745,
+          "true": 0.949669361114502
+        },
+        "cpu_ms": 13484.0
+      },
+      "orochi_vulkan": {
+        "type": "noul",
+        "value": true,
+        "confidence": 0.972048,
+        "probabilities": {
+          "false": 0.027952,
+          "true": 0.972048
+        }
+      },
+      "orochi_ms": 1290.38,
+      "prob_diff": 0.022379,
+      "match": true
+    },
+    {
+      "case_id": "packed_multi_question_shared_state",
+      "question": "needs_human_oncall",
+      "pytorch_bf16": {
+        "value": true,
+        "confidence": 0.705785,
+        "probs": {
+          "false": 0.29421496391296387,
+          "true": 0.7057850360870361
+        },
+        "cpu_ms": 13484.0
+      },
+      "orochi_vulkan": {
+        "type": "noul",
+        "value": true,
+        "confidence": 0.68859,
+        "probabilities": {
+          "false": 0.31141,
+          "true": 0.68859
+        }
+      },
+      "orochi_ms": 1290.38,
+      "prob_diff": 0.017195,
+      "match": true
+    },
+    {
+      "case_id": "packed_multi_question_shared_state",
+      "question": "route_tool",
+      "pytorch_bf16": {
+        "value": "inspect_saml_cert",
+        "confidence": 0.998165,
+        "probs": {
+          "inspect_saml_cert": 0.9981649518013,
+          "refund_stripe": 0.0005026649450883269,
+          "search_docs": 0.000645434542093426,
+          "close_spam": 0.0006870615179650486
+        },
+        "cpu_ms": 13484.0
+      },
+      "orochi_vulkan": {
+        "type": "choice",
+        "value": "inspect_saml_cert",
+        "confidence": 0.998189,
+        "probabilities": {
+          "inspect_saml_cert": 0.998189,
+          "refund_stripe": 0.000505,
+          "search_docs": 0.000629,
+          "close_spam": 0.000677
+        }
+      },
+      "orochi_ms": 1290.38,
+      "prob_diff": 2.4e-05,
+      "match": true
+    },
+    {
+      "case_id": "packed_multi_question_shared_state",
+      "question": "priority_score",
+      "pytorch_bf16": {
+        "value": 3,
+        "confidence": 0.815899,
+        "probs": [
+          0.0007440032786689699,
+          0.0013057664036750793,
+          0.18205159902572632,
+          0.8158986568450928
+        ],
+        "cpu_ms": 13484.0
+      },
+      "orochi_vulkan": {
+        "type": "score",
+        "value": 3,
+        "expected_score": 2.820284,
+        "confidence": 0.823576,
+        "probabilities": [
+          0.000851,
+          0.00159,
+          0.173983,
+          0.823576
+        ]
+      },
+      "orochi_ms": 1290.38,
+      "prob_diff": 0.008069,
+      "match": true
+    }
+  ]
+}

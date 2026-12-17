@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>OROCHI 大蛇 — Real AI Work on the 8 GB GPU You Already Own</title>
 <link rel="icon" type="image/png" href="./favicon.png" />
-<meta name="description" content="OROCHI v0.2.0 runs 55.6 GB Qwen3.8-27B (Full Dense) and 71.9 GB Qwen3.5-35B-A3B (MoE) locally on a single 8 GB GPU — pure C++17 + Vulkan 1.2, 0% CUDA, 0% Python, 348 KB download." />
-<meta property="og:title" content="OROCHI v0.2.0 大蛇 — Run 55.6 GB Full Dense &amp; 71.9 GB MoE on an 8 GB GPU" />
+<meta name="description" content="OROCHI v0.2.1 runs 55.6 GB Qwen3.8-27B (Full Dense), 71.9 GB Qwen3.5-35B-A3B (MoE), and Day-0 NVIDIA Nemotron-3.5-Decision-8B locally on a single 8 GB GPU — pure C++17 + Vulkan 1.2, 0% CUDA, 0% Python, 393 KB download." />
+<meta property="og:title" content="OROCHI v0.2.1 大蛇 — Run 55.6 GB Dense, 71.9 GB MoE &amp; Nemotron Decision 8B on an 8 GB GPU" />
 <meta property="og:description" content="Run 55.6 GB Qwen3.8-27B Dense (16.77 tok/s · 78.05% HumanEval) and 71.9 GB Qwen3.5-35B-A3B MoE (31 tok/s · 90.85% HumanEval) on an 8 GB NVIDIA, AMD, or Intel GPU. Zero CUDA, zero Python." />
 <meta property="og:image" content="https://orochi.juvina.ai/assets/orochi-burn-llm.gif" />
 <meta name="twitter:card" content="summary_large_image" />
@@ -662,18 +662,18 @@
 
       <h1 class="hero-tagline">55.6 GB Full Dense &amp; 71.9 GB MoE.<br /><em>Running live on the 8 GB GPU you already own.</em></h1>
       <p class="hero-lead">
-        <strong>OROCHI v0.2.0</strong> is a single <strong>348 KB</strong> bare-metal C++17 + Vulkan 1.2 runtime (<strong>0% CUDA, 0% Python, 0% PyTorch</strong>) that runs <strong>Qwen3.8-27B Full Dense (55.6 GB)</strong> and <strong>Qwen3.5-35B-A3B MoE (71.9 GB)</strong> inside <strong>8 GB VRAM</strong> &mdash; with full 164-task HumanEval benchmarks published in the open.
+        <strong>OROCHI v0.2.1</strong> is a single <strong>393 KB</strong> bare-metal C++17 + Vulkan 1.2 runtime (<strong>0% CUDA, 0% Python, 0% PyTorch</strong>) that runs <strong>Qwen3.8-27B Full Dense (55.6 GB)</strong>, <strong>Qwen3.5-35B-A3B MoE (71.9 GB)</strong>, and <strong>Day-0 NVIDIA Nemotron-3.5-Decision-8B (17 GB &rarr; 3.92 GB VRAM)</strong> inside <strong>8 GB VRAM</strong> &mdash; with full benchmarks published in the open.
       </p>
 
       <div class="hero-actions">
         <a class="btn btn-accent" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">&#9733; Star &amp; Open GitHub Repo &rarr;</a>
-        <a class="btn btn-primary" href="https://github.com/1picassoai/orochi/releases/latest" target="_blank" rel="noopener">Download v0.2.0 (348 KB)</a>
+        <a class="btn btn-primary" href="https://github.com/1picassoai/orochi/releases/latest" target="_blank" rel="noopener">Download v0.2.1 (393 KB)</a>
         <a class="btn btn-outline" href="./benchmarks.html">164-Task Benchmarks</a>
       </div>
 
       <div class="proof-strip">
         <div class="proof-item">
-          <div class="proof-k">Full Dense 27B (v0.2.0)</div>
+          <div class="proof-k">Full Dense 27B</div>
           <div class="proof-v">55.6 GB</div>
           <div class="proof-s">7.47 / 8 GB VRAM &middot; 16.77 tok/s &middot; 78.05% HumanEval</div>
         </div>
@@ -683,14 +683,14 @@
           <div class="proof-s">8 GB VRAM &middot; 31 tok/s peak &middot; 90.85% HumanEval</div>
         </div>
         <div class="proof-item">
-          <div class="proof-k">Bare-Metal Runtime</div>
-          <div class="proof-v vermilion">348 KB</div>
-          <div class="proof-s">0% CUDA &middot; 0% Python &middot; 0% PyTorch</div>
+          <div class="proof-k">Day-0 Nemotron Decision 8B</div>
+          <div class="proof-v vermilion">3.92 GB</div>
+          <div class="proof-s">397 ms/decision &middot; 11/11 (100%) vs PyTorch BF16</div>
         </div>
         <div class="proof-item">
-          <div class="proof-k">Zero Lock-In</div>
-          <div class="proof-v pine">Any GPU</div>
-          <div class="proof-s">NVIDIA &middot; AMD &middot; Intel &middot; OpenAI API ready</div>
+          <div class="proof-k">Bare-Metal Runtime</div>
+          <div class="proof-v pine">393 KB</div>
+          <div class="proof-s">0% CUDA &middot; 0% Python &middot; NVIDIA / AMD / Intel</div>
         </div>
       </div>
     </div>
@@ -785,14 +785,22 @@
               <td><strong>7.38 / 8 GB</strong></td>
               <td><strong style="color:var(--vermilion);">21.35 tok/s</strong><br /><span style="font-size:10.5px;color:var(--ink-muted);">31.15 tok/s peak</span></td>
               <td><a href="./benchmarks.html?model=qwen35" style="text-decoration:underline;"><span class="badge-hi">90.85% HumanEval</span></a> &middot; <a href="./proof.html" style="text-decoration:underline;color:var(--pine);font-weight:700;">7.0/8 Hard Prompt</a></td>
-              <td><span class="badge-pass">Live v0.2.0</span></td>
+              <td><span class="badge-pass">Live v0.2.1</span></td>
+            </tr>
+            <tr>
+              <td><strong>Nemotron-3.5-Decision-8B</strong><br /><span style="font-size:11px;color:var(--ink-muted);">NVIDIA &middot; Day-0 Agentic Tool &amp; Decision Router</span></td>
+              <td>16.98 GB</td>
+              <td><strong>3.92 / 8 GB</strong></td>
+              <td><strong style="color:var(--vermilion);">397 ms/dec</strong><br /><span style="font-size:10.5px;color:var(--ink-muted);">322 ms packed 4-Q</span></td>
+              <td><a href="./benchmarks/nemotron_decision_8b_verify.json" style="text-decoration:underline;"><span class="badge-hi">11/11 (100%) vs BF16</span></a> &middot; <span style="font-size:11px;color:var(--ink-muted);">Mean &Delta;p 0.53%</span></td>
+              <td><span class="badge-pass">NEW v0.2.1</span></td>
             </tr>
           </tbody>
         </table>
       </div>
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-top:18px;padding-top:16px;border-top:1px dashed var(--rule);">
         <span style="font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);">Works on NVIDIA, AMD &amp; Intel GPUs &middot; Full technical specs on GitHub</span>
-        <a class="btn btn-outline" href="https://github.com/1picassoai/orochi/releases/tag/v0.2.0" target="_blank" rel="noopener">Download v0.2.0 &rarr;</a>
+        <a class="btn btn-outline" href="https://github.com/1picassoai/orochi/releases/tag/v0.2.1" target="_blank" rel="noopener">Download v0.2.1 &rarr;</a>
       </div>
     </div>
   </div>

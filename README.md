@@ -14,14 +14,15 @@
   <p><strong>Run 55 GB+ Full Dense &amp; 72 GB MoE frontier models on a single 8 GB GPU — Pure C++17 + Vulkan 1.2 (0% CUDA, 0% Python, 0% PyTorch).</strong></p>
 
   <p>
-    A single <strong>847 KB</strong> native binary (<code>348 KB</code> <code>.tar.gz</code>) with built-in GPU probing, on-the-fly streaming packing from standard Hugging Face <code>.safetensors</code>, Dual-Brain GPU + Host RAM execution, and a built-in Web UI + OpenAI-compatible API.
+    A single <strong>958 KB</strong> native binary (<code>393 KB</code> <code>.tar.gz</code>) with built-in GPU probing, on-the-fly streaming packing from standard Hugging Face <code>.safetensors</code>, Dual-Brain GPU + Host RAM execution, OpenAI-compatible <code>/v1/chat/completions</code>, and native calibrated agentic decision routing (<code>POST /v1/decisions</code>).
   </p>
 
   <p>
-    <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/badge/release-v0.2.0%20Linux%20x86__64-215440?style=flat-square" alt="Release v0.2.0" /></a>
+    <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/badge/release-v0.2.1%20Linux%20x86__64-215440?style=flat-square" alt="Release v0.2.1" /></a>
     <img src="https://img.shields.io/badge/runtime-Pure%20Vulkan%201.2%20(0%25%20CUDA)-B8351A?style=flat-square" alt="Pure Vulkan 1.2" />
     <img src="https://img.shields.io/badge/27B%20Dense%208GB-16.77%20tok%2Fs%20%7C%2078.05%25%20HE-215440?style=flat-square" alt="27B Dense" />
     <img src="https://img.shields.io/badge/35B%20MoE%208GB-21.35%20tok%2Fs%20%7C%2090.85%25%20HE-B8351A?style=flat-square" alt="35B MoE" />
+    <img src="https://img.shields.io/badge/Nemotron%20Decision%208B-3.92%20GB%20VRAM%20%7C%20397ms-215440?style=flat-square" alt="Nemotron 3.5 Decision 8B" />
   </p>
 
   <p>
@@ -45,13 +46,15 @@
 OROCHI is **model-agnostic** — no custom model uploads required. Point it at any standard Hugging Face repo or local `.safetensors` folder:
 
 ```bash
-# 1. Install the single 847 KB OROCHI binary (0% CUDA · 0% Python · 0% PyTorch)
+# 1. Install the single 958 KB OROCHI binary (0% CUDA · 0% Python · 0% PyTorch)
 curl -fsSL https://orochi.juvina.ai/install.sh | sh
 
-# 2. Run a 55.6 GB Full Dense 27B model or 71.9 GB 35B MoE model on an 8 GB GPU:
+# 2. Run 55.6 GB Full Dense, 71.9 GB MoE, or Day-0 NVIDIA Nemotron 3.5 Decision 8B on an 8 GB GPU:
 orochi run Qwen/Qwen3.8-27B --port 8080
 # or
 orochi run Qwen/Qwen3.5-35B-A3B --port 8080
+# or Day-0 NVIDIA Nemotron 3.5 Decision 8B (3.92 GB VRAM, 397 ms/decision, POST /v1/decisions):
+orochi run nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16 --port 8080
 ```
 
 **What happens automatically on the first run:**
@@ -64,14 +67,31 @@ Full setup instructions live in **[INSTALL.md](./INSTALL.md)**.
 
 ---
 
-## Verified 164/164 HumanEval Benchmarks (`v0.2.0` · Single 8 GB RTX 3070)
+## Verified Benchmarks (`v0.2.1` · Single 8 GB RTX 3070)
 
-Every number below is measured live on a single consumer **8 GB RTX 3070** (`B=1` single-user `pass@1`, zero batching, zero speculative drafts, **0% CUDA, 0% Python, 0% PyTorch**):
+Every number below is measured live on a single consumer **8 GB RTX 3070** (`B=1` single-user, zero speculative drafts, **0% CUDA, 0% Python, 0% PyTorch**):
 
-| Model | Native BF16 | Mode | Active VRAM | Real `B=1` Speed | Official HumanEval (`pass@1`) |
+| Model | Native BF16 | Mode | Active VRAM | Real Speed | Verified Quality |
 | :--- | :---: | :--- | :---: | :---: | :--- |
-| **Qwen/Qwen3.8-27B**<br />*(27.8B Full Dense)* | `55.6 GB` | Mixed 4-bit / 2-bit · Dual-Brain | **`7.47 / 8 GB`** | **`16.77 tok/s` avg**<br />*(`17.62 tok/s` peak)* | **`78.05%`** (`128/164`) · Raw [CSV](./docs/benchmarks/qwen38_27b_humaneval_164.csv) |
-| **Qwen/Qwen3.5-35B-A3B**<br />*(35B MoE · 3B Active)* | `71.9 GB` | Full 4-bit · Dual-Brain | **`7.38 / 8 GB`** | **`21.35 tok/s` avg**<br />*(`31.15 tok/s` peak)* | **`90.85%`** (`149/164`) · Raw [CSV](./docs/benchmarks/moe_humaneval_164.csv) |
+| **Qwen/Qwen3.8-27B**<br />*(27.8B Full Dense)* | `55.6 GB` | Mixed 4-bit / 2-bit · Dual-Brain | **`7.47 / 8 GB`** | **`16.77 tok/s` avg**<br />*(`17.62 tok/s` peak)* | **`78.05%`** (`128/164` HE) · Raw [CSV](./docs/benchmarks/qwen38_27b_humaneval_164.csv) |
+| **Qwen/Qwen3.5-35B-A3B**<br />*(35B MoE · 3B Active)* | `71.9 GB` | Full 4-bit · Dual-Brain | **`7.38 / 8 GB`** | **`21.35 tok/s` avg**<br />*(`31.15 tok/s` peak)* | **`90.85%`** (`149/164` HE) · Raw [CSV](./docs/benchmarks/moe_humaneval_164.csv) |
+| **nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16**<br />*(Day-0 Agentic Decision & Tool Router)* | `16.98 GB` | 100% GPU Full 4-bit · Bidirectional | **`3.92 / 8 GB`** | **`397 ms / decision`**<br />*(`322 ms` packed 4-Q)* | **`11/11 (100.0%)`** exact match vs PyTorch BF16 (`Mean Δp = 0.53%`) · Raw [JSON](./docs/benchmarks/nemotron_decision_8b_verify.json) |
+
+### Day-0 Agentic Decision & Tool-Routing API (`POST /v1/decisions`)
+
+Run calibrated single-forward-pass tool routing, ticket triage, rubric scoring, and prompt-injection guardrails locally inside **`3.92 GB` VRAM** — drop straight into CrewAI, LangGraph, or any agent loop:
+
+```bash
+curl -s http://127.0.0.1:8080/v1/decisions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "state": "Since 09:12 every checkout on our store returns a 500 error. Customers can'\''t pay.",
+    "questions": {
+      "urgent": {"type": "noul", "instructions": "Is this ticket urgent?"}
+    }
+  }'
+# -> {"answers":{"urgent":{"type":"noul","value":true,"confidence":0.991656,...}},"latency_ms":397.2,"vram_gib":3.919}
+```
 
 > Full raw 164-task CSV/JSON ledgers (including every PASS and every FAIL) live in [`/docs/benchmarks`](./docs/benchmarks/) and interactively at **[orochi.juvina.ai/benchmarks.html](https://orochi.juvina.ai/benchmarks.html)**.
 

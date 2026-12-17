@@ -1,7 +1,7 @@
-# Installing & Running OROCHI (`v0.2.0`)
+# Installing & Running OROCHI (`v0.2.1`)
 
-OROCHI is a single, self-contained **Pure C++17 + Vulkan 1.2** binary (`847 KB`, `348 KB` `.tar.gz`) — **0% CUDA, 0% Python, 0% PyTorch**.  
-It runs standard, unmodified open-weights models (Full Dense or MoE) directly on consumer GPUs (NVIDIA, AMD, or Intel).
+OROCHI is a single, self-contained **Pure C++17 + Vulkan 1.2** binary (`958 KB`, `393 KB` `.tar.gz`) — **0% CUDA, 0% Python, 0% PyTorch**.  
+It runs standard, unmodified open-weights models (Full Dense, MoE, and NVIDIA Nemotron Decision models) directly on consumer GPUs (NVIDIA, AMD, or Intel).
 
 > **Requirements:** Linux `x86_64` with any Vulkan 1.2–capable GPU (NVIDIA, AMD, or Intel).  
 > Standard desktop Linux drivers already include `libvulkan.so.1`. On minimal/headless Ubuntu or Docker containers, install `sudo apt install -y libvulkan1 libegl1` (NVIDIA) or `sudo apt install -y libvulkan1 mesa-vulkan-drivers` (AMD/Intel). No CUDA Toolkit, no Vulkan SDK, no Python, and no PyTorch needed.
@@ -19,7 +19,7 @@ curl -fsSL https://orochi.juvina.ai/install.sh | sh
 Or download the binary directly from **[GitHub Releases](https://github.com/1picassoai/orochi/releases)**, extract it, and make it executable:
 
 ```bash
-tar -xzf orochi-v0.2.0-linux-x86_64.tar.gz
+tar -xzf orochi-v0.2.1-linux-x86_64.tar.gz
 chmod +x orochi
 ```
 
@@ -61,6 +61,11 @@ orochi run Qwen/Qwen3.8-27B --port 8080
 
 # Or 35B MoE (71.9 GB BF16) on an 8 GB GPU:
 orochi run Qwen/Qwen3.5-35B-A3B --port 8080
+
+# Or Day-0 NVIDIA Nemotron 3.5 Decision 8B (16.98 GB BF16 -> 3.92 GB VRAM):
+orochi run nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16 --port 8080
+# CLI one-shot calibrated decision:
+orochi decide nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16 --request '{"state":"Since 09:12 checkout returns 500.","questions":{"urgent":{"type":"noul","instructions":"Is this urgent?"}}}'
 
 # Or any local directory with config.json + .safetensors:
 orochi run /path/to/your/model --port 8080
