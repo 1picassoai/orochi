@@ -78,6 +78,20 @@ Full setup instructions live in **[INSTALL.md](./INSTALL.md)**.
 
 ---
 
+## Verify Safety Yourself (Zero Blind Trust)
+
+Never run an unknown binary blindly. OROCHI's core runtime is distributed as a compiled binary to protect the underlying inference IP while keeping it **free for indie developers** (commercial proceeds support **Down Syndrome UK**). Every release is built to be verified independently before you run it:
+
+- **100% Air-Gapped / Offline Testable:** `orochi probe` makes **zero network calls**. Run `orochi probe` or point `orochi run ./local-model-dir` inside **Windows Sandbox** or **`docker run --network=none`** with your internet completely unplugged.
+- **Minimal 4-DLL Windows Import Table (`objdump -p orochi.exe`):** Imports **only** `KERNEL32.dll`, `msvcrt.dll`, `WS2_32.dll`, and `vulkan-1.dll` — zero admin elevation, zero registry writes, zero installer services, zero telemetry, zero background daemons.
+- **Reproducible Checksums (`v0.2.1`):**
+  - `orochi.exe` (`SHA256`): `f6059f41e10bf2b72397f94d8a1cb5b7f879bb7be840b972385a065ef45f160c`
+  - `orochi-v0.2.1-windows-x86_64.zip` (`SHA256`): `b46bb75d48c8de085f10fadc464e90da1846783c4f58cb2db87ebdec8ccc8d45`
+  - `orochi-v0.2.1-linux-x86_64.tar.gz` (`SHA256`): `22cfa5734496e072a897fa2002ddfcaa7a53f60fe00bd7aeab9035e074b29b24`
+  - Verify hashes directly in **[SHA256SUMS.txt](https://github.com/1picassoai/orochi/releases/download/v0.2.1/SHA256SUMS.txt)** or inspect the open-source C++17 benchmark harness in **[`examples/orochi_bench.cpp`](./examples/orochi_bench.cpp)**.
+
+---
+
 ## Verified Benchmarks (`v0.2.1` · Single 8 GB RTX 3070)
 
 Every number below is measured live on a single consumer **8 GB RTX 3070** (`B=1` single-user, zero speculative drafts, **0% CUDA, 0% Python, 0% PyTorch**):
