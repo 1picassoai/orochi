@@ -156,5 +156,4 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 ## Community & Support
 
 - **Issues / Testing Your Model:** Open an issue in **[GitHub Issues](https://github.com/1picassoai/orochi/issues)** with your `orochi probe` output and model name.
-- **Mission:** Proceeds support **Down Syndrome UK** ([downsyndromeuk.co.uk/think-again](https://downsyndromeuk.co.uk/think-again)).
 - **Contact:** [vinn.joseph@Juvina.onmicrosoft.com](mailto:vinn.joseph@Juvina.onmicrosoft.com)

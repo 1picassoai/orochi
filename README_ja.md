@@ -88,5 +88,4 @@ OROCHI は特定のチェックポイントに依存せず、最新のオープ�
 ## コミュニティ＆サポート
 
 - **不具合報告・モデル検証：** `orochi probe` の出力とモデル名を添えて **[GitHub Issues](https://github.com/1picassoai/orochi/issues)** までお寄せください。
-- **社会貢献：** 収益は **Down Syndrome UK**（[downsyndromeuk.co.uk/think-again](https://downsyndromeuk.co.uk/think-again)）の支援に充てられます。
 - **お問い合わせ：** [vinn.joseph@Juvina.onmicrosoft.com](mailto:vinn.joseph@Juvina.onmicrosoft.com)

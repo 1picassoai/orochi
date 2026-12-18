@@ -88,5 +88,4 @@ OROCHI 面向主流开源权重打造，**不绑定单一模型**。接下来将
 ## 社区与支持
 
 - **问题反馈与新模型测试：** 欢迎在 **[GitHub Issues](https://github.com/1picassoai/orochi/issues)** 贴出你的 `orochi probe` 输出和想测试的模型名称（支持中文提问）。
-- **公益使命：** 本项目收益支持 **Down Syndrome UK**（[downsyndromeuk.co.uk/think-again](https://downsyndromeuk.co.uk/think-again)）。
 - **联系作者：** [vinn.joseph@Juvina.onmicrosoft.com](mailto:vinn.joseph@Juvina.onmicrosoft.com)
