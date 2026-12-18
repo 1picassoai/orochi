@@ -123,18 +123,19 @@
       </p>
 
       <div class="actions">
-        <button id="sw-qwen27" class="btn btn-primary" onclick="loadAudit('qwen')">Qwen3.8-27B Dense (78.05% &middot; 16.77 tok/s)</button>
+        <button id="sw-gemma4" class="btn btn-primary" onclick="loadAudit('gemma4')">Gemma-4-31B Dense (96.34% &middot; 18.37 tok/s)</button>
+        <button id="sw-qwen27" class="btn" onclick="loadAudit('qwen')">Qwen3.8-27B Dense (78.05% &middot; 16.77 tok/s)</button>
         <button id="sw-qwen35" class="btn" onclick="loadAudit('qwen35')">Qwen3.5-35B-A3B MoE (90.85% &middot; 21.35 tok/s)</button>
-        <a id="btn-csv" class="btn btn-accent" href="./benchmarks/qwen38_27b_humaneval_164.csv" download>Download Full 164-Task CSV &darr;</a>
-        <a id="btn-json" class="btn" href="./benchmarks/qwen38_27b_humaneval_164.json" download>Download Raw JSON &darr;</a>
+        <a id="btn-csv" class="btn btn-accent" href="./benchmarks/gemma4_31b_humaneval_164.csv" download>Download Full 164-Task CSV &darr;</a>
+        <a id="btn-json" class="btn" href="./benchmarks/gemma4_31b_humaneval_164.json" download>Download Raw JSON &darr;</a>
         <a class="btn" href="https://github.com/1picassoai/orochi/tree/main/benchmarks" target="_blank" rel="noopener">View Harness on GitHub &rarr;</a>
       </div>
 
       <div class="kpi-row">
-        <div class="kpi"><div class="kpi-k">Official pass@1</div><div id="kpi-pass" class="kpi-v pine">78.05%</div></div>
-        <div class="kpi"><div class="kpi-k">Tasks Passed</div><div id="kpi-count" class="kpi-v">128 / 164</div></div>
-        <div class="kpi"><div class="kpi-k">Mean B=1 Speed</div><div id="kpi-tps" class="kpi-v red">16.77 tok/s</div></div>
-        <div class="kpi"><div class="kpi-k">Active VRAM</div><div id="kpi-vram" class="kpi-v">7.47 / 8 GB</div></div>
+        <div class="kpi"><div class="kpi-k">Official pass@1</div><div id="kpi-pass" class="kpi-v pine">96.34%</div></div>
+        <div class="kpi"><div class="kpi-k">Tasks Passed</div><div id="kpi-count" class="kpi-v">158 / 164</div></div>
+        <div class="kpi"><div class="kpi-k">Mean B=1 Speed</div><div id="kpi-tps" class="kpi-v red">18.37 tok/s</div></div>
+        <div class="kpi"><div class="kpi-k">Active VRAM</div><div id="kpi-vram" class="kpi-v">15.15 / 16 GB</div></div>
       </div>
     </div>
   </div>
@@ -281,6 +282,8 @@ function renderTable() {
 }
 
 const MATRIX_ROWS = [
+  { hw: 'RTX A4000 (16 GB · Ampere)', model: 'google/gemma-4-31B-it (Full Dense · 0% CUDA · v0.2.2)', pack: '62.55 GB BF16 → 100% All-GPU Pure 4-bit S4 (0% 2-bit)', vram: '15.15 / 16 GB', prefill: '8K Context · 0.00 GiB RAM', decode: '18.37 avg (19.31 peak)', status: 'v0.2.2 Verified · 96.34% HumanEval (158/164)' },
+  { hw: 'RTX A4000 (12 GB Cap · Ampere)', model: 'google/gemma-4-31B-it (Full Dense · 0% CUDA · v0.2.2)', pack: '62.55 GB BF16 → 100% Pure 4-bit S4 (VRAM + Zero-Copy PCIe)', vram: '11.49 / 12 GB', prefill: '4K Context · 3.15 GiB Cold', decode: '10.70 tok/s (zero drafter)', status: 'v0.2.2 Silicon Verified · 100% Pure 4-bit S4' },
   { hw: 'RTX 3070 (8 GB · Ampere)', model: 'Qwen/Qwen3.8-27B (Full Dense · 0% CUDA · v0.2.0)', pack: '55.6 GB BF16 → Mixed 4-bit / 2-bit · Dual-Brain', vram: '7.47 / 8 GB', prefill: '24K Context', decode: '16.77 avg (17.62 peak)', status: 'v0.2.0 Verified · 78.05% HumanEval (128/164)' },
   { hw: 'RTX 3070 (8 GB · Ampere)', model: 'Qwen/Qwen3.5-35B-A3B (MoE · 0% CUDA · v0.2.0)', pack: '71.9 GB BF16 → 100% Full 4-bit S4', vram: '7.38 / 8 GB', prefill: '32K S4 KV + Prefix Cache', decode: '21.35 avg (31.15 peak)', status: 'v0.2.0 Verified · 90.85% HumanEval (149/164)' },
   { hw: 'RTX 5060 (8 GB · Blackwell)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 423.7 GB/s Peak', vram: '7.96 GB', prefill: '1.18 ms DeltaNet', decode: '323.2 GB/s S4 (76.3%)', status: 'Verified Bare-Metal · 46.1 tok/s MLP' },
@@ -314,6 +317,12 @@ function renderMatrix() {
 renderMatrix();
 
 const AUDITS = {
+  gemma4: {
+    json: './benchmarks/gemma4_31b_humaneval_164.json',
+    csv:  './benchmarks/gemma4_31b_humaneval_164.csv',
+    vram: '15.15 / 16 GB',
+    lead: 'Every single one of the 164 official OpenAI HumanEval tasks executed live on official unmodified <strong>google/gemma-4-31B-it</strong> (<code>31B</code> full-dense, <code>62.55 GB</code> native BF16 JIT-quantized to <strong>100% All-GPU Pure 4-bit S4</strong>, 0% 2-bit, <code>0.00 GiB</code> Host RAM) on a single <strong>16 GB RTX A4000</strong> using OROCHI Pure C++17 + Vulkan 1.2 (<strong>0% CUDA, 0% Python, 0% PyTorch</strong>) at greedy (<code>temp=0.0</code>, <code>B=1</code>) decode &mdash; inspect every PASS and FAIL below, or download the raw CSV directly.'
+  },
   qwen: {
     json: './benchmarks/qwen38_27b_humaneval_164.json',
     csv:  './benchmarks/qwen38_27b_humaneval_164.csv',
@@ -329,8 +338,9 @@ const AUDITS = {
 };
 
 function loadAudit(key) {
-  const cfg = AUDITS[key] || AUDITS.qwen35;
-  document.getElementById('sw-qwen35').className = key === 'qwen' ? 'btn' : 'btn btn-primary';
+  const cfg = AUDITS[key] || AUDITS.gemma4;
+  document.getElementById('sw-gemma4').className = key === 'gemma4' ? 'btn btn-primary' : 'btn';
+  document.getElementById('sw-qwen35').className = key === 'qwen35' ? 'btn btn-primary' : 'btn';
   document.getElementById('sw-qwen27').className = key === 'qwen' ? 'btn btn-primary' : 'btn';
   document.getElementById('btn-csv').href = cfg.csv;
   document.getElementById('nav-csv').href = cfg.csv;
@@ -354,7 +364,8 @@ function loadAudit(key) {
     })
     .catch(() => { document.getElementById('tb').innerHTML = '<tr><td colspan="5">Failed to load benchmark JSON.</td></tr>'; });
 }
-const initModel = new URLSearchParams(location.search).get('model') === 'qwen35' ? 'qwen35' : 'qwen';
+const qModel = new URLSearchParams(location.search).get('model');
+const initModel = AUDITS[qModel] ? qModel : 'gemma4';
 loadAudit(initModel);
 fetch("https://api.github.com/repos/1picassoai/orochi").then(r=>r.ok?r.json():null).then(d=>{
   if(d && typeof d.stargazers_count==="number" && d.stargazers_count>=10){

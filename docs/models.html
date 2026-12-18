@@ -162,7 +162,7 @@
     <!-- LIVE VERIFIED FLAGSHIPS -->
     <div class="card">
       <div class="card-head">
-        <h2>Live-Verified Flagships (Measured on 8 GB RTX 3070)</h2>
+        <h2>Live-Verified Flagships (Measured on 8 GB&ndash;16 GB Consumer GPUs)</h2>
         <span class="card-sub">Pure Vulkan 1.2 &middot; 0% CUDA &middot; 0% Python &middot; Direct HF SafeTensors</span>
       </div>
       <div class="table-wrap">
@@ -179,6 +179,15 @@
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td><span class="repo-name">google/gemma-4-31B-it</span><span class="repo-note"><a href="./benchmarks.html?model=gemma4" style="text-decoration:underline;"><strong>96.34% HumanEval (158/164)</strong></a> &middot; 100% Pure 4-bit S4 (0% 2-bit, 0.00 GiB RAM on 16 GB; 10.7 tok/s on 12 GB)</span></td>
+              <td>Full Dense</td>
+              <td>62.55 GB</td>
+              <td class="pine"><strong>18.37 tok/s</strong> (19.31 peak · 16 GB)</td>
+              <td>15.15 / 16 GiB</td>
+              <td><span class="tag-v022">96.34% HE Verified &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run google/gemma-4-31B-it --port 8080">Copy CLI</button></td>
+            </tr>
             <tr>
               <td><span class="repo-name">Qwen/Qwen3.8-27B</span><span class="repo-note">78.05% HumanEval (128/164) &middot; Flagship 27.8B dense coder &amp; reasoner</span></td>
               <td>Full Dense</td>
@@ -268,11 +277,11 @@
               <td><button class="copy-cmd" type="button" data-cmd="orochi run mistralai/Mistral-Small-24B-Instruct-2501 --port 8080">Copy</button></td>
             </tr>
             <tr data-tier="heavy">
-              <td><span class="repo-name">google/gemma-4-31B-it</span><span class="repo-note">GeGLU, 4-norm sandwich, sliding+global attention, SentencePiece BPE</span></td>
+              <td><span class="repo-name">google/gemma-4-31B-it</span><span class="repo-note"><strong>96.34% HumanEval (158/164)</strong> &middot; 100% Pure 4-bit S4 · 16 GB All-GPU &amp; 12 GB Hybrid</span></td>
               <td>Gemma 4</td>
-              <td>62.6 GB</td>
-              <td>~15&ndash;18 tok/s (est.)</td>
-              <td><span class="tag-v022">Primitives Built &middot; v0.2.2</span></td>
+              <td>62.55 GB</td>
+              <td class="pine"><strong>18.37 tok/s</strong> (16 GB) &middot; 10.7 tok/s (12 GB)</td>
+              <td><span class="tag-v022">96.34% HE Verified &middot; v0.2.2</span></td>
               <td><button class="copy-cmd" type="button" data-cmd="orochi run google/gemma-4-31B-it --port 8080">Copy</button></td>
             </tr>
             <tr data-tier="heavy">

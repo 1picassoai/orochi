@@ -103,15 +103,16 @@ Never run an unknown binary blindly. OROCHI's core runtime is distributed as a c
 
 ---
 
-## Verified Benchmarks (`v0.2.1` · Single 8 GB RTX 3070)
+## Verified Benchmarks (`v0.2.1`–`v0.2.2` · Everyday 8 GB–16 GB GPUs)
 
-Every number below is measured live on a single consumer **8 GB RTX 3070** (`B=1` single-user, zero speculative drafts, **0% CUDA, 0% Python, 0% PyTorch**):
+Every number below is measured live on single consumer GPUs (`B=1` single-user, zero speculative drafts, **0% CUDA, 0% Python, 0% PyTorch**):
 
 | Model | Native BF16 | Mode | Active VRAM | Real Speed | Verified Quality |
 | :--- | :---: | :--- | :---: | :---: | :--- |
-| **Qwen/Qwen3.8-27B**<br />*(27.8B Full Dense)* | `55.6 GB` | Mixed 4-bit / 2-bit · Dual-Brain | **`7.47 / 8 GB`** | **`16.77 tok/s` avg**<br />*(`17.62 tok/s` peak)* | **`78.05%`** (`128/164` HE) · Raw [CSV](./docs/benchmarks/qwen38_27b_humaneval_164.csv) |
-| **Qwen/Qwen3.5-35B-A3B**<br />*(35B MoE · 3B Active)* | `71.9 GB` | Full 4-bit · Dual-Brain | **`7.38 / 8 GB`** | **`21.35 tok/s` avg**<br />*(`31.15 tok/s` peak)* | **`90.85%`** (`149/164` HE) · Raw [CSV](./docs/benchmarks/moe_humaneval_164.csv) |
-| **nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16**<br />*(Day-0 Agentic Decision & Tool Router)* | `16.98 GB` | 100% GPU Full 4-bit · Bidirectional | **`3.92 / 8 GB`** | **`397 ms / decision`**<br />*(`322 ms` packed 4-Q)* | **`11/11 (100.0%)`** exact match vs PyTorch BF16 (`Mean Δp = 0.53%`) · Raw [JSON](./docs/benchmarks/nemotron_decision_8b_verify.json) |
+| **google/gemma-4-31B-it**<br />*(31B Full Dense · RTX A4000 16 GB)* | `62.55 GB` | **100% All-GPU Full 4-bit S4**<br />*(0% 2-bit · `0.00 GiB` RAM)* | **`15.15 / 16 GB`**<br />*(11.49 GB on 12 GB)* | **`18.37 tok/s` avg**<br />*(`19.31 tok/s` peak · `10.7 tok/s` on 12 GB)* | **`96.34%`** (`158/164` HE) · Raw [CSV](./docs/benchmarks/gemma4_31b_humaneval_164.csv) |
+| **Qwen/Qwen3.8-27B**<br />*(27.8B Full Dense · RTX 3070 8 GB)* | `55.6 GB` | Mixed 4-bit / 2-bit · Dual-Brain | **`7.47 / 8 GB`** | **`16.77 tok/s` avg**<br />*(`17.62 tok/s` peak)* | **`78.05%`** (`128/164` HE) · Raw [CSV](./docs/benchmarks/qwen38_27b_humaneval_164.csv) |
+| **Qwen/Qwen3.5-35B-A3B**<br />*(35B MoE · 3B Active · RTX 3070 8 GB)* | `71.9 GB` | Full 4-bit · Dual-Brain | **`7.38 / 8 GB`** | **`21.35 tok/s` avg**<br />*(`31.15 tok/s` peak)* | **`90.85%`** (`149/164` HE) · Raw [CSV](./docs/benchmarks/moe_humaneval_164.csv) |
+| **nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16**<br />*(Day-0 Agentic Decision & Tool Router · RTX 3070 8 GB)* | `16.98 GB` | 100% GPU Full 4-bit · Bidirectional | **`3.92 / 8 GB`** | **`397 ms / decision`**<br />*(`322 ms` packed 4-Q)* | **`11/11 (100.0%)`** exact match vs PyTorch BF16 (`Mean Δp = 0.53%`) · Raw [JSON](./docs/benchmarks/nemotron_decision_8b_verify.json) |
 
 ### Day-0 Agentic Decision & Tool-Routing API (`POST /v1/decisions`)
 
@@ -138,7 +139,6 @@ curl -s http://127.0.0.1:8080/v1/decisions \
 OROCHI is built to be **model-agnostic** across standard open-weights releases. Coming next:
 - **GLM-4.5 Air** (Zhipu AI)
 - **Ling** (InclusionAI)
-- **Gemma** (Google)
 - **All major latest open-weights releases** (Dense & MoE) as they drop — request a model anytime in [GitHub Issues](https://github.com/1picassoai/orochi/issues).
 
 ---
