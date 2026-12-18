@@ -28,6 +28,12 @@
   </p>
 
   <p>
+    <a href="https://github.com/1picassoai/orochi/wiki/Models-Support"><img src="https://img.shields.io/badge/SUPPORTED%20MODELS%20WIKI-4B%E2%80%9332B%20Full%20Dense%20%26%20MoE%20Catalog%20%E2%86%92-FF6B00?style=for-the-badge&amp;labelColor=1B1916" alt="Supported Models Wiki" /></a>
+  </p>
+
+  <p>
+    <a href="https://github.com/1picassoai/orochi/wiki/Models-Support"><strong>Models Support Wiki</strong></a> &middot;
+    <a href="https://orochi.juvina.ai/models.html"><strong>Models Catalog</strong></a> &middot;
     <a href="./INSTALL.md"><strong>Install &amp; Quickstart</strong></a> &middot;
     <a href="https://orochi.juvina.ai/proof.html"><strong>Real Work Proof (&lt;think&gt; + Code)</strong></a> &middot;
     <a href="https://orochi.juvina.ai/benchmarks.html">164-Task HumanEval Audit</a> &middot;
