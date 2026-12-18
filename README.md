@@ -88,7 +88,7 @@ Never run an unknown binary blindly. OROCHI's core runtime is distributed as a c
   - `orochi.exe` (`SHA256`): `f6059f41e10bf2b72397f94d8a1cb5b7f879bb7be840b972385a065ef45f160c`
   - `orochi-v0.2.1-windows-x86_64.zip` (`SHA256`): `b46bb75d48c8de085f10fadc464e90da1846783c4f58cb2db87ebdec8ccc8d45`
   - `orochi-v0.2.1-linux-x86_64.tar.gz` (`SHA256`): `22cfa5734496e072a897fa2002ddfcaa7a53f60fe00bd7aeab9035e074b29b24`
-  - Verify hashes directly in **[SHA256SUMS.txt](https://github.com/1picassoai/orochi/releases/download/v0.2.1/SHA256SUMS.txt)** or inspect the open-source C++17 benchmark harness in **[`examples/orochi_bench.cpp`](./examples/orochi_bench.cpp)**.
+  - Verify hashes directly in **[SHA256SUMS.txt](https://github.com/1picassoai/orochi/releases/download/v0.2.1/SHA256SUMS.txt)** or inspect the open-source C++17 benchmark harness in **[`bench/orochi_bench.cpp`](./bench/orochi_bench.cpp)**.
 
 ---
 
