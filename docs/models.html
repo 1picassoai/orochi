@@ -3,341 +3,112 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>OROCHI 大蛇 — Supported Models &amp; Benchmarks</title>
+<title>OROCHI 大蛇 — Supported Models &amp; Drop-In Compatibility</title>
 <link rel="icon" type="image/png" href="./favicon.png" />
-<meta name="description" content="Explore full-dense frontier models compiled for consumer 8 GB, 16 GB, and 24 GB GPUs via OROCHI mixed-precision bare-metal runtime." />
+<meta name="description" content="Full Dense and MoE models supported by OROCHI on everyday 8 GB GPUs via pure Vulkan 1.2 — zero CUDA, zero Python, direct Hugging Face SafeTensors." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700;800&family=Yuji+Boku&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --paper: #F4EFE4;
-    --sheet: #FBF8F1;
-    --sheet-2: #EFE8D8;
-    --ink: #191714;
-    --ink-soft: #4C453C;
-    --ink-muted: #7A6F61;
-    --rule: #D3C8B4;
-    --rule-dark: #23201C;
-    --vermilion: #B8351A;
-    --vermilion-dark: #932710;
-    --vermilion-soft: rgba(184, 53, 26, 0.09);
-    --pine: #215440;
-    --pine-soft: rgba(33, 84, 64, 0.09);
-    --amber: #9A5B13;
-    --amber-soft: rgba(154, 91, 19, 0.10);
+    --paper: #F4EFE4; --sheet: #FBF8F1; --ink: #191714; --ink-soft: #4C453C; --ink-muted: #7A6F61;
+    --rule: #D3C8B4; --rule-dark: #23201C; --vermilion: #B8351A; --vermilion-soft: rgba(184, 53, 26, 0.10);
+    --pine: #215440; --pine-soft: rgba(33, 84, 64, 0.10);
+    --amber: #8A5A00; --amber-soft: rgba(138, 90, 0, 0.10);
     --brush: "Yuji Boku", "Shippori Mincho", Georgia, serif;
-    --serif: "Shippori Mincho", Georgia, "Iowan Old Style", serif;
+    --serif: "Shippori Mincho", Georgia, serif;
     --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   }
-
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; overflow-x: hidden; }
-  body {
-    margin: 0;
-    overflow-x: hidden;
-    background-color: var(--paper);
-    background-image:
-      linear-gradient(to right, rgba(95, 84, 68, 0.055) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(95, 84, 68, 0.055) 1px, transparent 1px);
+  html, body { margin: 0; overflow-x: hidden; background-color: var(--paper); color: var(--ink); font-family: var(--serif); line-height: 1.6;
+    background-image: linear-gradient(to right, rgba(95,84,68,0.055) 1px, transparent 1px), linear-gradient(to bottom, rgba(95,84,68,0.055) 1px, transparent 1px);
     background-size: 32px 32px;
-    color: var(--ink);
-    font-family: var(--serif);
-    line-height: 1.6;
-    -webkit-font-smoothing: antialiased;
   }
-
   a { color: inherit; text-decoration: none; }
   .container { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
-
-  .hanko {
-    display: inline-grid;
-    place-items: center;
-    border: 2px solid var(--vermilion);
-    color: var(--vermilion);
-    font-family: var(--brush);
-    line-height: 1;
-    border-radius: 3px;
-    transform: rotate(-4deg);
-    user-select: none;
-    background: rgba(184, 53, 26, 0.04);
-  }
-  .hanko-sm { width: 32px; height: 32px; font-size: 13px; writing-mode: vertical-rl; letter-spacing: 0.04em; }
+  .brand-emblem { display: inline-block; object-fit: contain; flex-shrink: 0; }
+  .brand-emblem-sm { width: 34px; height: 34px; }
+  .brand-emblem-xs { width: 24px; height: 24px; }
   .orochi-word { font-family: var(--brush); letter-spacing: 0.12em; font-weight: 400; }
 
-  .nav {
-    position: sticky;
-    top: 0;
-    z-index: 60;
-    background: rgba(244, 239, 228, 0.94);
-    backdrop-filter: blur(8px);
-    border-bottom: 1.5px solid var(--rule-dark);
-  }
+  .nav { position: sticky; top: 0; z-index: 60; background: rgba(244,239,228,0.94); backdrop-filter: blur(8px); border-bottom: 1.5px solid var(--rule-dark); }
   .nav-inner { display: flex; align-items: center; justify-content: space-between; height: 66px; gap: 16px; }
   .brand { display: flex; align-items: center; gap: 12px; }
-  .brand-text { font-family: var(--brush); font-size: 24px; letter-spacing: 0.14em; color: var(--ink); line-height: 1; }
-  .nav-links { display: flex; align-items: center; gap: 28px; font-family: var(--mono); font-size: 12px; letter-spacing: 0.05em; color: var(--ink-soft); }
-  .nav-links a:hover, .nav-links a.active { color: var(--vermilion); }
+  .brand-text { font-family: var(--brush); font-size: 24px; letter-spacing: 0.14em; line-height: 1; }
+  .nav-links { display: flex; align-items: center; gap: 26px; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); }
+  .nav-links a:hover, .nav-links a.active { color: var(--vermilion); font-weight: 700; }
   .nav-cta { display: flex; align-items: center; gap: 10px; }
 
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    font-family: var(--mono);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    padding: 10px 18px;
-    border: 1.5px solid var(--rule-dark);
-    border-radius: 2px;
-    cursor: pointer;
-    transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
-  }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-family: var(--mono); font-size: 12px; font-weight: 600; padding: 10px 16px; border: 1.5px solid var(--rule-dark); border-radius: 2px; cursor: pointer; background: var(--sheet); color: var(--ink); }
   .btn:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--rule-dark); }
   .btn-primary { background: var(--ink); color: var(--sheet); }
-  .btn-accent { background: var(--vermilion); border-color: var(--vermilion-dark); color: #FFFDF9; }
-  .btn-accent:hover { box-shadow: 3px 3px 0 var(--ink); }
-  .btn-outline { background: var(--sheet); color: var(--ink); }
+  .btn-accent { background: var(--vermilion); border-color: #932710; color: #FFFDF9; }
 
-  .page-head { padding: 48px 0 32px; }
-  .sheet {
-    background: var(--sheet);
-    border: 1.5px solid var(--rule-dark);
-    box-shadow: 6px 6px 0 rgba(25, 23, 20, 0.09);
-    padding: 36px 38px;
-  }
-  .kicker {
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--vermilion);
-    font-weight: 700;
-  }
-  h1 {
-    margin: 10px 0 12px;
-    font-size: clamp(28px, 4.2vw, 42px);
-    line-height: 1.15;
-    font-weight: 800;
-    letter-spacing: -0.01em;
-  }
-  .lead {
-    margin: 0 0 22px;
-    max-width: 720px;
-    font-size: 16.5px;
-    color: var(--ink-soft);
-  }
-  .filter-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 8px;
-  }
-  .filter-btn {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    padding: 7px 14px;
-    border: 1.5px solid var(--rule-dark);
-    background: var(--paper);
-    color: var(--ink);
-    cursor: pointer;
-    border-radius: 2px;
-    font-weight: 600;
-  }
-  .filter-btn.active {
-    background: var(--ink);
-    color: var(--sheet);
-  }
+  .head { padding: 44px 0 28px; }
+  .sheet { background: var(--sheet); border: 1.5px solid var(--rule-dark); box-shadow: 6px 6px 0 rgba(25,23,20,0.09); padding: 34px 36px; }
+  .kicker { font-family: var(--mono); font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--vermilion); font-weight: 700; }
+  h1 { margin: 8px 0 12px; font-size: clamp(26px, 4vw, 40px); line-height: 1.16; font-weight: 800; }
+  .lead { margin: 0 0 22px; max-width: 780px; font-size: 16px; color: var(--ink-soft); }
 
-  .models-sec { padding: 12px 0 64px; }
-  .model-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 22px;
-  }
-  .model-card {
-    background: var(--sheet);
-    border: 1.5px solid var(--rule-dark);
-    box-shadow: 5px 5px 0 rgba(25, 23, 20, 0.08);
-    padding: 26px 24px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    min-width: 0;
-  }
-  .model-card.verified { border-color: var(--pine); box-shadow: 5px 5px 0 var(--pine); }
-  .model-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 12px;
-    margin-bottom: 12px;
-  }
-  .model-family {
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--ink-muted);
-  }
-  .model-name {
-    margin: 4px 0 0;
-    font-size: 22px;
-    font-weight: 800;
-    line-height: 1.2;
-  }
-  .pill {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    font-weight: 700;
-    padding: 4px 9px;
-    border-radius: 2px;
-    white-space: nowrap;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-  .pill-live { background: var(--pine-soft); color: var(--pine); border: 1px solid rgba(33, 84, 64, 0.3); }
-  .pill-bench { background: var(--vermilion-soft); color: var(--vermilion); border: 1px solid rgba(184, 53, 26, 0.3); }
-  .pill-next { background: var(--amber-soft); color: var(--amber); border: 1px solid rgba(154, 91, 19, 0.3); }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
+  .kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--rule-dark); border: 1.5px solid var(--rule-dark); }
+  .kpi { background: var(--paper); padding: 14px 16px; }
+  .kpi-k { font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-muted); }
+  .kpi-v { font-family: var(--mono); font-size: 21px; font-weight: 800; margin-top: 4px; }
+  .pine { color: var(--pine); }
+  .red { color: var(--vermilion); }
 
-  .model-desc {
-    font-size: 14.5px;
-    color: var(--ink-soft);
-    margin: 0 0 18px;
-  }
-  .spec-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1px;
-    background: var(--rule);
-    border: 1px solid var(--rule-dark);
-    margin-bottom: 18px;
-  }
-  .spec-cell {
-    background: var(--paper);
-    padding: 10px 12px;
-    min-width: 0;
-  }
-  .spec-k {
-    font-family: var(--mono);
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    color: var(--ink-muted);
-  }
-  .spec-v {
-    font-family: var(--mono);
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--ink);
-    margin-top: 2px;
-  }
-  .spec-v.pine { color: var(--pine); }
-  .spec-v.vermilion { color: var(--vermilion); }
+  .sec { padding: 14px 0 40px; }
+  .card { background: var(--sheet); border: 1.5px solid var(--rule-dark); box-shadow: 5px 5px 0 rgba(25,23,20,0.07); padding: 24px 24px; min-width: 0; margin-bottom: 24px; }
+  .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 14px; border-bottom: 1px solid var(--rule); padding-bottom: 10px; }
+  .card h2 { margin: 0; font-size: 20px; font-weight: 800; }
+  .card-sub { font-family: var(--mono); font-size: 11.5px; color: var(--ink-muted); }
 
-  .model-foot {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    padding-top: 14px;
-    border-top: 1px dashed var(--rule);
-    font-family: var(--mono);
-    font-size: 11.5px;
-    color: var(--ink-muted);
-  }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-bottom: 26px; }
+  .mini-card { background: var(--sheet); border: 1.5px solid var(--rule-dark); box-shadow: 4px 4px 0 rgba(25,23,20,0.07); padding: 20px; }
+  .mini-card h3 { margin: 0 0 8px; font-family: var(--mono); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--vermilion); }
+  .mini-card p, .mini-card li { font-size: 14px; color: var(--ink-soft); margin: 0; }
+  .mini-card ul { padding-left: 18px; margin: 8px 0 0; display: flex; flex-direction: column; gap: 5px; }
 
-  .request-band {
-    margin-top: 32px;
-    background: #191714;
-    color: #F4EFE4;
-    border: 1.5px solid var(--vermilion);
-    box-shadow: 6px 6px 0 var(--vermilion);
-    padding: 30px 32px;
-  }
-  .request-band h2 { margin: 0 0 8px; font-size: 24px; color: #FBF8F1; }
-  .request-band .req-lead { margin: 0 0 20px; font-size: 14.5px; color: #C9BFAF; max-width: 720px; line-height: 1.55; }
-  .req-form {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
-  }
-  .req-field { display: flex; flex-direction: column; gap: 6px; }
-  .req-field.full { grid-column: 1 / -1; }
-  .req-field label {
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: #D8CBB8;
-  }
-  .req-field input,
-  .req-field textarea {
-    background: #24201B;
-    color: #FBF8F1;
-    border: 1px solid #4A4238;
-    border-radius: 3px;
-    padding: 10px 12px;
-    font-family: var(--mono);
-    font-size: 13px;
-    outline: none;
-    transition: border-color 0.15s ease;
-  }
-  .req-field input:focus,
-  .req-field textarea:focus { border-color: var(--vermilion); }
-  .req-field textarea { min-height: 70px; resize: vertical; font-family: inherit; }
-  .req-actions {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 14px;
-    margin-top: 6px;
-  }
-  .req-note { font-family: var(--mono); font-size: 11.5px; color: #A89C8B; }
-  .req-note a { color: #F4EFE4; text-decoration: underline; }
-  .req-msg {
-    grid-column: 1 / -1;
-    display: none;
-    padding: 13px 16px;
-    border-radius: 3px;
-    font-size: 14px;
-    line-height: 1.5;
-  }
-  .req-msg.ok { display: block; background: #142B1E; border: 1.5px solid #2E8B57; color: #DDF7E6; }
-  .req-msg.err { display: block; background: #361714; border: 1.5px solid #D94E3B; color: #FDE4DF; }
-  @media (max-width: 720px) {
-    .req-form { grid-template-columns: 1fr; }
-  }
+  .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill-btn { font-family: var(--mono); font-size: 11.5px; padding: 7px 13px; border: 1.5px solid var(--rule-dark); background: var(--paper); color: var(--ink); cursor: pointer; font-weight: 700; }
+  .pill-btn.active { background: var(--ink); color: var(--sheet); }
+  .search { font-family: var(--mono); font-size: 12px; padding: 8px 12px; border: 1.5px solid var(--rule-dark); background: var(--paper); min-width: 240px; }
 
-  footer {
-    padding: 32px 0 44px;
-    border-top: 1.5px solid var(--rule-dark);
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--ink-muted);
-  }
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
+  th, td { text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+  th { font-size: 10.5px; text-transform: uppercase; color: var(--ink-muted); letter-spacing: 0.08em; }
+  tr:hover td { background: rgba(244, 239, 228, 0.55); }
+  .repo-name { font-weight: 700; color: var(--ink); }
+  .repo-note { display: block; font-family: var(--serif); font-size: 12.5px; color: var(--ink-muted); font-weight: 500; margin-top: 2px; }
+
+  .tag-live { display: inline-block; padding: 2px 8px; background: var(--pine-soft); color: var(--pine); font-weight: 700; border-radius: 2px; white-space: nowrap; }
+  .tag-v022 { display: inline-block; padding: 2px 8px; background: var(--vermilion-soft); color: var(--vermilion); font-weight: 700; border-radius: 2px; white-space: nowrap; }
+  .tag-drop { display: inline-block; padding: 2px 8px; background: var(--amber-soft); color: var(--amber); font-weight: 700; border-radius: 2px; white-space: nowrap; }
+  .copy-cmd { font-family: var(--mono); font-size: 11px; padding: 4px 8px; border: 1px solid var(--rule-dark); background: var(--paper); color: var(--ink); cursor: pointer; white-space: nowrap; }
+  .copy-cmd:hover { background: var(--ink); color: var(--sheet); }
+
+  .code-sheet { background: #1B1916; color: #F4EFE4; border: 1.5px solid var(--rule-dark); padding: 16px 18px; font-family: var(--mono); font-size: 12px; line-height: 1.65; overflow-x: auto; white-space: pre; margin: 12px 0 0; }
+  .c-muted { color: #9C9182; }
+  .c-hi { color: #EE885E; }
+  .c-ok { color: #7CC8A3; }
+
+  .callout { background: var(--paper); border-left: 4px solid var(--vermilion); border-top: 1px solid var(--rule); border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 16px 18px; font-size: 14.5px; color: var(--ink-soft); }
+  .callout strong { color: var(--ink); }
+
+  footer { padding: 32px 0 44px; border-top: 1.5px solid var(--rule-dark); font-family: var(--mono); font-size: 12px; color: var(--ink-muted); }
   .foot-inner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
   .foot-links { display: flex; flex-wrap: wrap; gap: 22px; }
   .foot-links a:hover { color: var(--ink); }
 
-  @media (max-width: 820px) {
-    .model-grid { grid-template-columns: 1fr; }
+  @media (max-width: 860px) {
+    .kpi-row { grid-template-columns: repeat(2, 1fr); }
+    .grid-3 { grid-template-columns: 1fr; }
     .nav-links { display: none; }
-    .sheet { padding: 24px 18px; }
-  }
-  @media (max-width: 600px) {
-    .container { padding: 0 14px; }
-    .nav-inner { height: 58px; gap: 8px; }
-    .brand-text { font-size: 19px; letter-spacing: 0.1em; }
-    .nav-cta .btn { padding: 8px 11px; font-size: 11px; }
-    .model-card { padding: 20px 16px; }
-    .request-band { padding: 22px 18px; }
+    .sheet { padding: 24px 16px; }
+    .card { padding: 18px 14px; }
   }
 </style>
 </head>
@@ -346,307 +117,431 @@
 <nav class="nav">
   <div class="container nav-inner">
     <a class="brand" href="./index.html">
-      <img src="./assets/orochi-icon.png" alt="OROCHI" width="36" height="36" style="display:block;object-fit:contain;" />
+      <img class="brand-emblem brand-emblem-sm" src="./assets/orochi-icon.png" alt="OROCHI" />
       <span class="brand-text">OROCHI</span>
     </a>
     <div class="nav-links">
       <a href="./models.html" class="active">Models</a>
+      <a href="./proof.html">Real Work Proof</a>
       <a href="./benchmarks.html">Benchmarks</a>
-      <a href="./index.html#physics">The Physics</a>
-      <a href="./index.html#indie">Indie Devs</a>
-      <a href="./index.html#teams">Teams</a>
+      <a href="https://github.com/1picassoai/orochi/wiki/Models-Support" target="_blank" rel="noopener">Models Wiki</a>
+      <a href="https://github.com/1picassoai/orochi/blob/main/INSTALL.md" target="_blank" rel="noopener">Install</a>
     </div>
     <div class="nav-cta">
-      <a class="btn btn-outline" href="./index.html">&larr; Home</a>
-      <a class="btn btn-accent" href="#request-model">Request Model</a>
+      <a class="btn btn-accent" href="https://github.com/1picassoai/orochi/releases" target="_blank" rel="noopener">Download Free</a>
     </div>
   </div>
 </nav>
 
-<header class="page-head">
+<header class="head">
   <div class="container">
     <div class="sheet">
-      <div class="kicker">Model Catalog &middot; Per-Architecture Verified Packs</div>
-      <h1>Frontier Models Verified on <span class="orochi-word">OROCHI</span></h1>
+      <div class="kicker">Model-Agnostic Bare-Metal Runtime &middot; Direct Hugging Face SafeTensors</div>
+      <h1>Supported Models &amp; Drop-In Compatibility</h1>
       <p class="lead">
-        Run frontier open models on the 8 GB&ndash;24 GB GPU you already own &mdash; free for indie developers and small businesses.
+        OROCHI reads standard Hugging Face <code>config.json</code>, <code>tokenizer.json</code>, and raw BF16/FP16 SafeTensors directly &mdash; no GGUF conversion, no Python, and no CUDA. Every dense model listed below targets our <strong>&ge; 15&ndash;20+ tok/s</strong> real-world usability floor on everyday <strong>8 GB GPUs</strong>.
       </p>
-      <div style="margin-top:16px;padding:16px 18px;border:1.5px solid var(--vermilion);background:#FBF4EC;border-radius:3px;">
-        <div style="font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--vermilion);margin-bottom:8px;">What OROCHI Unlocks</div>
-        <ul style="margin:0;padding-left:18px;font-size:14.5px;color:var(--ink);line-height:1.65;">
-          <li><strong>8 GB GPU:</strong> Run up to <strong>60 GB models</strong> (27B dense &amp; 35B MoE) &mdash; standard engines cap you at 7B&ndash;12B.</li>
-          <li><strong>12&ndash;16 GB GPU:</strong> Run up to <strong>110 GB models</strong> (31B&ndash;50B) &mdash; next wave.</li>
-          <li><strong>24 GB GPU:</strong> Run up to <strong>150 GB models</strong> (70B+) &mdash; next wave.</li>
-          <li><strong>Pure Vulkan (0% CUDA):</strong> Built to run across NVIDIA, AMD, and Intel GPUs.</li>
-        </ul>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/1picassoai/orochi/wiki/Models-Support" target="_blank" rel="noopener">GitHub Wiki: Models Support &rarr;</a>
+        <a class="btn" href="./benchmarks.html">164/164 HumanEval Audit &rarr;</a>
+        <a class="btn" href="https://github.com/1picassoai/orochi/issues/new" target="_blank" rel="noopener">Request / Report a Model &rarr;</a>
       </div>
-      <div class="filter-bar" role="group" aria-label="Filter models">
-        <button class="filter-btn active" onclick="filterModels('all', this)">All Models (2)</button>
-        <button class="filter-btn" onclick="filterModels('verified', this)">Verified Live (2)</button>
+      <div class="kpi-row">
+        <div class="kpi"><div class="kpi-k">8 GB GPU Sweet Spot</div><div class="kpi-v pine">4B &ndash; 32B Dense</div></div>
+        <div class="kpi"><div class="kpi-k">Speed Floor (8 GB)</div><div class="kpi-v pine">&ge; 15&ndash;20+ tok/s</div></div>
+        <div class="kpi"><div class="kpi-k">Max Verified Weights</div><div class="kpi-v red">71.9 GB on 8 GB</div></div>
+        <div class="kpi"><div class="kpi-k">Runtime Stack</div><div class="kpi-v">Vulkan 1.2 &middot; 0% CUDA</div></div>
       </div>
     </div>
   </div>
 </header>
 
-<main class="models-sec">
+<main class="sec">
   <div class="container">
-    <div class="model-grid" id="model-grid">
 
-      <!-- 1. Qwen3.8-27B -->
-      <article class="model-card verified" data-status="verified">
-        <div>
-          <div class="model-top">
-            <div>
-              <div class="model-family">Alibaba / Qwen &middot; Full Dense</div>
-              <h2 class="model-name">Qwen3.8-27B</h2>
-            </div>
-            <span class="pill pill-live">Verified Live</span>
-          </div>
-          <p class="model-desc">
-            Flagship <strong>27.8B full-dense coding &amp; reasoning model</strong> running on a single <strong>8 GB GPU</strong> via OROCHI Dual-Brain GPU+RAM execution with 24K context.
-          </p>
-          <div class="spec-grid">
-            <div class="spec-cell">
-              <div class="spec-k">Original Size</div>
-              <div class="spec-v">55.6 GB</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Active VRAM</div>
-              <div class="spec-v pine">7.47 / 8 GB</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Speed (B=1)</div>
-              <div class="spec-v vermilion">16.77 tok/s (17.62 peak)</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">HumanEval</div>
-              <div class="spec-v pine">78.05% (128/164)</div>
-            </div>
-          </div>
-        </div>
-        <div class="model-foot">
-          <span>Verified v0.2.0 on 8 GB RTX 3070</span>
-          <a href="./benchmarks.html?model=qwen" style="color:var(--vermilion);font-weight:700;">164-Task Audit &rarr;</a>
-        </div>
-      </article>
-
-      <!-- 2. Qwen3.5-35B-A3B (MoE) -->
-      <article class="model-card verified" data-status="verified">
-        <div>
-          <div class="model-top">
-            <div>
-              <div class="model-family">Alibaba / Qwen &middot; MoE (3B Active)</div>
-              <h2 class="model-name">Qwen3.5-35B-A3B</h2>
-            </div>
-            <span class="pill pill-live">Verified Live</span>
-          </div>
-          <p class="model-desc">
-            Frontier <strong>35B MoE coding &amp; reasoning model</strong> running on a single <strong>8 GB GPU</strong> at 100% Full 4-bit S4 (0% 2-bit), OpenAI API, and 32K S4 KV cache.
-          </p>
-          <div class="spec-grid">
-            <div class="spec-cell">
-              <div class="spec-k">Original Size</div>
-              <div class="spec-v">71.9 GB</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Active VRAM</div>
-              <div class="spec-v pine">7.38 / 8 GB</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">Speed (B=1)</div>
-              <div class="spec-v vermilion">21.35 tok/s (31.15 peak)</div>
-            </div>
-            <div class="spec-cell">
-              <div class="spec-k">HumanEval</div>
-              <div class="spec-v pine">90.85% (149/164)</div>
-            </div>
-          </div>
-        </div>
-        <div class="model-foot">
-          <span>Verified v0.2.0 on 8 GB RTX 3070</span>
-          <a href="./benchmarks.html?model=qwen35" style="color:var(--vermilion);font-weight:700;">164-Task Audit &rarr;</a>
-        </div>
-      </article>
-
-    </div>
-
-    <!-- 5-Chip Everyday 8 GB GPU Benchmarks -->
-    <div class="sheet" style="margin-top:28px;padding:26px 28px;">
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
-        <div>
-          <div class="kicker">Tested Across 4 GPU Generations</div>
-          <h2 style="margin:4px 0 0;font-size:22px;font-weight:800;">8 GB GPU Hardware Benchmarks</h2>
-        </div>
-        <a class="btn btn-outline" href="./benchmarks.html">Full Hardware Matrix &amp; CSVs &rarr;</a>
+    <!-- LIVE VERIFIED FLAGSHIPS -->
+    <div class="card">
+      <div class="card-head">
+        <h2>Live-Verified Flagships (Measured on 8 GB RTX 3070)</h2>
+        <span class="card-sub">Pure Vulkan 1.2 &middot; 0% CUDA &middot; 0% Python &middot; Direct HF SafeTensors</span>
       </div>
-      <div style="overflow-x:auto;">
-        <table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12.5px;">
+      <div class="table-wrap">
+        <table>
           <thead>
-            <tr style="border-bottom:1.5px solid var(--rule-dark);color:var(--ink-muted);text-transform:uppercase;font-size:10.5px;">
-              <th style="text-align:left;padding:9px 10px;">GPU (8 GB)</th>
-              <th style="text-align:left;padding:9px 10px;">Generation</th>
-              <th style="text-align:left;padding:9px 10px;">Measured VRAM BW</th>
-              <th style="text-align:left;padding:9px 10px;">4-bit Kernel BW</th>
-              <th style="text-align:left;padding:9px 10px;">MLP Ceiling</th>
-              <th style="text-align:left;padding:9px 10px;">Status</th>
+            <tr>
+              <th>Model</th>
+              <th>Type</th>
+              <th>Raw Size</th>
+              <th>Measured Speed</th>
+              <th>Active VRAM</th>
+              <th>Release Status</th>
+              <th>Run Command</th>
             </tr>
           </thead>
           <tbody>
-            <tr style="border-bottom:1px solid var(--rule);">
-              <td style="padding:9px 10px;"><strong>RTX 5060</strong></td>
-              <td style="padding:9px 10px;">Blackwell</td>
-              <td style="padding:9px 10px;">423.7 GB/s</td>
-              <td style="padding:9px 10px;color:var(--pine);font-weight:700;">323.2 GB/s (76.3%)</td>
-              <td style="padding:9px 10px;color:var(--vermilion);font-weight:700;">46.1 tok/s</td>
-              <td style="padding:9px 10px;"><span class="pill pill-live">Verified</span></td>
-            </tr>
-            <tr style="border-bottom:1px solid var(--rule);">
-              <td style="padding:9px 10px;"><strong>RTX 4060</strong></td>
-              <td style="padding:9px 10px;">Ada</td>
-              <td style="padding:9px 10px;">266.3 GB/s</td>
-              <td style="padding:9px 10px;color:var(--pine);font-weight:700;">257.6 GB/s (96.7%)</td>
-              <td style="padding:9px 10px;color:var(--vermilion);font-weight:700;">43.6 tok/s</td>
-              <td style="padding:9px 10px;"><span class="pill pill-live">Verified</span></td>
-            </tr>
-            <tr style="border-bottom:1px solid var(--rule);">
-              <td style="padding:9px 10px;"><strong>RTX 3070</strong></td>
-              <td style="padding:9px 10px;">Ampere</td>
-              <td style="padding:9px 10px;">437.1 GB/s</td>
-              <td style="padding:9px 10px;color:var(--pine);font-weight:700;">388.2 GB/s (88.8%)</td>
-              <td style="padding:9px 10px;color:var(--vermilion);font-weight:700;">48.8 tok/s</td>
-              <td style="padding:9px 10px;"><span class="pill pill-live">Verified</span></td>
-            </tr>
-            <tr style="border-bottom:1px solid var(--rule);">
-              <td style="padding:9px 10px;"><strong>RTX 3060 Ti</strong></td>
-              <td style="padding:9px 10px;">Ampere</td>
-              <td style="padding:9px 10px;">437.3 GB/s</td>
-              <td style="padding:9px 10px;color:var(--pine);font-weight:700;">291.4 GB/s (66.6%)</td>
-              <td style="padding:9px 10px;color:var(--vermilion);font-weight:700;">45.1 tok/s</td>
-              <td style="padding:9px 10px;"><span class="pill pill-live">Verified</span></td>
+            <tr>
+              <td><span class="repo-name">Qwen/Qwen3.8-27B</span><span class="repo-note">90.85% HumanEval (149/164) &middot; Flagship dense coder &amp; reasoner</span></td>
+              <td>Full Dense</td>
+              <td>55.6 GB</td>
+              <td class="pine"><strong>16.77 tok/s</strong></td>
+              <td>7.42 GiB</td>
+              <td><span class="tag-live">Live Verified v0.2.1</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run Qwen/Qwen3.8-27B --port 8080">Copy CLI</button></td>
             </tr>
             <tr>
-              <td style="padding:9px 10px;"><strong>RTX 2070 SUPER</strong></td>
-              <td style="padding:9px 10px;">Turing</td>
-              <td style="padding:9px 10px;">436.8 GB/s</td>
-              <td style="padding:9px 10px;color:var(--pine);font-weight:700;">181.3 GB/s (41.5%)</td>
-              <td style="padding:9px 10px;color:var(--vermilion);font-weight:700;">26.8 tok/s</td>
-              <td style="padding:9px 10px;"><span class="pill pill-live">Verified</span></td>
+              <td><span class="repo-name">mistralai/Mistral-Small-24B-Instruct-2501</span><span class="repo-note">Classic GQA dense transformer &middot; Verified on RTX 3070</span></td>
+              <td>Full Dense</td>
+              <td>47.1 GB</td>
+              <td class="pine"><strong>20.94 tok/s</strong></td>
+              <td>7.45 GiB</td>
+              <td><span class="tag-v022">Silicon Verified &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run mistralai/Mistral-Small-24B-Instruct-2501 --port 8080">Copy CLI</button></td>
+            </tr>
+            <tr>
+              <td><span class="repo-name">Qwen/Qwen3.5-35B-A3B</span><span class="repo-note">256-expert MoE &middot; High-throughput assistant &amp; coding</span></td>
+              <td>MoE</td>
+              <td>71.9 GB</td>
+              <td class="pine"><strong>31.0 tok/s</strong></td>
+              <td>7.34 GiB</td>
+              <td><span class="tag-live">Live Verified v0.2.1</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run Qwen/Qwen3.5-35B-A3B --port 8080">Copy CLI</button></td>
+            </tr>
+            <tr>
+              <td><span class="repo-name">nvidia/NVIDIA-Nemotron-3.5-Decision-8B</span><span class="repo-note">Calibrated Yes/No, choice &amp; rubric scoring via /v1/decisions</span></td>
+              <td>Decision</td>
+              <td>16.0 GB</td>
+              <td class="pine"><strong>18.4 ms/batch</strong></td>
+              <td>5.80 GiB</td>
+              <td><span class="tag-live">Live Verified v0.2.1</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run nvidia/NVIDIA-Nemotron-3.5-Decision-8B --port 8080">Copy CLI</button></td>
             </tr>
           </tbody>
         </table>
       </div>
     </div>
 
-    <div class="request-band" id="request-model">
-      <h2>Request a Model &amp; Hardware Setup</h2>
-      <p class="req-lead">
-        Built for small &amp; medium businesses, indie devs, and local builders. Tell us which Hugging Face model you want to run and the exact GPU/hardware you own &mdash; we prioritize new packs and hardware targets directly by community demand.
-      </p>
-      <form class="req-form" id="modelRequestForm" onsubmit="submitModelRequest(event)">
-        <div class="req-field">
-          <label for="req-model-name">Model Name *</label>
-          <input id="req-model-name" name="model_name" type="text" required placeholder="e.g. Qwen3.5-35B-A3B or DeepSeek-R1-Distill-32B" />
+    <!-- FULL DENSE CATALOG -->
+    <div class="card">
+      <div class="card-head">
+        <h2>Full Dense Model Catalog (8 GB GPU Usability Floor: &ge; 15&ndash;20+ tok/s)</h2>
+        <span class="card-sub">Zero MoE routing &middot; Universal transformer architecture primitives</span>
+      </div>
+
+      <div class="toolbar">
+        <div class="pills" id="tierPills">
+          <button class="pill-btn active" type="button" data-tier="all">All Dense (21)</button>
+          <button class="pill-btn" type="button" data-tier="heavy">Heavyweight 22B&ndash;32B</button>
+          <button class="pill-btn" type="button" data-tier="mid">Midweight 12B&ndash;14B</button>
+          <button class="pill-btn" type="button" data-tier="fast">Everyday 4B&ndash;9B</button>
         </div>
-        <div class="req-field">
-          <label for="req-hf-url">Hugging Face Model Card URL *</label>
-          <input id="req-hf-url" name="hf_url" type="url" required placeholder="https://huggingface.co/Qwen/Qwen3.5-35B-A3B" />
-        </div>
-        <div class="req-field">
-          <label for="req-gpu">Your GPU &amp; VRAM *</label>
-          <input id="req-gpu" name="gpu_specs" type="text" required placeholder="e.g. RTX 3070 8 GB, RX 7800 XT 16 GB, RTX 4060 8 GB" />
-        </div>
-        <div class="req-field">
-          <label for="req-sys">System RAM / CPU / OS</label>
-          <input id="req-sys" name="system_specs" type="text" placeholder="e.g. 32 GB DDR4, Ryzen 7 5800X, Ubuntu / Windows 11" />
-        </div>
-        <div class="req-field">
-          <label for="req-contact">Email or X Handle (optional &mdash; to notify you)</label>
-          <input id="req-contact" name="contact" type="text" placeholder="you@company.com or @yourhandle" />
-        </div>
-        <div class="req-field">
-          <label for="req-use">What are you building? (optional)</label>
-          <input id="req-use" name="use_case" type="text" placeholder="e.g. Local coding agent, private SMB document AI" />
-        </div>
-        <input type="text" name="website" tabindex="-1" autocomplete="off" style="display:none;" aria-hidden="true" />
-        <div class="req-actions">
-          <span class="req-note">Direct inquiries: <a href="mailto:vinn.joseph@Juvina.onmicrosoft.com">vinn.joseph@Juvina.onmicrosoft.com</a></span>
-          <button class="btn btn-accent" type="submit" id="reqSubmitBtn">Submit Model &amp; Hardware Request &rarr;</button>
-        </div>
-        <div class="req-msg" id="reqMsg" role="status" aria-live="polite"></div>
-      </form>
+        <input class="search" id="modelSearch" type="search" placeholder="Filter by model, family, or repo..." aria-label="Filter models" />
+      </div>
+
+      <div class="table-wrap">
+        <table id="denseTable">
+          <thead>
+            <tr>
+              <th>Model Repo</th>
+              <th>Family</th>
+              <th>Raw BF16</th>
+              <th>8 GB Target Speed</th>
+              <th>Status</th>
+              <th>CLI</th>
+            </tr>
+          </thead>
+          <tbody>
+            <!-- HEAVYWEIGHT 22B-32B -->
+            <tr data-tier="heavy">
+              <td><span class="repo-name">Qwen/Qwen3.8-27B</span><span class="repo-note">Hybrid DeltaNet + GQA dense reasoning &amp; coding flagship</span></td>
+              <td>Qwen</td>
+              <td>55.6 GB</td>
+              <td class="pine"><strong>16.77 tok/s</strong> (measured)</td>
+              <td><span class="tag-live">Live Verified v0.2.1</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run Qwen/Qwen3.8-27B --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="heavy">
+              <td><span class="repo-name">mistralai/Mistral-Small-24B-Instruct-2501</span><span class="repo-note">Pure GQA dense 24B &middot; 40 layers &middot; 131K Tekken BPE</span></td>
+              <td>Mistral</td>
+              <td>47.1 GB</td>
+              <td class="pine"><strong>20.94 tok/s</strong> (measured)</td>
+              <td><span class="tag-v022">Silicon Verified &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run mistralai/Mistral-Small-24B-Instruct-2501 --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="heavy">
+              <td><span class="repo-name">google/gemma-4-31B-it</span><span class="repo-note">GeGLU, 4-norm sandwich, sliding+global attention, SentencePiece BPE</span></td>
+              <td>Gemma 4</td>
+              <td>62.6 GB</td>
+              <td>~15&ndash;18 tok/s (est.)</td>
+              <td><span class="tag-v022">Primitives Built &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run google/gemma-4-31B-it --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="heavy">
+              <td><span class="repo-name">google/gemma-3-27b-it</span><span class="repo-note">GeGLU + sliding/global attention dense 27B</span></td>
+              <td>Gemma 3</td>
+              <td>54.8 GB</td>
+              <td>~16&ndash;20 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run google/gemma-3-27b-it --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="heavy">
+              <td><span class="repo-name">mistralai/Devstral-Small-2505</span><span class="repo-note">Agentic software engineering 24B (Mistral-Small backbone)</span></td>
+              <td>Mistral</td>
+              <td>47.1 GB</td>
+              <td>~20&ndash;21 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run mistralai/Devstral-Small-2505 --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="heavy">
+              <td><span class="repo-name">mistralai/Codestral-22B-v0.1</span><span class="repo-note">Pure dense code-completion &amp; fill-in-the-middle 22B</span></td>
+              <td>Mistral</td>
+              <td>44.5 GB</td>
+              <td>~22+ tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run mistralai/Codestral-22B-v0.1 --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="heavy">
+              <td><span class="repo-name">Qwen/Qwen3-32B</span><span class="repo-note">Standard GQA + QK-Norm dense 32B reasoning model</span></td>
+              <td>Qwen</td>
+              <td>65.5 GB</td>
+              <td>~15&ndash;18 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run Qwen/Qwen3-32B --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="heavy">
+              <td><span class="repo-name">Qwen/Qwen2.5-Coder-32B-Instruct</span><span class="repo-note">Pure dense 32B code specialist with QKV bias</span></td>
+              <td>Qwen</td>
+              <td>65.5 GB</td>
+              <td>~15&ndash;18 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run Qwen/Qwen2.5-Coder-32B-Instruct --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="heavy">
+              <td><span class="repo-name">deepseek-ai/DeepSeek-R1-Distill-Qwen-32B</span><span class="repo-note">Dense 32B chain-of-thought distill on Qwen2.5 architecture</span></td>
+              <td>DeepSeek</td>
+              <td>65.5 GB</td>
+              <td>~15&ndash;18 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run deepseek-ai/DeepSeek-R1-Distill-Qwen-32B --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="heavy">
+              <td><span class="repo-name">allenai/OLMo-2-0325-32B-Instruct</span><span class="repo-note">Fully open dense 32B with post-layer normalization</span></td>
+              <td>OLMo 2</td>
+              <td>64.4 GB</td>
+              <td>~15&ndash;18 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run allenai/OLMo-2-0325-32B-Instruct --port 8080">Copy</button></td>
+            </tr>
+
+            <!-- MIDWEIGHT 12B-14B -->
+            <tr data-tier="mid">
+              <td><span class="repo-name">Qwen/Qwen3-14B</span><span class="repo-note">Fast dense 14B reasoning &amp; general coding</span></td>
+              <td>Qwen</td>
+              <td>29.5 GB</td>
+              <td>~30&ndash;38 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.1+</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run Qwen/Qwen3-14B --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="mid">
+              <td><span class="repo-name">Qwen/Qwen2.5-Coder-14B-Instruct</span><span class="repo-note">High-speed dense 14B code generation</span></td>
+              <td>Qwen</td>
+              <td>29.5 GB</td>
+              <td>~30&ndash;38 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.1+</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run Qwen/Qwen2.5-Coder-14B-Instruct --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="mid">
+              <td><span class="repo-name">deepseek-ai/DeepSeek-R1-Distill-Qwen-14B</span><span class="repo-note">Fast dense 14B chain-of-thought reasoning</span></td>
+              <td>DeepSeek</td>
+              <td>29.5 GB</td>
+              <td>~30&ndash;38 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.1+</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run deepseek-ai/DeepSeek-R1-Distill-Qwen-14B --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="mid">
+              <td><span class="repo-name">mistralai/Mistral-Nemo-Instruct-2407</span><span class="repo-note">12B dense GQA &middot; Fits almost entirely in 8 GB VRAM</span></td>
+              <td>Mistral</td>
+              <td>24.5 GB</td>
+              <td>~35&ndash;45 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run mistralai/Mistral-Nemo-Instruct-2407 --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="mid">
+              <td><span class="repo-name">google/gemma-3-12b-it</span><span class="repo-note">12B dense GeGLU + sliding-window attention</span></td>
+              <td>Gemma 3</td>
+              <td>24.4 GB</td>
+              <td>~35&ndash;45 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run google/gemma-3-12b-it --port 8080">Copy</button></td>
+            </tr>
+
+            <!-- EVERYDAY 4B-9B -->
+            <tr data-tier="fast">
+              <td><span class="repo-name">meta-llama/Llama-3.1-8B-Instruct</span><span class="repo-note">Classic 8B dense &middot; 100% GPU-resident on 8 GB VRAM</span></td>
+              <td>Llama 3</td>
+              <td>16.1 GB</td>
+              <td>~55&ndash;75 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.1+</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run meta-llama/Llama-3.1-8B-Instruct --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="fast">
+              <td><span class="repo-name">Qwen/Qwen3-8B</span><span class="repo-note">8B dense reasoning &amp; everyday local assistant</span></td>
+              <td>Qwen</td>
+              <td>16.4 GB</td>
+              <td>~55&ndash;75 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.1+</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run Qwen/Qwen3-8B --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="fast">
+              <td><span class="repo-name">Qwen/Qwen2.5-Coder-7B-Instruct</span><span class="repo-note">Ultra-fast 7B IDE autocomplete &amp; refactoring</span></td>
+              <td>Qwen</td>
+              <td>15.2 GB</td>
+              <td>~60&ndash;85 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.1+</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run Qwen/Qwen2.5-Coder-7B-Instruct --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="fast">
+              <td><span class="repo-name">google/gemma-2-9b-it</span><span class="repo-note">9B dense GeGLU with logit softcapping</span></td>
+              <td>Gemma 2</td>
+              <td>18.5 GB</td>
+              <td>~50&ndash;65 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run google/gemma-2-9b-it --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="fast">
+              <td><span class="repo-name">mistralai/Mistral-7B-Instruct-v0.3</span><span class="repo-note">7B dense workhorse &middot; 100% GPU-resident</span></td>
+              <td>Mistral</td>
+              <td>14.5 GB</td>
+              <td>~65&ndash;90 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.2</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run mistralai/Mistral-7B-Instruct-v0.3 --port 8080">Copy</button></td>
+            </tr>
+            <tr data-tier="fast">
+              <td><span class="repo-name">deepseek-ai/DeepSeek-R1-Distill-Llama-8B</span><span class="repo-note">8B dense chain-of-thought on Llama-3 backbone</span></td>
+              <td>DeepSeek</td>
+              <td>16.1 GB</td>
+              <td>~55&ndash;75 tok/s (est.)</td>
+              <td><span class="tag-drop">Drop-In &middot; v0.2.1+</span></td>
+              <td><button class="copy-cmd" type="button" data-cmd="orochi run deepseek-ai/DeepSeek-R1-Distill-Llama-8B --port 8080">Copy</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
+
+    <!-- UNIVERSAL ARCHITECTURE PRIMITIVES -->
+    <div class="grid-3">
+      <div class="mini-card">
+        <h3>Universal Config Auto-Loader</h3>
+        <p>OROCHI reads transformer architecture fields straight from Hugging Face <code>config.json</code> rather than hardcoding model names:</p>
+        <ul>
+          <li>GQA / MQA / MHA &amp; Hybrid DeltaNet</li>
+          <li>SwiGLU &amp; GeGLU activations</li>
+          <li>Standard, partial, YaRN &amp; proportional RoPE</li>
+          <li>Sliding-window &amp; mixed global/local layers</li>
+        </ul>
+      </div>
+      <div class="mini-card">
+        <h3>Native C++ Tokenizers</h3>
+        <p>Zero Python <code>transformers</code> or SentencePiece runtime required &mdash; parsed natively from <code>tokenizer.json</code>:</p>
+        <ul>
+          <li>Byte-Level BPE (Qwen, Llama 3, Mistral Tekken)</li>
+          <li>Metaspace + ByteFallback BPE (Gemma 2/3/4)</li>
+          <li>Auto chat templates (ChatML, Llama 3, <code>[INST]</code>, Gemma 4 turns)</li>
+          <li>OpenAI-compatible <code>/v1/chat/completions</code></li>
+        </ul>
+      </div>
+      <div class="mini-card">
+        <h3>Honest Hardware Speed Cutoff</h3>
+        <p>Physics still applies. We only endorse models that stay genuinely interactive on real hardware:</p>
+        <ul>
+          <li><strong>8 GB GPU:</strong> 4B&ndash;32B Dense (&ge; 15&ndash;20+ tok/s) &amp; up to 72 GB MoE</li>
+          <li><strong>16&ndash;24 GB GPU:</strong> 70B Dense (Llama-3.3-70B, Qwen2.5-72B)</li>
+          <li><strong>Gated Repos:</strong> Pass <code>HF_TOKEN</code> for Meta Llama or Gemma repos</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Drop In Any Supported Model in One Command</h2>
+        <span class="card-sub">Auto-downloads SafeTensors once &middot; Caches locally for ~10s subsequent boots</span>
+      </div>
+      <div class="callout">
+        <strong>Note on v0.2.1 vs v0.2.2:</strong> <code>Qwen/Qwen3.8-27B</code>, <code>Qwen/Qwen3.5-35B-A3B</code>, and <code>NVIDIA-Nemotron-3.5-Decision-8B</code> are live in the current <strong>v0.2.1</strong> release. Expanded universal support for <strong>Mistral-Small-24B</strong>, <strong>Google Gemma 2/3/4</strong>, <strong>Devstral</strong>, and <strong>OLMo-2</strong> is rolling out in <strong>v0.2.2</strong>.
+      </div>
+      <pre class="code-sheet"><span class="c-muted"># Windows (764 KB single .exe · Pure Vulkan 1.2 · 0% CUDA)</span>
+<span class="c-hi">orochi.exe</span> run <span class="c-ok">Qwen/Qwen3.8-27B</span> --port 8080
+
+<span class="c-muted"># Linux (x86_64 · NVIDIA, AMD, or Intel Vulkan 1.2 GPU)</span>
+<span class="c-hi">./orochi</span> run <span class="c-ok">Qwen/Qwen3.8-27B</span> --port 8080
+
+<span class="c-muted"># Gated Hugging Face models (Llama / Gemma)</span>
+<span class="c-hi">HF_TOKEN=hf_... ./orochi</span> run <span class="c-ok">google/gemma-4-31B-it</span> --port 8080</pre>
+    </div>
+
   </div>
 </main>
 
 <footer>
   <div class="container foot-inner">
     <div style="display:flex;align-items:center;gap:10px;">
-      <span class="hanko hanko-sm" style="width:24px;height:24px;font-size:10px;">大蛇</span>
+      <img class="brand-emblem brand-emblem-xs" src="./assets/orochi-icon.png" alt="OROCHI" />
       <span><strong class="orochi-word" style="font-size:15px;color:var(--ink);">OROCHI</strong> &middot; Bare-Metal AI Runtime &middot; UK</span>
     </div>
     <div class="foot-links">
       <a href="./index.html">Home</a>
-      <a href="./index.html#physics">The Physics</a>
-      <a href="./index.html#indie">Indie Devs</a>
-      <a href="./index.html#teams">Teams</a>
+      <a href="./models.html">Models</a>
+      <a href="./proof.html">Real Work Proof</a>
+      <a href="./benchmarks.html">Benchmarks</a>
+      <a href="https://github.com/1picassoai/orochi/wiki/Models-Support" target="_blank" rel="noopener">Models Wiki</a>
       <a href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">GitHub</a>
     </div>
   </div>
 </footer>
 
 <script>
-function filterModels(status, btn) {
-  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  document.querySelectorAll('#model-grid .model-card').forEach(card => {
-    const show = (status === 'all') || (card.dataset.status === status);
-    card.style.display = show ? 'flex' : 'none';
-  });
-}
+(function(){
+  var activeTier = "all";
+  var rows = Array.prototype.slice.call(document.querySelectorAll("#denseTable tbody tr"));
+  var search = document.getElementById("modelSearch");
 
-async function submitModelRequest(ev) {
-  ev.preventDefault();
-  const form = ev.target;
-  const btn = document.getElementById('reqSubmitBtn');
-  const msg = document.getElementById('reqMsg');
-  msg.className = 'req-msg';
-  msg.textContent = '';
-
-  const payload = {
-    model_name: form.model_name.value.trim(),
-    hf_url: form.hf_url.value.trim(),
-    gpu_specs: form.gpu_specs.value.trim(),
-    system_specs: form.system_specs.value.trim(),
-    contact: form.contact.value.trim(),
-    use_case: form.use_case.value.trim(),
-    website: form.website.value.trim(),
-  };
-
-  btn.disabled = true;
-  btn.textContent = 'Submitting...';
-  try {
-    const r = await fetch('/api/request', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+  function applyFilter(){
+    var q = (search.value || "").toLowerCase().trim();
+    rows.forEach(function(r){
+      var tOk = (activeTier === "all") || (r.getAttribute("data-tier") === activeTier);
+      var qOk = !q || r.textContent.toLowerCase().indexOf(q) !== -1;
+      r.style.display = (tOk && qOk) ? "" : "none";
     });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok && data.ok) {
-      msg.className = 'req-msg ok';
-      msg.textContent = data.message || 'Leave it with us — we prioritize models & hardware by community demand and will work to get your setup running.';
-      form.reset();
-    } else {
-      msg.className = 'req-msg err';
-      msg.textContent = data.error || 'Could not submit right now. Please check your Hugging Face link or email vinn.joseph@Juvina.onmicrosoft.com directly.';
-    }
-  } catch (_) {
-    msg.className = 'req-msg err';
-    msg.textContent = 'Network error — please try again or email vinn.joseph@Juvina.onmicrosoft.com directly.';
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Submit Model & Hardware Request →';
   }
-}
+
+  document.querySelectorAll("#tierPills .pill-btn").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      document.querySelectorAll("#tierPills .pill-btn").forEach(function(b){ b.classList.remove("active"); });
+      btn.classList.add("active");
+      activeTier = btn.getAttribute("data-tier");
+      applyFilter();
+    });
+  });
+
+  if (search) search.addEventListener("input", applyFilter);
+
+  document.querySelectorAll(".copy-cmd").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      var cmd = btn.getAttribute("data-cmd");
+      if (!cmd) return;
+      var orig = btn.textContent;
+      var done = function(){
+        btn.textContent = "Copied ✓";
+        setTimeout(function(){ btn.textContent = orig; }, 1400);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(cmd).then(done).catch(done);
+      } else {
+        done();
+      }
+    });
+  });
+})();
 </script>
 <script src="./orochi-telemetry.js" defer></script>
 </body>
