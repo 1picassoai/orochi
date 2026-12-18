@@ -19,6 +19,8 @@
 
   <p>
     <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/badge/release-v0.2.1%20Windows%20%26%20Linux%20x86__64-215440?style=flat-square" alt="Release v0.2.1" /></a>
+    <a href="https://www.virustotal.com/gui/file/18a5091128dd28cb81f423f7460b5cd204daa07fa258857a08c57f5fef82248b"><img src="https://img.shields.io/badge/VirusTotal%20Linux-0%2F61%20Clean-215440?style=flat-square" alt="VirusTotal Linux 0/61 Clean" /></a>
+    <a href="https://www.virustotal.com/gui/file/b46bb75d48c8de085f10fadc464e90da1846783c4f58cb2db87ebdec8ccc8d45"><img src="https://img.shields.io/badge/VirusTotal%20Win%20ZIP-0%2F67%20Clean-215440?style=flat-square" alt="VirusTotal Windows ZIP 0/67 Clean" /></a>
     <img src="https://img.shields.io/badge/runtime-Pure%20Vulkan%201.2%20(0%25%20CUDA)-B8351A?style=flat-square" alt="Pure Vulkan 1.2" />
     <img src="https://img.shields.io/badge/27B%20Dense%208GB-16.77%20tok%2Fs%20%7C%2078.05%25%20HE-215440?style=flat-square" alt="27B Dense" />
     <img src="https://img.shields.io/badge/35B%20MoE%208GB-21.35%20tok%2Fs%20%7C%2090.85%25%20HE-B8351A?style=flat-square" alt="35B MoE" />
@@ -84,6 +86,9 @@ Never run an unknown binary blindly. OROCHI's core runtime is distributed as a c
 
 - **100% Air-Gapped / Offline Testable:** `orochi probe` makes **zero network calls**. Run `orochi probe` or point `orochi run ./local-model-dir` inside **Windows Sandbox** or **`docker run --network=none`** with your internet completely unplugged.
 - **Minimal 4-DLL Windows Import Table (`objdump -p orochi.exe`):** Imports **only** `KERNEL32.dll`, `msvcrt.dll`, `WS2_32.dll`, and `vulkan-1.dll` — zero admin elevation, zero registry writes, zero installer services, zero telemetry, zero background daemons.
+- **Live Public VirusTotal Reports (`v0.2.1`):**
+  - Linux binary `orochi`: **[0 / 61 Clean](https://www.virustotal.com/gui/file/18a5091128dd28cb81f423f7460b5cd204daa07fa258857a08c57f5fef82248b)** · Archive `.tar.gz`: **[0 / 60 Clean](https://www.virustotal.com/gui/file/22cfa5734496e072a897fa2002ddfcaa7a53f60fe00bd7aeab9035e074b29b24)**
+  - Windows archive `.zip`: **[0 / 67 Clean](https://www.virustotal.com/gui/file/b46bb75d48c8de085f10fadc464e90da1846783c4f58cb2db87ebdec8ccc8d45)** · Unpacked `orochi.exe`: **[68 / 69 Clean](https://www.virustotal.com/gui/file/f6059f41e10bf2b72397f94d8a1cb5b7f879bb7be840b972385a065ef45f160c)** *(1/69 generic Microsoft `!ml` heuristic `Wacatac.B!ml` common on unsigned static MinGW-w64 binaries with embedded SPIR-V shaders — code-signing via Microsoft Azure Trusted Signing in progress)*.
 - **Reproducible Checksums (`v0.2.1`):**
   - `orochi.exe` (`SHA256`): `f6059f41e10bf2b72397f94d8a1cb5b7f879bb7be840b972385a065ef45f160c`
   - `orochi-v0.2.1-windows-x86_64.zip` (`SHA256`): `b46bb75d48c8de085f10fadc464e90da1846783c4f58cb2db87ebdec8ccc8d45`
