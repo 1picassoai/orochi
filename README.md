@@ -80,7 +80,7 @@ Full setup instructions live in **[INSTALL.md](./INSTALL.md)**.
 
 ## Verify Safety Yourself (Zero Blind Trust)
 
-Never run an unknown binary blindly. OROCHI's core runtime is distributed as a compiled binary to protect the underlying inference IP while keeping it **free for indie developers** (commercial proceeds support **Down Syndrome UK**). Every release is built to be verified independently before you run it:
+Never run an unknown binary blindly. OROCHI's core runtime is distributed as a compiled binary to protect the underlying inference IP while keeping it **free for indie developers**. Every release is built to be verified independently before you run it:
 
 - **100% Air-Gapped / Offline Testable:** `orochi probe` makes **zero network calls**. Run `orochi probe` or point `orochi run ./local-model-dir` inside **Windows Sandbox** or **`docker run --network=none`** with your internet completely unplugged.
 - **Minimal 4-DLL Windows Import Table (`objdump -p orochi.exe`):** Imports **only** `KERNEL32.dll`, `msvcrt.dll`, `WS2_32.dll`, and `vulkan-1.dll` — zero admin elevation, zero registry writes, zero installer services, zero telemetry, zero background daemons.
