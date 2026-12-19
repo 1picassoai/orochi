@@ -161,6 +161,114 @@
     color: var(--ink-soft);
   }
 
+  /* Interactive Configure & Launch Widget (Top of Page) */
+  .launcher-card {
+    margin-top: 26px;
+    background: var(--sheet);
+    border: 1.5px solid var(--rule-dark);
+    border-radius: 4px;
+    padding: 20px 22px;
+  }
+  .launcher-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .launcher-title {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--vermilion);
+  }
+  .launcher-badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--pine);
+    border: 1px solid var(--pine);
+    padding: 2px 8px;
+    border-radius: 2px;
+  }
+  .launcher-rows {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 18px;
+    margin-bottom: 16px;
+  }
+  .l-group-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-muted);
+    margin-bottom: 7px;
+  }
+  .l-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .l-pill {
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 6px 11px;
+    background: var(--sheet-2);
+    border: 1px solid var(--rule);
+    color: var(--ink-soft);
+    border-radius: 3px;
+    cursor: pointer;
+    transition: all 0.12s ease;
+  }
+  .l-pill:hover { border-color: var(--vermilion); color: var(--ink); }
+  .l-pill.active {
+    background: var(--vermilion);
+    border-color: var(--vermilion);
+    color: #fff;
+    font-weight: 700;
+  }
+  .l-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .l-metric {
+    background: var(--sheet-2);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 10px 12px;
+  }
+  .l-metric-k {
+    font-family: var(--mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-muted);
+  }
+  .l-metric-v {
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink);
+    margin-top: 3px;
+  }
+  .l-note {
+    margin-top: 10px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+  @media (max-width: 780px) {
+    .launcher-rows { grid-template-columns: 1fr; }
+    .l-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
   /* 6-Box Spec Sheet (Matches Advert 1-for-1) */
   .six-grid {
     display: grid;
@@ -397,6 +505,65 @@
       <a class="btn btn-star" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">★ Star OROCHI on GitHub</a>
       <a class="btn btn-primary" href="#install">Install in 30 Seconds</a>
     </div>
+
+    <!-- INTERACTIVE CONFIGURE & LAUNCH PLAYGROUND (TOP OF PAGE) -->
+    <div class="launcher-card" id="configure">
+      <div class="launcher-head">
+        <span class="launcher-title">Configure &amp; Launch · Interactive Command Builder</span>
+        <span class="launcher-badge" id="l-status">Silicon Verified · 0% CUDA · 0% Python</span>
+      </div>
+      <div class="launcher-rows">
+        <div>
+          <div class="l-group-label">1. Your GPU VRAM</div>
+          <div class="l-pills" data-group="gpu">
+            <button type="button" class="l-pill active" data-val="8gb">8 GB (RTX 3070 / 4060)</button>
+            <button type="button" class="l-pill" data-val="12gb">12 GB (RTX 3060 / 4070)</button>
+            <button type="button" class="l-pill" data-val="16gb">16 GB (A4000 / 4080 / AMD)</button>
+          </div>
+        </div>
+        <div>
+          <div class="l-group-label">2. Model</div>
+          <div class="l-pills" data-group="model">
+            <button type="button" class="l-pill active" data-val="muse">Meta Muse-Glimmer-1.5 (30B)</button>
+            <button type="button" class="l-pill" data-val="qwen35">Qwen3.5-35B-A3B (MoE)</button>
+            <button type="button" class="l-pill" data-val="gemma4">Gemma-4-31B-it</button>
+            <button type="button" class="l-pill" data-val="qwen27">Qwen3.8-27B (Dense)</button>
+          </div>
+        </div>
+        <div>
+          <div class="l-group-label">3. Operating System</div>
+          <div class="l-pills" data-group="os">
+            <button type="button" class="l-pill active" data-val="win">Windows x86_64</button>
+            <button type="button" class="l-pill" data-val="linux">Linux x86_64</button>
+          </div>
+        </div>
+        <div>
+          <div class="l-group-label">4. Context Window (KV-Vault)</div>
+          <div class="l-pills" data-group="ctx">
+            <button type="button" class="l-pill active" data-val="262144">262K (KV-Vault)</button>
+            <button type="button" class="l-pill" data-val="65536">64K</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="l-metrics">
+        <div class="l-metric"><div class="l-metric-k">Expected Speed</div><div class="l-metric-v" id="l-speed">19.1 tok/s</div></div>
+        <div class="l-metric"><div class="l-metric-k">Active VRAM</div><div class="l-metric-v" id="l-vram">7.49 / 8.00 GiB</div></div>
+        <div class="l-metric"><div class="l-metric-k">Hot KV VRAM</div><div class="l-metric-v" id="l-kv">38.4 MiB (262K)</div></div>
+        <div class="l-metric"><div class="l-metric-k">Coding / License</div><div class="l-metric-v" id="l-score">76.0% SWE · Apache-2.0</div></div>
+      </div>
+
+      <div class="code-card" style="margin:0;">
+        <div class="code-head">
+          <span id="l-cmd-label">Install &amp; Run on Windows (PowerShell) — OpenAI API on :8080</span>
+          <button class="copy-btn" type="button" onclick="copyText(this, document.getElementById('l-cmd').textContent)">Copy Command</button>
+        </div>
+        <pre id="l-cmd">irm https://orochi.juvina.ai/install.ps1 | iex
+orochi run ./Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --ctx 262144 --port 8080</pre>
+      </div>
+      <div class="l-note" id="l-note">Download the official Apache-2.0 GGUF from huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF (15.69 GB), then point OROCHI straight at it. Works with Cline, Cursor, Aider &amp; Open WebUI on http://127.0.0.1:8080/v1.</div>
+    </div>
+
     <div class="pillars">
       <div class="pillar">
         <h3>Day-0 Meta Muse-Glimmer-1.5 (Apache-2.0)</h3>
@@ -587,6 +754,83 @@ function copyText(btn, txt) {
     setTimeout(function() { btn.textContent = prev; }, 1400);
   });
 }
+(function() {
+  var st = { gpu: '8gb', model: 'muse', os: 'win', ctx: '262144' };
+  var data = {
+    muse: {
+      file: './Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf',
+      score: '76.0% SWE · Apache-2.0',
+      kv: '38.4 MiB',
+      note: 'Download Meta\'s official 15.69 GB GGUF from huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF (Apache-2.0). OpenAI API ready on http://127.0.0.1:8080/v1.',
+      gpu: {
+        '8gb':  { speed: '19.1 tok/s', vram: '7.49 / 8.00 GiB', status: 'Live Verified on 8 GB RTX 3070 · 32 GB RAM' },
+        '12gb': { speed: '24+ tok/s',  vram: '~11.4 / 12 GiB',  status: 'Dual-Brain 4-bit S4 · 16+ GB RAM' },
+        '16gb': { speed: '32+ tok/s',  vram: '~15.1 / 16 GiB',  status: '100% All-GPU Pure 4-bit S4 · 0 GB Spill' }
+      }
+    },
+    qwen35: {
+      file: './Qwen3.5-35B-A3B-Q4_K_M.gguf',
+      score: '90.85% HE · Apache-2.0',
+      kv: '25.4 MiB',
+      note: 'Point at your existing Ollama / LM Studio Q4_K_M.gguf (22 GB) or pass Qwen/Qwen3.5-35B-A3B directly. 99.5% prefix cache hit (1.2s warm TTFT).',
+      gpu: {
+        '8gb':  { speed: '38.1 tok/s', vram: '7.57 / 8.00 GiB', status: 'Live Verified on 8 GB RTX 3070 · 9/9 PASS' },
+        '12gb': { speed: '44+ tok/s',  vram: '~11.4 / 12 GiB',  status: 'Dual-Brain Hot Experts · 100% 4-bit S4' },
+        '16gb': { speed: '52+ tok/s',  vram: '~15.2 / 16 GiB',  status: 'High-Residency MoE · 100% 4-bit S4' }
+      }
+    },
+    gemma4: {
+      file: 'google/gemma-4-31B-it',
+      score: '96.34% HE (158/164)',
+      kv: '42.0 MiB',
+      note: 'Streams official BF16 .safetensors directly from Hugging Face and JIT-packs to 100% Pure 4-bit S4 with local .oro cache for instant restarts.',
+      gpu: {
+        '8gb':  { speed: '8–10 tok/s',  vram: '7.5 / 8.00 GiB',  status: 'Dual-Brain GPU+RAM · 32 GB RAM recommended' },
+        '12gb': { speed: '10.7 tok/s',  vram: '11.49 / 12 GiB',  status: 'Silicon Verified · 100% Pure 4-bit S4' },
+        '16gb': { speed: '18.4 tok/s',  vram: '15.15 / 16 GiB',  status: 'Live Verified 96.34% HE · 0.00 GiB RAM' }
+      }
+    },
+    qwen27: {
+      file: 'Qwen/Qwen3.8-27B',
+      score: '78.05% HE (128/164)',
+      kv: '81.0 MiB',
+      note: 'Full 27.8B dense coder & reasoner (55.6 GB BF16) running flat across KV-Vault flushes with 0% CUDA and 0% Python.',
+      gpu: {
+        '8gb':  { speed: '16.8 tok/s', vram: '7.59 / 8.00 GiB', status: 'Live Verified on 8 GB RTX 3070 · 100K+ ctx' },
+        '12gb': { speed: '20+ tok/s',  vram: '~11.4 / 12 GiB',  status: 'Dual-Brain GPU+RAM · High Hot Ratio' },
+        '16gb': { speed: '26+ tok/s',  vram: '~14.8 / 16 GiB',  status: '100% All-GPU Pure 4-bit S4' }
+      }
+    }
+  };
+  function render() {
+    var m = data[st.model], g = m.gpu[st.gpu];
+    var ctxLbl = st.ctx === '262144' ? '262K' : '64K';
+    document.getElementById('l-speed').textContent = g.speed;
+    document.getElementById('l-vram').textContent = g.vram;
+    document.getElementById('l-kv').textContent = m.kv + ' (' + ctxLbl + ')';
+    document.getElementById('l-score').textContent = m.score;
+    document.getElementById('l-status').textContent = g.status;
+    document.getElementById('l-note').textContent = m.note;
+    var installCmd = st.os === 'win'
+      ? 'irm https://orochi.juvina.ai/install.ps1 | iex'
+      : 'curl -fsSL https://orochi.juvina.ai/install.sh | sh';
+    var osTitle = st.os === 'win' ? 'Windows (PowerShell)' : 'Linux (x86_64)';
+    document.getElementById('l-cmd-label').textContent = 'Install & Run on ' + osTitle + ' — OpenAI API on :8080';
+    document.getElementById('l-cmd').textContent = installCmd + '\norochi run ' + m.file + ' --ctx ' + st.ctx + ' --port 8080';
+  }
+  document.querySelectorAll('.l-pills').forEach(function(group) {
+    var k = group.getAttribute('data-group');
+    group.querySelectorAll('.l-pill').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        st[k] = btn.getAttribute('data-val');
+        group.querySelectorAll('.l-pill').forEach(function(b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        render();
+      });
+    });
+  });
+  render();
+})();
 </script>
 <script src="./orochi-telemetry.js" defer></script>
 </body>

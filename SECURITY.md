@@ -12,10 +12,10 @@ Never run an unknown binary blindly. OROCHI's complete Pure C++17 + Vulkan 1.2 s
 ## 3. SHA-256 Checksums (`v0.2.3`)
 Verify directly against [`SHA256SUMS.txt`](https://github.com/1picassoai/orochi/releases/download/v0.2.3/SHA256SUMS.txt):
 ```text
-f0d3ef7e1fcbf8434f0af466f827f6650671e6ecfe492ad8350659692868ed1b  orochi
-9aae8d1be0b6f773471cd125726606a4a468dba5ad56287d0e42d7536e2474b2  orochi.exe
-a213bfe437dd679cb848da9c46b31776037d33907ce2ba8b4150afd5badcd6b4  orochi-v0.2.3-linux-x86_64.tar.gz
-58111f8dd35da9388a9af0fd325ef0607f80a43001cecc2e156160aa2bbbe1af  orochi-v0.2.3-windows-x86_64.zip
+367fb6542ccb82c743ce60da9672c117a1ba4552ff7b81539789332e94dd06cc  orochi
+2c496a5ae0bd6cebe1738d9d63938208bf2a61220ab6e2e3359bc76dd6e04a89  orochi.exe
+e7ebc1536fe6bf8e24b9de9b38f4e078729c8fd9acbb50cd707963df242efa69  orochi-v0.2.3-linux-x86_64.tar.gz
+7aad6b45a6a2f16909791401757a7e46ced8e01b2988f00a3ee722747b2413ea  orochi-v0.2.3-windows-x86_64.zip
 ```
 
 ## 4. Full Open-Source Code & Audit Surface

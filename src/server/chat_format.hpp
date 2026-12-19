@@ -1,0 +1,246 @@
+#pragma once
+// chat_format.hpp — JSON string escaping, OpenAI message parsing, and multi-family chat templates
+#include "../bpe_tokenizer.hpp"
+#include "../model_config.hpp"
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace orochi {
+
+static std::string json_escape(const std::string& s) {
+    std::string o; o.reserve(s.size() + 16);
+    for (unsigned char c : s) {
+        if (c == '"') o += "\\\"";
+        else if (c == '\\') o += "\\\\";
+        else if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else if (c == '\t') o += "\\t";
+        else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof(b), "\\u%04x", c); o += b; }
+        else o.push_back((char)c);
+    }
+    return o;
+}
+
+static bool is_eos(const ModelConfig& C, int tok) {
+    for (int e : C.eos_token_ids) if (e == tok) return true;
+    return false;
+}
+
+static std::vector<std::pair<std::string, std::string>> parse_messages(const std::string& body) {
+    std::vector<std::pair<std::string, std::string>> msgs;
+    size_t pos = 0;
+    while (pos < body.size()) {
+        size_t rp = body.find("\"role\"", pos);
+        if (rp == std::string::npos) break;
+        size_t rc = body.find(':', rp + 6);
+        if (rc == std::string::npos) break;
+        size_t rq = body.find('"', rc + 1);
+        if (rq == std::string::npos) break;
+        std::string role;
+        if (!BpeTokenizer::parse_json_str(body, rq, role)) break;
+        size_t cp = body.find("\"content\"", rq);
+        if (cp == std::string::npos) break;
+        size_t cc = body.find(':', cp + 9);
+        if (cc == std::string::npos) break;
+        size_t cq = body.find('"', cc + 1);
+        if (cq == std::string::npos) break;
+        std::string content;
+        if (!BpeTokenizer::parse_json_str(body, cq, content)) break;
+        pos = cq;
+        msgs.push_back({role, content});
+    }
+    return msgs;
+}
+
+static std::string format_chat_msgs(const BpeTokenizer& tok, const ModelConfig& C,
+                                    const std::vector<std::pair<std::string, std::string>>& msgs,
+                                    bool enable_think = false) {
+    if (tok.token_to_id("<|im_start|>") >= 0) {
+        bool is_q3_think = (C.supports_thinking && tok.token_to_id("<think>") >= 0);
+        std::string s;
+        for (const auto& m : msgs) {
+            s += "<|im_start|>" + m.first + "\n";
+            if (is_q3_think && m.first == "assistant" && m.second.find("<think>") == std::string::npos && m.second.find("</think>") == std::string::npos) {
+                s += "<think>\n\n</think>\n\n";
+            }
+            s += m.second + "<|im_end|>\n";
+        }
+        s += "<|im_start|>assistant\n";
+        if (is_q3_think) {
+            s += enable_think ? "<think>\n" : "<think>\n\n</think>\n\n";
+        }
+        return s;
+    }
+    if (tok.token_to_id("[gMASK]") >= 0 && tok.token_to_id("<|user|>") >= 0) {
+        std::string s = "[gMASK]<sop>";
+        for (const auto& m : msgs) {
+            s += "<|" + m.first + "|>\n" + m.second;
+        }
+        s += "<|assistant|>\n";
+        if (C.supports_thinking && !enable_think && tok.token_to_id("<think>") >= 0) {
+            s += "<think></think>";
+        }
+        return s;
+    }
+    if (tok.token_to_id("<|turn>") >= 0) {
+        std::string s = "<bos>";
+        for (const auto& m : msgs) {
+            std::string role = (m.first == "assistant") ? "model" : m.first;
+            s += "<|turn>" + role + "\n" + m.second + "<turn|>\n";
+        }
+        s += "<|turn>model\n";
+        s += enable_think ? "<|channel>thought\n" : "<|channel>thought\n<channel|>";
+        return s;
+    }
+    if (tok.token_to_id("[INST]") >= 0) {
+        std::string s = (tok.token_to_id("<s>") >= 0) ? "<s>" : "";
+        std::string sys_txt;
+        for (const auto& m : msgs) {
+            if (m.first == "system") { sys_txt = m.second; continue; }
+            if (m.first == "user") {
+                s += "[INST] ";
+                if (!sys_txt.empty()) { s += sys_txt + "\n\n"; sys_txt.clear(); }
+                s += m.second + " [/INST]";
+            } else if (m.first == "assistant") {
+                s += m.second + ((tok.token_to_id("</s>") >= 0) ? "</s>" : "");
+            }
+        }
+        return s;
+    }
+    if (tok.token_to_id("<|start|>") >= 0 && tok.token_to_id("<|message|>") >= 0 && tok.token_to_id("<|eot|>") >= 0) {
+        std::string s = (tok.token_to_id("<|begin_of_text|>") >= 0) ? "<|begin_of_text|>" : "";
+        std::string sys_extra;
+        size_t start_m = 0;
+        if (!msgs.empty() && (msgs[0].first == "system" || msgs[0].first == "developer")) {
+            sys_extra = msgs[0].second;
+            start_m = 1;
+        }
+        std::string sys_body = "You are an open source large language model trained by Meta Superintelligence Labs\n\n"
+                               "Knowledge cutoff: 2026-02-28.";
+        if (!sys_extra.empty()) sys_body += "\n\n" + sys_extra;
+        std::string sys_low = sys_extra;
+        for (char& ch : sys_low) if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
+        if (sys_low.find("reasoning strength:") == std::string::npos) {
+            sys_body += enable_think ? "\n\nReasoning strength: 32." : "\n\nReasoning strength: 8.";
+        }
+        if (sys_low.find("# valid recipients:") == std::string::npos) {
+            sys_body += "\n\nUse the appropriate recipient for each message:\n\n"
+                        "- \"self\": private reasoning and tool planning.\n"
+                        "- \"commentary\": user-visible intermediate updates while the assistant will continue working, including messages sent to the user before or between tool calls.\n"
+                        "- \"user\": messages that end the assistant turn, such as a completed response or clarification question that waits for the user's reply; do not use for pre-tool updates or partial responses.\n\n"
+                        "# Valid recipients: \"self\", \"commentary\", \"user\".";
+        }
+        s += "<|start|>system<|message|>" + sys_body + "<|eot|>";
+        for (size_t i = start_m; i < msgs.size(); ++i) {
+            const auto& m = msgs[i];
+            if (m.first == "assistant") {
+                s += "<|start|>assistant to=user<|message|>" + m.second + "<|eot|>";
+            } else {
+                s += "<|start|>" + m.first + "<|message|>" + m.second + "<|eot|>";
+            }
+        }
+        s += enable_think ? "<|start|>assistant to=self<|message|>" : "<|start|>assistant to=user<|message|>";
+        return s;
+    }
+    if (tok.token_to_id("<|start_header_id|>") >= 0) {
+        std::string s = "<|begin_of_text|>";
+        for (const auto& m : msgs) {
+            s += "<|start_header_id|>" + m.first + "<|end_header_id|>\n\n" + m.second + "<|eot_id|>";
+        }
+        s += "<|start_header_id|>assistant<|end_header_id|>\n\n";
+        return s;
+    }
+    std::string s;
+    for (const auto& m : msgs) s += m.first + ": " + m.second + "\n";
+    return s + "assistant:";
+}
+
+
+static std::string format_chat_suffix(const BpeTokenizer& tok, const ModelConfig& C,
+                                      const std::vector<std::pair<std::string, std::string>>& msgs,
+                                      size_t start_idx, bool enable_think = false) {
+    if (tok.token_to_id("<|im_start|>") >= 0) {
+        bool is_q3_think = (C.supports_thinking && tok.token_to_id("<think>") >= 0);
+        std::string s = "<|im_end|>\n";
+        for (size_t i = start_idx; i < msgs.size(); ++i) {
+            const auto& m = msgs[i];
+            s += "<|im_start|>" + m.first + "\n";
+            if (is_q3_think && m.first == "assistant" && m.second.find("<think>") == std::string::npos && m.second.find("</think>") == std::string::npos) {
+                s += "<think>\n\n</think>\n\n";
+            }
+            s += m.second + "<|im_end|>\n";
+        }
+        s += "<|im_start|>assistant\n";
+        if (is_q3_think) s += enable_think ? "<think>\n" : "<think>\n\n</think>\n\n";
+        return s;
+    }
+    if (tok.token_to_id("[gMASK]") >= 0 && tok.token_to_id("<|user|>") >= 0) {
+        std::string s;
+        for (size_t i = start_idx; i < msgs.size(); ++i) {
+            s += "<|" + msgs[i].first + "|>\n" + msgs[i].second;
+        }
+        s += "<|assistant|>\n";
+        if (C.supports_thinking && !enable_think && tok.token_to_id("<think>") >= 0) {
+            s += "<think></think>";
+        }
+        return s;
+    }
+    if (tok.token_to_id("<|turn>") >= 0) {
+        std::string s = "<turn|>\n";
+        for (size_t i = start_idx; i < msgs.size(); ++i) {
+            std::string role = (msgs[i].first == "assistant") ? "model" : msgs[i].first;
+            s += "<|turn>" + role + "\n" + msgs[i].second + "<turn|>\n";
+        }
+        s += "<|turn>model\n";
+        s += enable_think ? "<|channel>thought\n" : "<|channel>thought\n<channel|>";
+        return s;
+    }
+    if (tok.token_to_id("[INST]") >= 0) {
+        std::string s = (tok.token_to_id("</s>") >= 0) ? "</s>" : "";
+        for (size_t i = start_idx; i < msgs.size(); ++i) {
+            if (msgs[i].first == "user") s += "[INST] " + msgs[i].second + " [/INST]";
+            else if (msgs[i].first == "assistant") s += msgs[i].second + ((tok.token_to_id("</s>") >= 0) ? "</s>" : "");
+        }
+        return s;
+    }
+    if (tok.token_to_id("<|start|>") >= 0 && tok.token_to_id("<|message|>") >= 0 && tok.token_to_id("<|eot|>") >= 0) {
+        std::string s = "<|eot|>";
+        for (size_t i = start_idx; i < msgs.size(); ++i) {
+            if (msgs[i].first == "assistant")
+                s += "<|start|>assistant to=user<|message|>" + msgs[i].second + "<|eot|>";
+            else
+                s += "<|start|>" + msgs[i].first + "<|message|>" + msgs[i].second + "<|eot|>";
+        }
+        return s + (enable_think ? "<|start|>assistant to=self<|message|>" : "<|start|>assistant to=user<|message|>");
+    }
+    if (tok.token_to_id("<|start_header_id|>") >= 0) {
+        std::string s = "<|eot_id|>";
+        for (size_t i = start_idx; i < msgs.size(); ++i)
+            s += "<|start_header_id|>" + msgs[i].first + "<|end_header_id|>\n\n" + msgs[i].second + "<|eot_id|>";
+        return s + "<|start_header_id|>assistant<|end_header_id|>\n\n";
+    }
+    std::string s = "\n";
+    for (size_t i = start_idx; i < msgs.size(); ++i) s += msgs[i].first + ": " + msgs[i].second + "\n";
+    return s + "assistant:";
+}
+
+static std::string trim_ws(const std::string& x) {
+    size_t a = 0, b = x.size();
+    while (a < b && (x[a] == ' ' || x[a] == '\n' || x[a] == '\r' || x[a] == '\t')) ++a;
+    while (b > a && (x[b-1] == ' ' || x[b-1] == '\n' || x[b-1] == '\r' || x[b-1] == '\t')) --b;
+    return x.substr(a, b - a);
+}
+
+static std::string strip_think_block(const std::string& x) {
+    size_t p = x.find("</think>");
+    if (p != std::string::npos) return trim_ws(x.substr(p + 8));
+    return trim_ws(x);
+}
+
+static std::string format_chat(const BpeTokenizer& tok, const ModelConfig& C, const std::string& user_msg) {
+    return format_chat_msgs(tok, C, {{"user", user_msg}}, false);
+}
+
+
+} // namespace orochi
