@@ -266,6 +266,93 @@
   }
   .run-card { margin-top: 16px; }
 
+  .btn-star {
+    background: #1B1916;
+    color: #F6C453;
+    border: 2px solid #D99B26;
+    box-shadow: 0 4px 16px rgba(217, 155, 38, 0.22);
+    font-weight: 700;
+  }
+  .btn-star:hover {
+    background: #D99B26;
+    color: #1B1916;
+    transform: translateY(-1px);
+  }
+  .star-count {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 2px 7px;
+    border-radius: 2px;
+    background: rgba(246, 196, 83, 0.18);
+    color: #FFF4D2;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .btn-star:hover .star-count { background: rgba(27, 25, 22, 0.16); color: #1B1916; }
+
+  .star-banner {
+    margin: 22px 0 24px;
+    padding: 22px 24px;
+    background: #1B1916;
+    color: #F4EFE4;
+    border: 2px solid #D99B26;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+    box-shadow: 0 8px 28px rgba(27, 25, 22, 0.14);
+  }
+  .star-banner-left {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex: 1 1 380px;
+  }
+  .star-emblem {
+    font-size: 38px;
+    line-height: 1;
+    color: #F6C453;
+    flex-shrink: 0;
+  }
+  .star-banner h3 {
+    margin: 0 0 4px;
+    font-size: 19px;
+    color: #FFFFFF;
+    letter-spacing: -0.01em;
+  }
+  .star-banner p {
+    margin: 0;
+    font-size: 14px;
+    color: #D2CBBF;
+    line-height: 1.45;
+  }
+  .star-banner-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 24px;
+    background: #F6C453;
+    color: #1B1916;
+    font-weight: 800;
+    font-size: 15px;
+    border-radius: 3px;
+    white-space: nowrap;
+    transition: transform 0.12s ease, background 0.12s ease;
+  }
+  .star-banner-btn:hover {
+    background: #FFD46E;
+    transform: translateY(-1px);
+  }
+  .star-banner-btn .sc-pill {
+    padding: 2px 8px;
+    background: rgba(27, 25, 22, 0.15);
+    border-radius: 2px;
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+
   footer {
     border-top: 1px solid var(--rule);
     padding: 26px 0 38px;
@@ -320,8 +407,8 @@
       OROCHI is a single <strong>&lt;1 MB</strong> open-source Pure C++17 + Vulkan 1.2 inference engine for NVIDIA, AMD, and Intel GPUs. Point it directly at your existing quantized <strong><code>.gguf</code></strong> file (or Hugging Face <code>.safetensors</code>) — zero CUDA, zero Python, zero slowdown as context grows.
     </p>
     <div class="actions">
+      <a class="btn btn-star" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">★ Star on GitHub <span class="star-count" data-gh-stars>—</span></a>
       <a class="btn btn-primary" href="#install">Install in 30 Seconds</a>
-      <a class="btn btn-ghost" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">View Source on GitHub</a>
     </div>
     <div class="pillars">
       <div class="pillar">
@@ -400,6 +487,19 @@
       Grab the prebuilt binary (VirusTotal clean, SHA-256 verified) or build straight from C++17 source in 10 seconds. Always free for indie devs, researchers, and open-source under <strong>AGPL-3.0</strong>.
     </p>
 
+    <div class="star-banner">
+      <div class="star-banner-left">
+        <div class="star-emblem" aria-hidden="true">★</div>
+        <div>
+          <h3>Taking OROCHI for a spin? Drop a ★ Star on GitHub first.</h3>
+          <p>Months of raw C++17 &amp; Vulkan shader engineering — open-source and free for indie devs. A 1-second GitHub Star directly fuels new models, kernels, and Windows/Linux releases.</p>
+        </div>
+      </div>
+      <a class="star-banner-btn" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">
+        ★ Star on GitHub <span class="sc-pill" data-gh-stars>—</span>
+      </a>
+    </div>
+
     <div class="install-grid">
       <div class="code-card">
         <div class="code-head">
@@ -464,6 +564,14 @@ function copyText(btn, txt) {
     setTimeout(function() { btn.textContent = prev; }, 1400);
   });
 }
+fetch('https://api.github.com/repos/1picassoai/orochi')
+  .then(function(r) { return r.ok ? r.json() : null; })
+  .then(function(d) {
+    if (!d || typeof d.stargazers_count !== 'number') return;
+    document.querySelectorAll('[data-gh-stars]').forEach(function(el) {
+      el.textContent = String(d.stargazers_count);
+    });
+  }).catch(function() {});
 </script>
 <script src="./orochi-telemetry.js" defer></script>
 </body>
