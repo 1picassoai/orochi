@@ -279,6 +279,36 @@
     transition: opacity 0.12s ease;
   }
   .copy-btn-primary:hover { opacity: 0.88; }
+  .l-cmd-actions { display: flex; gap: 7px; align-items: center; }
+  .l-foot {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+  .l-submit-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 5px 12px;
+    border: 1px solid var(--vermilion);
+    color: var(--vermilion);
+    background: transparent;
+    border-radius: 3px;
+    text-decoration: none;
+    transition: all 0.12s ease;
+  }
+  .l-submit-btn:hover { background: var(--vermilion); color: #fff; }
   .launcher-card pre {
     overflow-x: auto;
     white-space: pre;
@@ -578,11 +608,18 @@
       <div class="code-card" style="margin:0;">
         <div class="code-head">
           <span id="l-cmd-label">Paste into Windows PowerShell — Installs OROCHI, downloads GGUF &amp; launches :8080</span>
-          <button class="copy-btn-primary" type="button" onclick="copyText(this, document.getElementById('l-cmd').textContent)">Copy Command</button>
+          <div class="l-cmd-actions">
+            <button class="copy-btn" type="button" id="l-mode-btn">cURL Test</button>
+            <button class="copy-btn-primary" type="button" onclick="copyText(this, document.getElementById('l-cmd').textContent)">Copy Command</button>
+          </div>
         </div>
         <pre id="l-cmd"></pre>
       </div>
       <div class="l-note" id="l-note"></div>
+      <div class="l-foot">
+        <span>Verified this setup on your GPU (NVIDIA, AMD, or Intel)?</span>
+        <a class="l-submit-btn" id="l-submit" href="https://github.com/1picassoai/orochi/issues/new" target="_blank" rel="noopener">⇧ Submit Benchmark</a>
+      </div>
     </div>
 
     <div class="pillars">
@@ -776,7 +813,7 @@ function copyText(btn, txt) {
   });
 }
 (function() {
-  var st = { gpu: '8gb', model: 'muse', os: 'win', ctx: '262144' };
+  var st = { gpu: '8gb', model: 'muse', os: 'win', ctx: '262144', showCurl: false };
   var data = {
     muse: {
       file: './Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf',
@@ -878,13 +915,38 @@ function copyText(btn, txt) {
       lines.push('# ' + (m.dlUrl ? '3' : '2') + '. Launch OROCHI on :8080 (connect via SSH port-forward or Cloudflare Tunnel)');
       lines.push('VK_ICD_FILENAMES=/tmp/nvidia_egl_icd.json orochi run ' + m.file + ' --ctx ' + st.ctx + ' --port 8080');
     }
+    if (st.showCurl) {
+      title = 'Quick OpenAI-Compatible API Test (once OROCHI is running on :8080)';
+      lines = [
+        'curl http://127.0.0.1:8080/v1/chat/completions \\',
+        '  -H "Content-Type: application/json" \\',
+        '  -d \'{"model":"orochi","messages":[{"role":"user","content":"Write a thread-safe LRU cache in C++17"}],"max_tokens":512,"temperature":0.4}\''
+      ];
+    }
     document.getElementById('l-cmd-label').textContent = title;
     document.getElementById('l-cmd').textContent = lines.join('\n');
+    document.getElementById('l-mode-btn').textContent = st.showCurl ? '← Launch Command' : 'cURL Test';
     document.getElementById('l-note').innerHTML =
       'Runs locally on your own Windows/Linux GPU <strong>or</strong> on any $0.12/hr Vast.ai / cloud GPU. Model: ' +
       '<a href="' + m.repoUrl + '" target="_blank" rel="noopener">' + m.repoLabel + '</a> ' +
       '· Once running, open <code>http://127.0.0.1:8080</code> or connect Cline, Cursor, Aider &amp; Open WebUI to <code>http://127.0.0.1:8080/v1</code>.';
+    var issueTitle = '[Hardware Verified] ' + m.repoLabel.split(' ')[0] + ' on ' + st.gpu.toUpperCase() + ' (' + st.os + ')';
+    var issueBody = '### Hardware Verification Report (OROCHI v0.2.3)\n'
+      + '- **GPU:** (e.g. RTX 4060 8 GB / RX 7800 XT 16 GB / Intel Arc)\n'
+      + '- **System RAM:** (e.g. 32 GB)\n'
+      + '- **OS:** ' + st.os + '\n'
+      + '- **Model:** `' + m.file + '`\n'
+      + '- **Context (`--ctx`):** `' + st.ctx + '`\n'
+      + '- **Measured Speed (`tok/s`):** \n'
+      + '- **Active VRAM (`orochi probe` / live banner):** \n\n'
+      + '*(Paste any notes or `orochi probe` output below — thanks for helping verify OROCHI on more GPUs!)*';
+    document.getElementById('l-submit').href =
+      'https://github.com/1picassoai/orochi/issues/new?title=' + encodeURIComponent(issueTitle) + '&body=' + encodeURIComponent(issueBody);
   }
+  document.getElementById('l-mode-btn').addEventListener('click', function() {
+    st.showCurl = !st.showCurl;
+    render();
+  });
   document.querySelectorAll('.l-pills').forEach(function(group) {
     var k = group.getAttribute('data-group');
     group.querySelectorAll('.l-pill').forEach(function(btn) {
