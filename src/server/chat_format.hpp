@@ -122,7 +122,7 @@ static std::string format_chat_msgs(const BpeTokenizer& tok, const ModelConfig& 
         std::string sys_low = sys_extra;
         for (char& ch : sys_low) if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
         if (sys_low.find("reasoning strength:") == std::string::npos) {
-            sys_body += enable_think ? "\n\nReasoning strength: 32." : "\n\nReasoning strength: 8.";
+            sys_body += "\n\nReasoning strength: 8.";
         }
         if (sys_low.find("# valid recipients:") == std::string::npos) {
             sys_body += "\n\nUse the appropriate recipient for each message:\n\n"

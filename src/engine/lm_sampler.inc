@@ -4,8 +4,8 @@
         int H = C.hidden_size, V = C.vocab_size;
         const float* sc_buf = precomputed_scores;
         if (!sc_buf) {
-            int max_c = std::min(H, in_spec_draft ? 384 : ((V > 200000) ? 1024 : 640));
-            int min_c = std::min(max_c, in_spec_draft ? std::min(lm_c_act, 256) : ((V > 200000) ? 512 : lm_c_act));
+            int max_c = std::min(H, in_spec_draft ? 384 : ((V > 200000) ? ((H > 5120) ? 1536 : 1024) : 640));
+            int min_c = std::min(max_c, in_spec_draft ? std::min(lm_c_act, 256) : ((V > 200000) ? ((H > 5120) ? 768 : 512) : lm_c_act));
             struct Chan { float ax; int idx; };
             std::vector<Chan> ch(H);
             double tot_e = 1e-12;

@@ -1315,6 +1315,11 @@
         tl_out.assign(pool.n_threads, std::vector<float>(H, 0.0f));
         tl_rank.assign(pool.n_threads, std::vector<std::pair<float, int>>((I + pool.n_threads) / pool.n_threads + 64));
         tl_idx.assign(pool.n_threads, std::vector<int>((I + pool.n_threads) / pool.n_threads + 64));
+        // When Dual-Brain cold CPU MLP slab is compact (e.g. Muse-Glimmer-1.5-30B: ~4.6 GiB RAM on 8 GB GPU),
+        // default to 100% exact MLP neurons (0% pruning -> zero quality drift at ~15-16 tok/s!).
+        if (!C.is_moe && dual_brain_active && model.cpu_slab.size() <= 6000ULL * 1024ULL * 1024ULL) {
+            dense_cold_k = I;
+        }
         if (const char* ck = std::getenv("OROCHI_COLD_K")) dense_cold_k = std::max(0, std::atoi(ck));
         if (const char* s2c = std::getenv("OROCHI_S2_CAND")) s2_cand_k = std::max(0, std::atoi(s2c));
         if (const char* pk = std::getenv("OROCHI_PREFILL_K")) dense_prefill_k = std::max(0, std::atoi(pk));
