@@ -1324,6 +1324,8 @@
         if (const char* sm = std::getenv("OROCHI_S3_MODE")) cold_s3_mode = std::atoi(sm);
         if (const char* gc = std::getenv("OROCHI_GATE_CACT")) gate_c_act = std::max(32, std::atoi(gc));
         if (const char* lc = std::getenv("OROCHI_LM_CACT")) lm_c_act = std::max(32, std::atoi(lc));
+        if (C.default_top_k > 0) samp_top_k = C.default_top_k;
+        if (C.default_top_p > 0.0f) samp_top_p = C.default_top_p;
         if (const char* rp = std::getenv("OROCHI_REP_PEN")) samp_rep_pen = (float)std::atof(rp);
         if (const char* pp = std::getenv("OROCHI_PRES_PEN")) samp_pres_pen = (float)std::atof(pp);
         if (const char* mp = std::getenv("OROCHI_MIN_P")) samp_min_p = (float)std::atof(mp);

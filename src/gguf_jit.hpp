@@ -756,6 +756,9 @@ static bool build_config_from_gguf(const GgufIndex& idx, ModelConfig& C) {
     }
     C.final_logit_softcapping = (float)idx.get_f(ap + "final_logit_softcapping", 0.0);
     C.logit_scale             = (float)idx.get_f(ap + "logit_scale", 1.0);
+    C.default_temp            = (float)idx.get_f("general.sampling.temp", 0.0);
+    C.default_top_p           = (float)idx.get_f("general.sampling.top_p", 0.0);
+    C.default_top_k           = (int)idx.get_i("general.sampling.top_k", 0);
 
     // MoE auto-detection directly from GGUF metadata + tensors
     C.num_experts         = (int)idx.get_i(ap + "expert_count", 0);

@@ -148,37 +148,37 @@
                 }
             }
             // Strict Periodic Runaway Loop Guard ONLY:
-            // ONLY fires when the EXACT same >=16-token span repeats >=4 times BACK-TO-BACK with identical period (<=48 tok)!
-            // 0% chance of touching normal Rust code (checked_add, SchedulerErrorCode, #[test] functions are NEVER periodic)!
-            if (n_rec >= 80) {
-                for (int P = 12; P <= 48; ++P) {
-                    if ((size_t)(4 * P) > n_rec) break;
+            // ONLY fires when the EXACT same 12..128-token span repeats >=3 times BACK-TO-BACK with identical period!
+            if (n_rec >= 40) {
+                for (int P = 12; P <= 128; ++P) {
+                    if ((size_t)(3 * P) > n_rec) break;
                     int eq = 0;
                     for (int k = 0; k < P; ++k) {
                         int t0 = recent_toks[n_rec - 1 - k];
                         if (recent_toks[n_rec - 1 - k - P] == t0 && recent_toks[n_rec - 1 - k - 2 * P] == t0) eq++;
                     }
-                    // Allow up to 2 differing tokens per period (e.g. incrementing digits _calc1/_calc2/_calc3/_calc4!)
-                    if (eq >= P - 2) {
+                    // Allow up to ~4% differing tokens per period (e.g. incrementing digits/timestamps!)
+                    int tol = std::max(2, P / 24);
+                    if (eq >= P - tol) {
                         int ban_t = recent_toks[n_rec - P];
                         for (size_t i = 0; i < top.size(); ++i) {
-                            if (top[i].second == ban_t) { exact_sc[i] -= 40.0f; break; }
+                            if (top[i].second == ban_t) { exact_sc[i] -= 45.0f; break; }
                         }
                         break;
                     }
                 }
             }
-            // Code-Safe Global Verbatim Loop Guard (window 768, span >=96 tokens — logit nudge only, NEVER hard-kills mid-line!)
-            if (n_rec >= 100) {
+            // Code-Safe Global Verbatim Loop Guard (window 768, span >=48 tokens — closes 49..95 token blind spot!)
+            if (n_rec >= 64) {
                 size_t lws = (n_rec > 768) ? (n_rec - 768) : 0;
                 int last_t = recent_toks[n_rec - 1];
                 int mpos96[32]; int n_mp96 = 0;
-                for (size_t q = lws + 95; q + 1 < n_rec; ++q) {
+                for (size_t q = lws + 47; q + 1 < n_rec; ++q) {
                     if (recent_toks[q] != last_t) continue;
                     int ml = 1;
-                    while (ml < 96 && q >= (size_t)ml && n_rec > (size_t)ml &&
+                    while (ml < 48 && q >= (size_t)ml && n_rec > (size_t)ml &&
                            recent_toks[q - ml] == recent_toks[n_rec - 1 - ml]) ++ml;
-                    if (ml >= 96 && n_mp96 < 32) mpos96[n_mp96++] = (int)q;
+                    if (ml >= 48 && n_mp96 < 32) mpos96[n_mp96++] = (int)q;
                 }
                 if (n_mp96 > 0) {
                     for (size_t i = 0; i < top.size(); ++i) {
