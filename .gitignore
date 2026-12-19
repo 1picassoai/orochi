@@ -1,24 +1,24 @@
-# STRICT IP PROTECTION — NEVER COMMIT PRIVATE CORE SOURCE OR WEIGHTS!
-*.cu
-*.cuh
-*.cpp
-*.cc
-*.c
-*.h
-*.hpp
+# Build artifacts & compiled binaries
+build/
 *.o
 *.so
 *.dylib
 *.dll
+*.exe
+*.spv
 *.ptx
 *.cubin
+
+# Local model weights & JIT caches
+*.gguf
+*.safetensors
 *.slab
 *.host_slab
+*.cache
+*.oro
 *.bin
-*.safetensors
 *.pt
 *.pth
-build_*.py
 
 # Python & OS noise
 __pycache__/
@@ -28,4 +28,3 @@ venv/
 .DS_Store
 *.log
 .env
-build/
