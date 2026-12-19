@@ -1,0 +1,110 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Unified-Buffer Pure Vulkan 1.2 Fused Gated DeltaNet Recurrence (Qwen3.5-35B-A3B & 27B)
+// Computes `a = in_a . xn`, `b = in_b . xn`, `g = exp(-exp(A_log)*softplus(a+dt_bias))`, `beta = sigmoid(b)`
+// right inside the same dispatch, updates S[lin_idx, hv, 128, 128], and applies Gated RMSNorm!
+// Dispatch: (n_v_heads, 1, 1) x 128 threads
+layout(local_size_x = 128) in;
+
+layout(std430, binding = 0) buffer          StateBuf { float S[]; };       // [n_lin * n_v * 128 * 128]
+layout(std430, binding = 1) readonly buffer QKVAct   { float qkv[]; };     // [q(n_k*128), k(n_k*128), v(n_v*128)]
+layout(std430, binding = 2) readonly buffer ZBuf     { float Z[]; };       // [n_v * 128]
+layout(std430, binding = 3) readonly buffer XNorm    { float xn[]; };      // [H]
+layout(std430, binding = 4) readonly buffer Misc     { float misc[]; };    // A_log, dt_bias, norm, in_a, in_b
+layout(std430, binding = 5) writeonly buffer OutBuf  { float Out[]; };     // [n_v * 128]
+
+layout(push_constant) uniform PC {
+    uint lin_idx;
+    uint n_k_heads;
+    uint n_v_heads;
+    uint H;
+    uint alog_off;
+    uint dtb_off;
+    uint norm_off;
+    uint ina_off;
+    uint inb_off;
+    float rms_eps;
+    float q_scale;
+} pc;
+
+shared float s_k[128];
+shared float s_q[128];
+shared float s_red[4];
+
+float wg_sum_128(float v) {
+    float sg = subgroupAdd(v);
+    if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
+    barrier();
+    float tot = s_red[0] + s_red[1] + s_red[2] + s_red[3];
+    barrier();
+    return tot;
+}
+
+void main() {
+    uint hv = gl_WorkGroupID.x;
+    uint d  = gl_LocalInvocationID.x;
+    if (hv >= pc.n_v_heads) return;
+
+    uint nk = pc.n_k_heads & 0x7FFFFFFFu;
+    bool tiled_v = (pc.n_k_heads & 0x80000000u) != 0u;
+    uint gqa = pc.n_v_heads / nk;
+    uint hk  = tiled_v ? (hv % nk) : (hv / gqa);
+    uint k_base = nk * 128u;
+    uint v_base = k_base * 2u;
+
+    // 1. Compute scalar a[hv] = dot(in_a[hv], xn) and b[hv] = dot(in_b[hv], xn) cooperatively!
+    float pa = 0.0, pb = 0.0;
+    uint a_row = pc.ina_off + hv * pc.H;
+    uint b_row = pc.inb_off + hv * pc.H;
+    for (uint i = d; i < pc.H; i += 128u) {
+        float xv = xn[i];
+        pa = fma(misc[a_row + i], xv, pa);
+        pb = fma(misc[b_row + i], xv, pb);
+    }
+    float a_val = wg_sum_128(pa);
+    float b_val = wg_sum_128(pb);
+
+    float alog = misc[pc.alog_off + hv];
+    float dtb  = misc[pc.dtb_off  + hv];
+    float x_sp = a_val + dtb;
+    // Numerically stable softplus(x) = x > 20 ? x : log(1 + exp(x))
+    float sp   = (x_sp > 20.0) ? x_sp : log(1.0 + exp(x_sp));
+    float decay = exp(-exp(alog) * sp);
+    float beta  = 1.0 / (1.0 + exp(-b_val));
+
+    // 2. Load & L2-normalize Q[hk] and K[hk]
+    float qv = qkv[hk * 128u + d];
+    float kv = qkv[k_base + hk * 128u + d];
+    float q_norm2 = wg_sum_128(qv * qv);
+    float k_norm2 = wg_sum_128(kv * kv);
+    s_q[d] = qv * inversesqrt(q_norm2 + 1e-12) * pc.q_scale;
+    s_k[d] = kv * inversesqrt(k_norm2 + 1e-12);
+    barrier();
+
+    float v_d = qkv[v_base + hv * 128u + d];
+    uint base = (pc.lin_idx * pc.n_v_heads + hv) * 16384u + d;
+
+    // 3. Decay + v_pred (read-only pass; avoids 151 MB dirty writeback -> stays clean in L2!)
+    float v_pred = 0.0;
+    for (uint r = 0u; r < 128u; ++r) {
+        float sv = S[base + r * 128u] * decay;
+        v_pred = fma(sv, s_k[r], v_pred);
+    }
+
+    // 4. Fused decay + delta update + query (single writeback!)
+    float delta = beta * (v_d - v_pred);
+    float out_d = 0.0;
+    for (uint r = 0u; r < 128u; ++r) {
+        float sn = fma(s_k[r], delta, S[base + r * 128u] * decay);
+        S[base + r * 128u] = sn;
+        out_d = fma(sn, s_q[r], out_d);
+    }
+
+    // 5. Gated RMSNorm (direct * norm_w in Qwen3.5!)
+    float o_ss = wg_sum_128(out_d * out_d);
+    float inv_rms = inversesqrt(o_ss / 128.0 + pc.rms_eps);
+    float zv = Z[hv * 128u + d];
+    float silu_z = zv / (1.0 + exp(-zv));
+    Out[hv * 128u + d] = (out_d * inv_rms * misc[pc.norm_off + d]) * silu_z;
+}

@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
-# OROCHI v0.2.1 — 1-Line Linux x86_64 Installer (Pure C++17 + Vulkan 1.2 · 0% CUDA · 0% Python · 0% PyTorch)
+# OROCHI v0.2.2 — 1-Line Linux x86_64 Installer (Open Source C++17 + Vulkan 1.2 · 0% CUDA · 0% Python)
 set -eu
 
-VER="v0.2.1"
+VER="v0.2.2"
 BIN_DIR="${OROCHI_BIN_DIR:-$HOME/.local/bin}"
 URL="https://github.com/1picassoai/orochi/releases/download/${VER}/orochi-${VER}-linux-x86_64.tar.gz"
 
@@ -22,8 +22,8 @@ echo "=================================================================="
 echo " 1) Probe your GPU VRAM & real memory bandwidth (0.2s, 0% CUDA):"
 echo "    ${BIN_DIR}/orochi probe"
 echo ""
-echo " 2) Run any standard Hugging Face or local model (Dense or MoE):"
-echo "    ${BIN_DIR}/orochi run Qwen/Qwen3.5-35B-A3B --port 8080"
+echo " 2) Run your existing local .gguf (or any Hugging Face safetensors repo):"
+echo "    ${BIN_DIR}/orochi run ./Qwen3.5-35B-A3B-Q4_K_M.gguf --ctx 262144 --port 8080"
 echo "    (Web UI + OpenAI API live on http://127.0.0.1:8080)"
 echo ""
 echo " Tip: Add ${BIN_DIR} to your PATH if 'orochi' is not found."

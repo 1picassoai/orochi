@@ -1,0 +1,153 @@
+#version 450
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+// OROCHI Pure Vulkan 1.2 — 1-Pass B=16 Batched 2-bit Asymmetric OLS Lloyd-Max GEMM (2.25 bpw, g128 step+zero)
+// Reads 2-bit weight slab ONCE for up to 16 tokens (16x less VRAM bandwidth during prefill vs GEMV loop!).
+// 4 rows/warp x 4 warps/WG = 16 rows/WG, 16 KB SMEM (0 bank conflicts, 3 WGs/SM).
+// Dispatch: ((M + 15) / 16, (B + 15) / 16, 1) x (32, 4, 1)
+layout(local_size_x = 32, local_size_y = 4) in;
+
+layout(std430, binding = 0) readonly buffer SlabU4  { uvec4 w_u4[]; };
+layout(std430, binding = 1) readonly buffer SlabSZ  { uint  w_sz[]; };
+layout(std430, binding = 2) readonly buffer InX     { vec4  x_v4[]; };
+layout(std430, binding = 3) buffer          OutY    { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint q_off_u4;   // byte_offset_qs / 16
+    uint s_off_u32;  // byte_offset_sz / 4 (1 uint32 = fp16 step + fp16 zero per 128 weights)
+    uint x_str_v4;   // per-token input stride in vec4 (float_stride / 4)
+    uint y_str_f32;  // per-token output stride in floats
+    uint M;
+    uint K;          // multiple of 128
+    uint B;          // total tokens
+    uint add_mode;   // 0 = store, 1 = add
+    float scale_out;
+} pc;
+
+// 16 tokens x 8 vec4-slots x 8 sub_k lanes = 1024 vec4 = 16 KB SMEM
+shared vec4 sh_x[16][8][8];
+
+void unpack16_s2(uint w, float step_v, float zero_v, out vec4 w0, out vec4 w1, out vec4 w2, out vec4 w3) {
+    const uint MAGIC = 0x64006400u;
+    const vec2 BIAS  = vec2(1024.0);
+    vec2 sv = vec2(step_v);
+    vec2 zv = vec2(zero_v);
+    w0.xy = fma(unpackHalf2x16(( w         & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w0.zw = fma(unpackHalf2x16(((w >>  2u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w1.xy = fma(unpackHalf2x16(((w >>  4u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w1.zw = fma(unpackHalf2x16(((w >>  6u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w2.xy = fma(unpackHalf2x16(((w >>  8u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w2.zw = fma(unpackHalf2x16(((w >> 10u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w3.xy = fma(unpackHalf2x16(((w >> 12u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w3.zw = fma(unpackHalf2x16(((w >> 14u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+}
+
+void main() {
+    uint lane  = gl_LocalInvocationID.x; // 0..31
+    uint wid   = gl_LocalInvocationID.y; // 0..3
+    uint sub_r = lane >> 3u;             // 0..3
+    uint sub_k = lane & 7u;              // 0..7
+    uint row   = gl_WorkGroupID.x * 16u + wid * 4u + sub_r;
+    uint b0    = gl_WorkGroupID.y * 16u;
+    if (b0 >= pc.B) return;
+    uint nb    = min(16u, pc.B - b0);
+    bool active_r = (row < pc.M);
+
+    uint num_u4 = pc.K >> 6; // K / 64 (each uvec4 = 64 2-bit weights = 16 vec4 of x)
+    uint num_v4 = pc.K >> 2;
+    uint num_sz = pc.K >> 7; // K / 128
+    uint qb     = pc.q_off_u4  + row * num_u4;
+    uint sb     = pc.s_off_u32 + row * num_sz;
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    float a4 = 0.0, a5 = 0.0, a6 = 0.0, a7 = 0.0;
+    float a8 = 0.0, a9 = 0.0, a10 = 0.0, a11 = 0.0;
+    float a12 = 0.0, a13 = 0.0, a14 = 0.0, a15 = 0.0;
+
+    uint k0_ld = lane >> 3u;         // 0..3 (which sub_k in 0..7)
+    uint s0_ld = lane & 7u;          // 0..7 (which vec4 slot within half)
+    uint k1_ld = (lane + 32u) >> 3u; // 4..7
+
+    for (uint g0 = 0u; g0 < num_u4; g0 += 8u) {
+        // Load weight uvec4 + scale/zero ONCE for all 16 tokens across both halves!
+        uint g = g0 + sub_k;
+        uvec4 q = uvec4(0u);
+        vec2 sz = vec2(0.0);
+        if (active_r && g < num_u4) {
+            q  = w_u4[qb + g];
+            sz = unpackHalf2x16(w_sz[sb + (g >> 1u)]);
+        }
+
+        // Half 0 (q.x, q.y -> vec4 offsets 0..7 within each uvec4)
+        // Half 1 (q.z, q.w -> vec4 offsets 8..15 within each uvec4)
+        for (uint half_i = 0u; half_i < 2u; ++half_i) {
+            uint v0_off = (g0 << 4u) + (k0_ld << 4u) + (half_i << 3u) + s0_ld;
+            uint v1_off = (g0 << 4u) + (k1_ld << 4u) + (half_i << 3u) + s0_ld;
+            bool ok0 = (v0_off < num_v4);
+            bool ok1 = (v1_off < num_v4);
+            for (uint t_step = 0u; t_step < 16u; t_step += 4u) {
+                uint ti = wid + t_step;
+                if (ti < nb) {
+                    uint tb = (b0 + ti) * pc.x_str_v4;
+                    sh_x[ti][s0_ld][k0_ld] = ok0 ? x_v4[tb + v0_off] : vec4(0.0);
+                    sh_x[ti][s0_ld][k1_ld] = ok1 ? x_v4[tb + v1_off] : vec4(0.0);
+                } else {
+                    sh_x[ti][s0_ld][k0_ld] = vec4(0.0);
+                    sh_x[ti][s0_ld][k1_ld] = vec4(0.0);
+                }
+            }
+            barrier();
+
+            if (active_r && g < num_u4) {
+                uint wA = (half_i == 0u) ? q.x : q.z;
+                uint wB = (half_i == 0u) ? q.y : q.w;
+                vec4 w0, w1, w2, w3;
+
+                #define DOT16_S2(W, S0, S1, S2, S3) \
+                    unpack16_s2(W, sz.x, sz.y, w0, w1, w2, w3); \
+                    a0  += dot(w0, sh_x[ 0][S0][sub_k]) + dot(w1, sh_x[ 0][S1][sub_k]) + dot(w2, sh_x[ 0][S2][sub_k]) + dot(w3, sh_x[ 0][S3][sub_k]); \
+                    a1  += dot(w0, sh_x[ 1][S0][sub_k]) + dot(w1, sh_x[ 1][S1][sub_k]) + dot(w2, sh_x[ 1][S2][sub_k]) + dot(w3, sh_x[ 1][S3][sub_k]); \
+                    a2  += dot(w0, sh_x[ 2][S0][sub_k]) + dot(w1, sh_x[ 2][S1][sub_k]) + dot(w2, sh_x[ 2][S2][sub_k]) + dot(w3, sh_x[ 2][S3][sub_k]); \
+                    a3  += dot(w0, sh_x[ 3][S0][sub_k]) + dot(w1, sh_x[ 3][S1][sub_k]) + dot(w2, sh_x[ 3][S2][sub_k]) + dot(w3, sh_x[ 3][S3][sub_k]); \
+                    a4  += dot(w0, sh_x[ 4][S0][sub_k]) + dot(w1, sh_x[ 4][S1][sub_k]) + dot(w2, sh_x[ 4][S2][sub_k]) + dot(w3, sh_x[ 4][S3][sub_k]); \
+                    a5  += dot(w0, sh_x[ 5][S0][sub_k]) + dot(w1, sh_x[ 5][S1][sub_k]) + dot(w2, sh_x[ 5][S2][sub_k]) + dot(w3, sh_x[ 5][S3][sub_k]); \
+                    a6  += dot(w0, sh_x[ 6][S0][sub_k]) + dot(w1, sh_x[ 6][S1][sub_k]) + dot(w2, sh_x[ 6][S2][sub_k]) + dot(w3, sh_x[ 6][S3][sub_k]); \
+                    a7  += dot(w0, sh_x[ 7][S0][sub_k]) + dot(w1, sh_x[ 7][S1][sub_k]) + dot(w2, sh_x[ 7][S2][sub_k]) + dot(w3, sh_x[ 7][S3][sub_k]); \
+                    a8  += dot(w0, sh_x[ 8][S0][sub_k]) + dot(w1, sh_x[ 8][S1][sub_k]) + dot(w2, sh_x[ 8][S2][sub_k]) + dot(w3, sh_x[ 8][S3][sub_k]); \
+                    a9  += dot(w0, sh_x[ 9][S0][sub_k]) + dot(w1, sh_x[ 9][S1][sub_k]) + dot(w2, sh_x[ 9][S2][sub_k]) + dot(w3, sh_x[ 9][S3][sub_k]); \
+                    a10 += dot(w0, sh_x[10][S0][sub_k]) + dot(w1, sh_x[10][S1][sub_k]) + dot(w2, sh_x[10][S2][sub_k]) + dot(w3, sh_x[10][S3][sub_k]); \
+                    a11 += dot(w0, sh_x[11][S0][sub_k]) + dot(w1, sh_x[11][S1][sub_k]) + dot(w2, sh_x[11][S2][sub_k]) + dot(w3, sh_x[11][S3][sub_k]); \
+                    a12 += dot(w0, sh_x[12][S0][sub_k]) + dot(w1, sh_x[12][S1][sub_k]) + dot(w2, sh_x[12][S2][sub_k]) + dot(w3, sh_x[12][S3][sub_k]); \
+                    a13 += dot(w0, sh_x[13][S0][sub_k]) + dot(w1, sh_x[13][S1][sub_k]) + dot(w2, sh_x[13][S2][sub_k]) + dot(w3, sh_x[13][S3][sub_k]); \
+                    a14 += dot(w0, sh_x[14][S0][sub_k]) + dot(w1, sh_x[14][S1][sub_k]) + dot(w2, sh_x[14][S2][sub_k]) + dot(w3, sh_x[14][S3][sub_k]); \
+                    a15 += dot(w0, sh_x[15][S0][sub_k]) + dot(w1, sh_x[15][S1][sub_k]) + dot(w2, sh_x[15][S2][sub_k]) + dot(w3, sh_x[15][S3][sub_k]);
+
+                DOT16_S2(wA, 0, 1, 2, 3)
+                DOT16_S2(wB, 4, 5, 6, 7)
+                #undef DOT16_S2
+            }
+            barrier();
+        }
+    }
+
+    if (!active_r) return;
+
+    #define REDUCE_STORE(ACC, IDX) \
+        if (IDX < nb) { \
+            float v = ACC; \
+            v += subgroupShuffleXor(v, 4u); \
+            v += subgroupShuffleXor(v, 2u); \
+            v += subgroupShuffleXor(v, 1u); \
+            if (sub_k == 0u) { \
+                uint yo = (b0 + IDX) * pc.y_str_f32 + row; \
+                float res = v * pc.scale_out; \
+                if (pc.add_mode != 0u) y_out[yo] += res; else y_out[yo] = res; \
+            } \
+        }
+
+    REDUCE_STORE(a0,  0u)  REDUCE_STORE(a1,  1u)  REDUCE_STORE(a2,  2u)  REDUCE_STORE(a3,  3u)
+    REDUCE_STORE(a4,  4u)  REDUCE_STORE(a5,  5u)  REDUCE_STORE(a6,  6u)  REDUCE_STORE(a7,  7u)
+    REDUCE_STORE(a8,  8u)  REDUCE_STORE(a9,  9u)  REDUCE_STORE(a10, 10u) REDUCE_STORE(a11, 11u)
+    REDUCE_STORE(a12, 12u) REDUCE_STORE(a13, 13u) REDUCE_STORE(a14, 14u) REDUCE_STORE(a15, 15u)
+    #undef REDUCE_STORE
+}

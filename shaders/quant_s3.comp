@@ -1,0 +1,98 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+
+// Pure Vulkan 1.2 On-The-Fly GPU JIT Compressor: BF16 -> FWHT-32 + 3-bit Lloyd-Max S3 (3.125 bpw, 14.6+ dB SNR!)
+// Uses 3-pass closed-form optimal scale (sc = sum(w*q)/sum(q*q)) + subgroupBallot bit-plane packing!
+// 1 workgroup (128 threads = 4 subgroups of 32) = 1 group of 128 weights -> 12 uint32 (48B) + 1 FP16 scale!
+// Dispatch: (rows * (K / 128), 1, 1) x 128 threads
+layout(local_size_x = 128) in;
+
+layout(std430, binding = 0) readonly buffer InBF16 { uint bf16_u32[]; };
+layout(std430, binding = 1) writeonly buffer OutQ  { uint out_q[]; };   // 12 uint32 per 128 weights (3 per 32)
+layout(std430, binding = 2) writeonly buffer OutSc { uint out_sc[]; };  // 1 float32 scale per 128 weights (packed to FP16 on host)
+
+layout(push_constant) uniform PC {
+    uint total_groups;
+} pc;
+
+const float LM8[8] = float[8](-2.1519, -1.3439, -0.7560, -0.2451, 0.2451, 0.7560, 1.3439, 2.1519);
+
+shared float s_w[128];
+shared float s_red[4];
+
+float bf16_to_f32(uint h) { return uintBitsToFloat(h << 16u); }
+
+float wg_sum_128(float v) {
+    float sg = subgroupAdd(v);
+    if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
+    barrier();
+    float tot = s_red[0] + s_red[1] + s_red[2] + s_red[3];
+    barrier();
+    return tot;
+}
+
+uint quant_lm8(float x) {
+    if (x < 0.0) {
+        if (x < -1.04995) return (x < -1.74795) ? 0u : 1u;
+        return (x < -0.50055) ? 2u : 3u;
+    } else {
+        if (x < 1.04995) return (x < 0.50055) ? 4u : 5u;
+        return (x < 1.74795) ? 6u : 7u;
+    }
+}
+
+void main() {
+    uint grp = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    if (grp >= pc.total_groups) return;
+
+    // 1. Unpack 128 BF16 weights
+    uint word = bf16_u32[grp * 64u + (tid >> 1u)];
+    uint h16  = ((tid & 1u) == 0u) ? (word & 0xFFFFu) : (word >> 16u);
+    s_w[tid]  = bf16_to_f32(h16);
+    barrier();
+
+    // 2. In-place FWHT-32 on each of the 4 blocks of 32 weights
+    uint blk = tid & 96u;
+    uint loc = tid & 31u;
+    for (uint stride = 1u; stride < 32u; stride <<= 1u) {
+        uint partner = blk | (loc ^ stride);
+        float a = s_w[tid];
+        float b = s_w[partner];
+        barrier();
+        s_w[tid] = ((loc & stride) == 0u) ? (a + b) : (b - a);
+        barrier();
+    }
+    float w = s_w[tid] * 0.1767766953; // 1 / sqrt(32)
+
+    // 3. Initial RMS scale + 3 passes of closed-form optimal least-squares scale!
+    float sc = sqrt(wg_sum_128(w * w) * (1.0 / 128.0)) + 1e-12;
+    uint qi = 4u;
+    for (int it = 0; it < 3; ++it) {
+        qi = quant_lm8(w / sc);
+        float qv = LM8[qi];
+        float num = wg_sum_128(w * qv);
+        float den = wg_sum_128(qv * qv) + 1e-12;
+        sc = max(1e-12, num / den);
+    }
+    qi = quant_lm8(w / sc);
+    {
+        float qv = LM8[qi];
+        sc = max(1e-12, wg_sum_128(w * qv) / (wg_sum_128(qv * qv) + 1e-12));
+    }
+
+    // 4. Bit-plane pack 32 codes per subgroup into 3 uint32 words in 3 hardware instructions!
+    uint b0 = subgroupBallot((qi & 1u) != 0u).x;
+    uint b1 = subgroupBallot((qi & 2u) != 0u).x;
+    uint b2 = subgroupBallot((qi & 4u) != 0u).x;
+    if (gl_SubgroupInvocationID == 0u) {
+        uint o = grp * 12u + gl_SubgroupID * 3u;
+        out_q[o     ] = b0;
+        out_q[o + 1u] = b1;
+        out_q[o + 2u] = b2;
+    }
+    if (tid == 0u) {
+        out_sc[grp] = floatBitsToUint(sc);
+    }
+}

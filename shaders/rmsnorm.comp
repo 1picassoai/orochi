@@ -1,0 +1,38 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Model-Agnostic Pure Vulkan 1.2 RMSNorm (supports any hidden_size N, direct *w or (1+w))
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) readonly buffer InX  { float x[]; };
+layout(std430, binding = 1) readonly buffer Misc { float w[]; };
+layout(std430, binding = 2) writeonly buffer Out { float y[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_f32;
+    uint N;
+    float eps;
+    uint one_plus_w;
+} pc;
+
+shared float s_sg[8];
+
+void main() {
+    uint tid  = gl_LocalInvocationID.x;
+    uint base = gl_WorkGroupID.x * pc.N;
+    float ss = 0.0;
+    for (uint i = tid; i < pc.N; i += 256u) {
+        float v = x[base + i];
+        ss = fma(v, v, ss);
+    }
+    float sg = subgroupAdd(ss);
+    if (gl_SubgroupInvocationID == 0u) s_sg[gl_SubgroupID] = sg;
+    barrier();
+    float tot = 0.0;
+    for (uint i = 0u; i < 8u; ++i) tot += s_sg[i];
+    float inv = inversesqrt(tot / float(pc.N) + pc.eps);
+    for (uint i = tid; i < pc.N; i += 256u) {
+        float wt = w[pc.w_off_f32 + i];
+        y[base + i] = x[base + i] * inv * (pc.one_plus_w != 0u ? (1.0 + wt) : wt);
+    }
+}

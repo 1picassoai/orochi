@@ -1,0 +1,66 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// OROCHI Pure Vulkan 1.2 — 4-Neuron Register-Blocked IEEE-754 Sign-Flip 1-bit SimHash Router (0% CUDA)
+// Each 32-lane warp computes 4 cold neurons simultaneously, loading x_u4 ONCE into registers (4x fewer x loads + 4x ILP)!
+// Workgroup: local_size_x = 32 (1 warp), local_size_y = 4 (4 warps x 4 neurons = 16 neurons/WG!)
+// Dispatch: ((kc + 15) / 16, 1, 1)
+layout(local_size_x = 32, local_size_y = 4) in;
+
+layout(std430, binding = 0) readonly buffer BitsU4 { uvec4 bits_u4[]; };
+layout(std430, binding = 1) readonly buffer InXU4  { uvec4 x_u4[]; };
+layout(std430, binding = 2) writeonly buffer OutG  { float g_out[]; };
+
+layout(push_constant) uniform PC {
+    uint base_u4;   // layer offset in uvec4 units
+    uint kc;        // number of cold neurons
+    uint n_u4;      // H / 128 (40 for H=5120)
+    uint pad;
+} pc;
+
+void acc32_x4(uint w0, uint w1, uint w2, uint w3, uint xb,
+              inout vec4 s0, inout vec4 s1, inout vec4 s2, inout vec4 s3) {
+    for (uint k = 0u; k < 8u; ++k) {
+        uvec4 xv = x_u4[xb + k];
+        s0 += uintBitsToFloat(xv ^ uvec4((w0 << 31u) & 0x80000000u, (w0 << 30u) & 0x80000000u, (w0 << 29u) & 0x80000000u, (w0 << 28u) & 0x80000000u));
+        s1 += uintBitsToFloat(xv ^ uvec4((w1 << 31u) & 0x80000000u, (w1 << 30u) & 0x80000000u, (w1 << 29u) & 0x80000000u, (w1 << 28u) & 0x80000000u));
+        s2 += uintBitsToFloat(xv ^ uvec4((w2 << 31u) & 0x80000000u, (w2 << 30u) & 0x80000000u, (w2 << 29u) & 0x80000000u, (w2 << 28u) & 0x80000000u));
+        s3 += uintBitsToFloat(xv ^ uvec4((w3 << 31u) & 0x80000000u, (w3 << 30u) & 0x80000000u, (w3 << 29u) & 0x80000000u, (w3 << 28u) & 0x80000000u));
+        w0 >>= 4u; w1 >>= 4u; w2 >>= 4u; w3 >>= 4u;
+    }
+}
+
+void main() {
+    uint tx = gl_LocalInvocationID.x; // 0..31
+    uint ty = gl_LocalInvocationID.y; // 0..3
+    uint j0 = (gl_WorkGroupID.x * 4u + ty) * 4u;
+
+    vec4 s0 = vec4(0.0), s1 = vec4(0.0), s2 = vec4(0.0), s3 = vec4(0.0);
+    if (j0 + 3u < pc.kc) {
+        uint r0 = pc.base_u4 + (j0 + 0u) * pc.n_u4;
+        uint r1 = pc.base_u4 + (j0 + 1u) * pc.n_u4;
+        uint r2 = pc.base_u4 + (j0 + 2u) * pc.n_u4;
+        uint r3 = pc.base_u4 + (j0 + 3u) * pc.n_u4;
+        for (uint g = tx; g < pc.n_u4; g += 32u) {
+            uvec4 b0 = ~bits_u4[r0 + g];
+            uvec4 b1 = ~bits_u4[r1 + g];
+            uvec4 b2 = ~bits_u4[r2 + g];
+            uvec4 b3 = ~bits_u4[r3 + g];
+            uint xb  = g * 32u;
+            acc32_x4(b0.x, b1.x, b2.x, b3.x, xb +  0u, s0, s1, s2, s3);
+            acc32_x4(b0.y, b1.y, b2.y, b3.y, xb +  8u, s0, s1, s2, s3);
+            acc32_x4(b0.z, b1.z, b2.z, b3.z, xb + 16u, s0, s1, s2, s3);
+            acc32_x4(b0.w, b1.w, b2.w, b3.w, xb + 24u, s0, s1, s2, s3);
+        }
+    }
+    float a0 = subgroupAdd((s0.x + s0.y) + (s0.z + s0.w));
+    float a1 = subgroupAdd((s1.x + s1.y) + (s1.z + s1.w));
+    float a2 = subgroupAdd((s2.x + s2.y) + (s2.z + s2.w));
+    float a3 = subgroupAdd((s3.x + s3.y) + (s3.z + s3.w));
+    if (tx == 0u && j0 + 3u < pc.kc) {
+        g_out[j0 + 0u] = a0;
+        g_out[j0 + 1u] = a1;
+        g_out[j0 + 2u] = a2;
+        g_out[j0 + 3u] = a3;
+    }
+}

@@ -1,0 +1,39 @@
+#version 450
+// Pure Vulkan 1.2 Batched Causal Depthwise Conv1d (K=4) + SiLU
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) readonly buffer InQKV  { float in_qkv[]; };
+layout(std430, binding = 1) readonly buffer Misc   { float misc[]; };
+layout(std430, binding = 2) buffer          ConvSt { float conv_st[]; };
+layout(std430, binding = 3) writeonly buffer OutQKV { float out_qkv[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_f32;
+    uint st_off_f32;
+    uint C;
+    uint B;
+} pc;
+
+void main() {
+    uint c = gl_GlobalInvocationID.x;
+    if (c >= pc.C) return;
+
+    uint sb = pc.st_off_f32 + c * 4u;
+    uint wb = pc.w_off_f32 + c * 4u;
+    float w0 = misc[wb + 0u], w1 = misc[wb + 1u], w2 = misc[wb + 2u], w3 = misc[wb + 3u];
+    float s0 = conv_st[sb + 0u];
+    float s1 = conv_st[sb + 1u];
+    float s2 = conv_st[sb + 2u];
+    float s3 = conv_st[sb + 3u];
+
+    for (uint b = 0u; b < pc.B; ++b) {
+        s0 = s1; s1 = s2; s2 = s3;
+        s3 = in_qkv[b * pc.C + c];
+        float acc = s0 * w0 + s1 * w1 + s2 * w2 + s3 * w3;
+        out_qkv[b * pc.C + c] = acc / (1.0 + exp(-acc));
+    }
+    conv_st[sb + 0u] = s0;
+    conv_st[sb + 1u] = s1;
+    conv_st[sb + 2u] = s2;
+    conv_st[sb + 3u] = s3;
+}

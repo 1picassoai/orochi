@@ -1,0 +1,23 @@
+#version 450
+
+// Pure Vulkan 1.2 Memory Bandwidth Probe Shader (for `./orochi probe`)
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) readonly buffer InBuf  { uvec4 data[]; };
+layout(std430, binding = 1) writeonly buffer OutBuf { uint sink[]; };
+
+layout(push_constant) uniform PC {
+    uint count;
+} pc;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    uint stride = gl_NumWorkGroups.x * 256u;
+    uvec4 acc = uvec4(0u);
+    for (uint i = gid; i < pc.count; i += stride) {
+        acc ^= data[i];
+    }
+    if ((acc.x ^ acc.y ^ acc.z ^ acc.w) == 0xDEADBEEFu) {
+        sink[gid & 255u] = acc.x;
+    }
+}

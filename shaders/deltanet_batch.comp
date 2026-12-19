@@ -1,0 +1,114 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Pure Vulkan 1.2 Batched Register-Resident Gated DeltaNet Recurrence
+layout(local_size_x = 128) in;
+
+layout(std430, binding = 0) buffer          StateBuf { float S[]; };
+layout(std430, binding = 1) readonly buffer QKVAct   { float qkv[]; };
+layout(std430, binding = 2) readonly buffer ZBuf     { float Z[]; };
+layout(std430, binding = 3) readonly buffer XNorm    { float xn[]; };
+layout(std430, binding = 4) readonly buffer Misc     { float misc[]; };
+layout(std430, binding = 5) writeonly buffer OutBuf  { float Out[]; };
+
+layout(push_constant) uniform PC {
+    uint lin_idx;
+    uint n_k_heads;
+    uint n_v_heads;
+    uint H;
+    uint alog_off;
+    uint dtb_off;
+    uint norm_off;
+    uint ina_off;
+    uint inb_off;
+    float rms_eps;
+    float q_scale;
+    uint B;
+    uint lin_c;
+    uint aout_dim;
+} pc;
+
+shared float s_k[128];
+shared float s_q[128];
+shared float s_red[4];
+
+float wg_sum_128(float v) {
+    float sg = subgroupAdd(v);
+    if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
+    barrier();
+    float tot = s_red[0] + s_red[1] + s_red[2] + s_red[3];
+    barrier();
+    return tot;
+}
+
+void main() {
+    uint hv = gl_WorkGroupID.x;
+    uint d  = gl_LocalInvocationID.x;
+    if (hv >= pc.n_v_heads) return;
+
+    uint nk = pc.n_k_heads & 0x7FFFFFFFu;
+    bool tiled_v = (pc.n_k_heads & 0x80000000u) != 0u;
+    uint gqa = pc.n_v_heads / nk;
+    uint hk  = tiled_v ? (hv % nk) : (hv / gqa);
+    uint k_base = nk * 128u;
+    uint v_base = k_base * 2u;
+    uint base = (pc.lin_idx * pc.n_v_heads + hv) * 16384u + d;
+
+    float s_col[128];
+    for (uint r = 0u; r < 128u; ++r) s_col[r] = S[base + r * 128u];
+
+    float alog = misc[pc.alog_off + hv];
+    float dtb  = misc[pc.dtb_off  + hv];
+    float nw   = misc[pc.norm_off + d];
+    uint a_row = pc.ina_off + hv * pc.H;
+    uint b_row = pc.inb_off + hv * pc.H;
+    uint z_str = pc.n_v_heads * 128u;
+
+    for (uint b = 0u; b < pc.B; ++b) {
+        float pa = 0.0, pb = 0.0;
+        uint xb = b * pc.H;
+        for (uint i = d; i < pc.H; i += 128u) {
+            float xv = xn[xb + i];
+            pa = fma(misc[a_row + i], xv, pa);
+            pb = fma(misc[b_row + i], xv, pb);
+        }
+        float a_val = wg_sum_128(pa);
+        float b_val = wg_sum_128(pb);
+
+        float x_sp = a_val + dtb;
+        float sp   = (x_sp > 20.0) ? x_sp : log(1.0 + exp(x_sp));
+        float decay = exp(-exp(alog) * sp);
+        float beta  = 1.0 / (1.0 + exp(-b_val));
+
+        uint qb = b * pc.lin_c;
+        float qv = qkv[qb + hk * 128u + d];
+        float kv = qkv[qb + k_base + hk * 128u + d];
+        float q_norm2 = wg_sum_128(qv * qv);
+        float k_norm2 = wg_sum_128(kv * kv);
+        s_q[d] = qv * inversesqrt(q_norm2 + 1e-12) * pc.q_scale;
+        s_k[d] = kv * inversesqrt(k_norm2 + 1e-12);
+        barrier();
+
+        float v_d = qkv[qb + v_base + hv * 128u + d];
+        float v_pred = 0.0;
+        for (uint r = 0u; r < 128u; ++r) {
+            s_col[r] *= decay;
+            v_pred = fma(s_col[r], s_k[r], v_pred);
+        }
+        float delta = beta * (v_d - v_pred);
+        float out_d = 0.0;
+        for (uint r = 0u; r < 128u; ++r) {
+            s_col[r] = fma(s_k[r], delta, s_col[r]);
+            out_d = fma(s_col[r], s_q[r], out_d);
+        }
+
+        float o_ss = wg_sum_128(out_d * out_d);
+        float inv_rms = inversesqrt(o_ss / 128.0 + pc.rms_eps);
+        float zv = Z[b * z_str + hv * 128u + d];
+        float silu_z = zv / (1.0 + exp(-zv));
+        Out[b * pc.aout_dim + hv * 128u + d] = (out_d * inv_rms * nw) * silu_z;
+        barrier();
+    }
+
+    for (uint r = 0u; r < 128u; ++r) S[base + r * 128u] = s_col[r];
+}

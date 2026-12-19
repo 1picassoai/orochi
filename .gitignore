@@ -28,3 +28,4 @@ venv/
 .DS_Store
 *.log
 .env
+build/

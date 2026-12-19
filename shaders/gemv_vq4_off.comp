@@ -1,0 +1,133 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Ultra-Fast 1KB Packed-Snorm4x8 LUT + 8-Row X-Reuse Pure Vulkan 1.2 4D-256 VQ4 GEMV (0% CUDA!)
+// Packs 256x vec4 codebook into 1 KB shared uint[256] (4x fewer shared-memory reads -> kills SMEM bottleneck!)
+// 4 warps (128 threads) x 8 rows/warp = 32 output rows/workgroup!
+// Dispatch: ((M + 31) / 32, 1, 1) x 128 threads
+layout(local_size_x = 128) in;
+
+layout(std430, binding = 0) readonly buffer QSlab  { uint q_u32[]; };     // 1 uint32 = 4 codes = 16 weights
+layout(std430, binding = 1) readonly buffer SSlab  { uint s_u32[]; };     // 1 uint32 = 2 FP16 per-128 scales
+layout(std430, binding = 2) readonly buffer LutBuf { vec4 lut[256]; };    // universal 4D-256 codebook
+layout(std430, binding = 3) readonly buffer XRot   { vec4 x_v4[]; };      // FWHT32(x) as vec4[K/4]
+layout(std430, binding = 4) buffer          YBuf   { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint q_u32_off;  // uint32 offset of codes in slab
+    uint s_u16_off;  // uint16 (FP16) offset of scales in slab
+    uint M;
+    uint K;          // multiple of 128
+    uint add_mode;
+    float scale_out;
+} pc;
+
+// 1 KB packed 4xINT8 snorm LUT (range [-3.0, +3.0]) -> 1 shared-mem read per 4 weights instead of 4!
+shared uint s_lut[256];
+
+float eval_row(uint c, uint sp, vec4 x0, vec4 x1, vec4 x2, vec4 x3) {
+    vec2 pair = unpackHalf2x16(s_u32[sp >> 1u]);
+    float sc = ((sp & 1u) == 0u) ? pair.x : pair.y;
+    float d = dot(unpackSnorm4x8(s_lut[ c         & 0xFFu]), x0)
+            + dot(unpackSnorm4x8(s_lut[(c >>  8u) & 0xFFu]), x1)
+            + dot(unpackSnorm4x8(s_lut[(c >> 16u) & 0xFFu]), x2)
+            + dot(unpackSnorm4x8(s_lut[ c >> 24u        ]), x3);
+    return d * sc;
+}
+
+void main() {
+    uint tid  = gl_LocalInvocationID.x;
+    uint warp = gl_SubgroupID;           // 0..3
+    uint lane = gl_SubgroupInvocationID; // 0..31
+    uint r0   = gl_WorkGroupID.x * 32u + warp * 8u;
+
+    // 128 threads pack 256 centroids into 1 KB shared uint[256] (scale = 3.0 folded into output!)
+    const float INV_RANGE = 1.0 / 3.0;
+    s_lut[tid]        = packSnorm4x8(lut[tid]        * INV_RANGE);
+    s_lut[tid + 128u] = packSnorm4x8(lut[tid + 128u] * INV_RANGE);
+    barrier();
+
+    if (r0 >= pc.M) return;
+
+    uint k_u32  = pc.K >> 4u;
+    uint k_g128 = pc.K >> 7u;
+    uint max_r  = pc.M - 1u;
+
+    uint rq0 = pc.q_u32_off + min(r0 + 0u, max_r) * k_u32;
+    uint rq1 = pc.q_u32_off + min(r0 + 1u, max_r) * k_u32;
+    uint rq2 = pc.q_u32_off + min(r0 + 2u, max_r) * k_u32;
+    uint rq3 = pc.q_u32_off + min(r0 + 3u, max_r) * k_u32;
+    uint rq4 = pc.q_u32_off + min(r0 + 4u, max_r) * k_u32;
+    uint rq5 = pc.q_u32_off + min(r0 + 5u, max_r) * k_u32;
+    uint rq6 = pc.q_u32_off + min(r0 + 6u, max_r) * k_u32;
+    uint rq7 = pc.q_u32_off + min(r0 + 7u, max_r) * k_u32;
+
+    uint rs0 = pc.s_u16_off + min(r0 + 0u, max_r) * k_g128;
+    uint rs1 = pc.s_u16_off + min(r0 + 1u, max_r) * k_g128;
+    uint rs2 = pc.s_u16_off + min(r0 + 2u, max_r) * k_g128;
+    uint rs3 = pc.s_u16_off + min(r0 + 3u, max_r) * k_g128;
+    uint rs4 = pc.s_u16_off + min(r0 + 4u, max_r) * k_g128;
+    uint rs5 = pc.s_u16_off + min(r0 + 5u, max_r) * k_g128;
+    uint rs6 = pc.s_u16_off + min(r0 + 6u, max_r) * k_g128;
+    uint rs7 = pc.s_u16_off + min(r0 + 7u, max_r) * k_g128;
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    float a4 = 0.0, a5 = 0.0, a6 = 0.0, a7 = 0.0;
+
+    for (uint k_step = 0u; k_step < k_u32; k_step += 32u) {
+        uint u = k_step + lane;
+        if (u < k_u32) {
+            uint xb = u << 2u;
+            vec4 x0 = x_v4[xb     ];
+            vec4 x1 = x_v4[xb + 1u];
+            vec4 x2 = x_v4[xb + 2u];
+            vec4 x3 = x_v4[xb + 3u];
+            uint g  = u >> 3u;
+
+            uint c0 = q_u32[rq0 + u];
+            uint c1 = q_u32[rq1 + u];
+            uint c2 = q_u32[rq2 + u];
+            uint c3 = q_u32[rq3 + u];
+            a0 += eval_row(c0, rs0 + g, x0, x1, x2, x3);
+            a1 += eval_row(c1, rs1 + g, x0, x1, x2, x3);
+            a2 += eval_row(c2, rs2 + g, x0, x1, x2, x3);
+            a3 += eval_row(c3, rs3 + g, x0, x1, x2, x3);
+
+            uint c4 = q_u32[rq4 + u];
+            uint c5 = q_u32[rq5 + u];
+            uint c6 = q_u32[rq6 + u];
+            uint c7 = q_u32[rq7 + u];
+            a4 += eval_row(c4, rs4 + g, x0, x1, x2, x3);
+            a5 += eval_row(c5, rs5 + g, x0, x1, x2, x3);
+            a6 += eval_row(c6, rs6 + g, x0, x1, x2, x3);
+            a7 += eval_row(c7, rs7 + g, x0, x1, x2, x3);
+        }
+    }
+
+    float sc_final = pc.scale_out * 3.0;
+    float s0 = subgroupAdd(a0) * sc_final, s1 = subgroupAdd(a1) * sc_final;
+    float s2 = subgroupAdd(a2) * sc_final, s3 = subgroupAdd(a3) * sc_final;
+    float s4 = subgroupAdd(a4) * sc_final, s5 = subgroupAdd(a5) * sc_final;
+    float s6 = subgroupAdd(a6) * sc_final, s7 = subgroupAdd(a7) * sc_final;
+    if (lane == 0u) {
+        if (pc.add_mode != 0u) {
+            y_out[r0] += s0;
+            if (r0 + 1u < pc.M) y_out[r0 + 1u] += s1;
+            if (r0 + 2u < pc.M) y_out[r0 + 2u] += s2;
+            if (r0 + 3u < pc.M) y_out[r0 + 3u] += s3;
+            if (r0 + 4u < pc.M) y_out[r0 + 4u] += s4;
+            if (r0 + 5u < pc.M) y_out[r0 + 5u] += s5;
+            if (r0 + 6u < pc.M) y_out[r0 + 6u] += s6;
+            if (r0 + 7u < pc.M) y_out[r0 + 7u] += s7;
+        } else {
+            y_out[r0] = s0;
+            if (r0 + 1u < pc.M) y_out[r0 + 1u] = s1;
+            if (r0 + 2u < pc.M) y_out[r0 + 2u] = s2;
+            if (r0 + 3u < pc.M) y_out[r0 + 3u] = s3;
+            if (r0 + 4u < pc.M) y_out[r0 + 4u] = s4;
+            if (r0 + 5u < pc.M) y_out[r0 + 5u] = s5;
+            if (r0 + 6u < pc.M) y_out[r0 + 6u] = s6;
+            if (r0 + 7u < pc.M) y_out[r0 + 7u] = s7;
+        }
+    }
+}

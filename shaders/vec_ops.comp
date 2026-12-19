@@ -1,0 +1,59 @@
+#version 450
+// Model-Agnostic Utility Vector Ops (Pure Vulkan 1.2)
+//   mode == 0: o[i] = silu(a[i]) * b[i]
+//   mode == 1: o[i] += a[i] * scale
+//   mode == 2: batched SwiGLU over `pad` experts of dim N
+//   mode == 3: batched reduction of `pad` slots of length N into o
+//   mode == 4: o[i] = gelu_tanh(a[i]) * b[i]  (GeGLU: Gemma 2/3/4, etc.)
+//   mode == 5: o[i] *= scale                  (in-place residual / layer_scalar scaling)
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) readonly buffer BufA { float a[]; };
+layout(std430, binding = 1) readonly buffer BufB { float b[]; };
+layout(std430, binding = 2) buffer          BufO { float o[]; };
+
+layout(push_constant) uniform PC {
+    uint mode;
+    uint N;
+    float scale;
+    uint pad;
+} pc;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (pc.mode == 0u) {
+        if (i >= pc.N) return;
+        float g = a[i];
+        o[i] = (g / (1.0 + exp(-g))) * b[i];
+    } else if (pc.mode == 1u) {
+        if (i >= pc.N) return;
+        o[i] += a[i] * pc.scale;
+    } else if (pc.mode == 2u) {
+        uint total = pc.N * pc.pad;
+        if (i >= total) return;
+        uint grp = i / pc.N;
+        uint r   = i - grp * pc.N;
+        uint base = grp * (pc.N * 2u);
+        float g = a[base + r];
+        o[i] = (g / (1.0 + exp(-g))) * a[base + pc.N + r];
+    } else if (pc.mode == 4u) {
+        if (i >= pc.N) return;
+        float g = a[i];
+        float gelu;
+        if (g > 10.0) gelu = g;
+        else if (g < -10.0) gelu = 0.0;
+        else {
+            float u = 0.7978845608028654 * (g + 0.044715 * g * g * g);
+            gelu = 0.5 * g * (1.0 + tanh(u));
+        }
+        o[i] = gelu * b[i];
+    } else if (pc.mode == 5u) {
+        if (i >= pc.N) return;
+        o[i] *= pc.scale;
+    } else {
+        if (i >= pc.N) return;
+        float s = 0.0;
+        for (uint k = 0u; k < pc.pad; ++k) s += a[k * pc.N + i];
+        o[i] += s;
+    }
+}

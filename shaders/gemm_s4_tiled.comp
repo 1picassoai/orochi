@@ -1,0 +1,166 @@
+#version 450
+
+// OROCHI Pure Vulkan 1.2 — Ultra-Fast BM=128 x BN=64 x BK=32 vec4 LDS.128 4-bit S4 GEMM (0% CUDA!)
+// WG: 16x16 = 256 threads | 8x4 FP32 register tile (8 vec4 accumulators) | 3 LDS.128 per 32 FMAs!
+// Dispatch: ((M + 127) / 128, (B + 63) / 64, 1)
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, binding = 0) readonly buffer SlabU32 { uint  w_u32[]; };
+layout(std430, binding = 1) readonly buffer SlabS16 { uint  w_s16[]; };
+layout(std430, binding = 2) readonly buffer InX     { vec4  x_v4[];  };
+layout(std430, binding = 3) writeonly buffer OutY   { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint q_off_u4;   // byte_offset_qs / 16
+    uint s_off_f32;  // byte_offset_scales / 4
+    uint x_str_v4;   // per-token input stride in vec4 (float_stride / 4)
+    uint y_str_f32;  // per-token output stride in floats
+    uint M;
+    uint K;          // multiple of 32
+    uint B;          // total tokens
+    float scale_out;
+} pc;
+
+// k-major layout so inner loop uses 128-bit LDS.128 vec4 loads with 0 bank conflicts!
+// s_W[k][r] (32 x 128 floats = 16 KB) | s_X[k][n] (32 x 64 floats = 8 KB) -> 24 KB total
+shared float s_W[32][128];
+shared float s_X[32][64];
+
+void unpack8_col(uint r, uint k0, uint w, float sc) {
+    const uint MAGIC = 0x64006400u;
+    const vec2 BIAS  = vec2(1032.0);
+    vec2 a = (unpackHalf2x16(( w         & 0x000F000Fu) | MAGIC) - BIAS) * sc;
+    vec2 b = (unpackHalf2x16(((w >>  4u) & 0x000F000Fu) | MAGIC) - BIAS) * sc;
+    vec2 c = (unpackHalf2x16(((w >>  8u) & 0x000F000Fu) | MAGIC) - BIAS) * sc;
+    vec2 d = (unpackHalf2x16(((w >> 12u) & 0x000F000Fu) | MAGIC) - BIAS) * sc;
+    s_W[k0 + 0u][r] = a.x; s_W[k0 + 1u][r] = a.y;
+    s_W[k0 + 2u][r] = b.x; s_W[k0 + 3u][r] = b.y;
+    s_W[k0 + 4u][r] = c.x; s_W[k0 + 5u][r] = c.y;
+    s_W[k0 + 6u][r] = d.x; s_W[k0 + 7u][r] = d.y;
+}
+
+void main() {
+    uint tx  = gl_LocalInvocationID.x; // 0..15 -> 4 tokens (n0 = tx*4 .. tx*4+3)
+    uint ty  = gl_LocalInvocationID.y; // 0..15 -> 8 rows   (r0 = ty*4 .. +3, r1 = 64 + ty*4 .. +3)
+    uint tid = ty * 16u + tx;          // 0..255
+
+    uint m0 = gl_WorkGroupID.x * 128u;
+    uint b0 = gl_WorkGroupID.y * 64u;
+
+    uint num_groups = pc.K >> 5;
+    uint num_sw     = ((pc.K >> 7) + 1u) >> 1;
+    uint q_u32_base = pc.q_off_u4 << 2u;
+
+    // 8 rows x 4 tokens = 8 vec4 FP32 accumulators (32 scalar regs, 0 spills!)
+    vec4 c0 = vec4(0.0), c1 = vec4(0.0), c2 = vec4(0.0), c3 = vec4(0.0);
+    vec4 c4 = vec4(0.0), c5 = vec4(0.0), c6 = vec4(0.0), c7 = vec4(0.0);
+
+    // W load: 256 threads load 128 rows x 4 uint32 = 512 uint32 -> 2 uint32 per thread (ZERO redundant reads!)
+    uint w_r0   = tid >> 2u;         // 0..63
+    uint w_r1   = w_r0 + 64u;        // 64..127
+    uint w_sub  = tid & 3u;          // 0..3 -> k0 = w_sub * 8
+    uint w_k0   = w_sub << 3u;
+    uint w_row0 = m0 + w_r0;
+    uint w_row1 = m0 + w_r1;
+    bool w_ok0  = (w_row0 < pc.M);
+    bool w_ok1  = (w_row1 < pc.M);
+    uint w_qb0  = q_u32_base + (w_row0 * num_groups) * 4u + w_sub;
+    uint w_qb1  = q_u32_base + (w_row1 * num_groups) * 4u + w_sub;
+    uint w_sb0  = pc.s_off_f32 + w_row0 * num_sw;
+    uint w_sb1  = pc.s_off_f32 + w_row1 * num_sw;
+
+    // X load: 256 threads load 64 tokens x 8 vec4 = 512 vec4 -> 2 vec4 per thread (100% coalesced!)
+    uint x_t0   = tid >> 3u;         // 0..31
+    uint x_v    = tid & 7u;          // 0..7
+    uint x_t1   = x_t0 + 32u;        // 32..63
+    uint tok0   = b0 + x_t0;
+    uint tok1   = b0 + x_t1;
+    bool x_ok0  = (tok0 < pc.B);
+    bool x_ok1  = (tok1 < pc.B);
+    uint x_off0 = tok0 * pc.x_str_v4 + x_v;
+    uint x_off1 = tok1 * pc.x_str_v4 + x_v;
+    uint xk     = x_v << 2u;
+
+    uint r0 = ty * 4u;
+    uint r1 = r0 + 64u;
+    uint n0 = tx * 4u;
+
+    for (uint g = 0u; g < num_groups; ++g) {
+        uint s_idx = g >> 2u;
+        uint s_w   = s_idx >> 1u;
+        bool s_hi  = (s_idx & 1u) != 0u;
+
+        // 1. Load & dequantize W[128][32] -> s_W[32][128]
+        if (w_ok0) {
+            vec2 sp0 = unpackHalf2x16(w_s16[w_sb0 + s_w]);
+            unpack8_col(w_r0, w_k0, w_u32[w_qb0 + g * 4u], s_hi ? sp0.y : sp0.x);
+        } else {
+            for (uint j = 0u; j < 8u; ++j) s_W[w_k0 + j][w_r0] = 0.0;
+        }
+        if (w_ok1) {
+            vec2 sp1 = unpackHalf2x16(w_s16[w_sb1 + s_w]);
+            unpack8_col(w_r1, w_k0, w_u32[w_qb1 + g * 4u], s_hi ? sp1.y : sp1.x);
+        } else {
+            for (uint j = 0u; j < 8u; ++j) s_W[w_k0 + j][w_r1] = 0.0;
+        }
+
+        // 2. Load X[64][32] -> s_X[32][64]
+        uint g8 = g << 3u;
+        vec4 xv0 = x_ok0 ? x_v4[x_off0 + g8] : vec4(0.0);
+        vec4 xv1 = x_ok1 ? x_v4[x_off1 + g8] : vec4(0.0);
+        s_X[xk + 0u][x_t0] = xv0.x; s_X[xk + 1u][x_t0] = xv0.y;
+        s_X[xk + 2u][x_t0] = xv0.z; s_X[xk + 3u][x_t0] = xv0.w;
+        s_X[xk + 0u][x_t1] = xv1.x; s_X[xk + 1u][x_t1] = xv1.y;
+        s_X[xk + 2u][x_t1] = xv1.z; s_X[xk + 3u][x_t1] = xv1.w;
+
+        barrier();
+
+        // 3. 8x4 outer-product FMA with coalesced contiguous shared reads!
+        for (uint k = 0u; k < 32u; ++k) {
+            vec4 rx = vec4(s_X[k][n0 + 0u], s_X[k][n0 + 1u], s_X[k][n0 + 2u], s_X[k][n0 + 3u]);
+
+            float w0 = s_W[k][r0 + 0u];
+            float w1 = s_W[k][r0 + 1u];
+            float w2 = s_W[k][r0 + 2u];
+            float w3 = s_W[k][r0 + 3u];
+            c0 = fma(vec4(w0), rx, c0);
+            c1 = fma(vec4(w1), rx, c1);
+            c2 = fma(vec4(w2), rx, c2);
+            c3 = fma(vec4(w3), rx, c3);
+
+            float w4 = s_W[k][r1 + 0u];
+            float w5 = s_W[k][r1 + 1u];
+            float w6 = s_W[k][r1 + 2u];
+            float w7 = s_W[k][r1 + 3u];
+            c4 = fma(vec4(w4), rx, c4);
+            c5 = fma(vec4(w5), rx, c5);
+            c6 = fma(vec4(w6), rx, c6);
+            c7 = fma(vec4(w7), rx, c7);
+        }
+
+        barrier();
+    }
+
+    float sc = pc.scale_out;
+    uint gr0 = m0 + r0;
+    uint gr1 = m0 + r1;
+    uint gb0 = b0 + n0;
+
+    #define STORE_ROW(ROW, CV) \
+        if ((ROW) < pc.M) { \
+            vec4 v = (CV) * sc; \
+            if (gb0 + 0u < pc.B) y_out[(gb0 + 0u) * pc.y_str_f32 + (ROW)] = v.x; \
+            if (gb0 + 1u < pc.B) y_out[(gb0 + 1u) * pc.y_str_f32 + (ROW)] = v.y; \
+            if (gb0 + 2u < pc.B) y_out[(gb0 + 2u) * pc.y_str_f32 + (ROW)] = v.z; \
+            if (gb0 + 3u < pc.B) y_out[(gb0 + 3u) * pc.y_str_f32 + (ROW)] = v.w; \
+        }
+
+    STORE_ROW(gr0 + 0u, c0)
+    STORE_ROW(gr0 + 1u, c1)
+    STORE_ROW(gr0 + 2u, c2)
+    STORE_ROW(gr0 + 3u, c3)
+    STORE_ROW(gr1 + 0u, c4)
+    STORE_ROW(gr1 + 1u, c5)
+    STORE_ROW(gr1 + 2u, c6)
+    STORE_ROW(gr1 + 3u, c7)
+}

@@ -1,0 +1,134 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// OROCHI Pure Vulkan 1.2 — Exact FP32 Bidirectional GQA Attention + YaRN RoPE + Llama-4 Scale
+// Supports ALL Nemotron-3.5-Decision attention layouts:
+//   layout_mode == 0: state_sees_own_question (full bidirectional [0..T-1])
+//   layout_mode == 1: state_sees_no_questions (packed: k_seg == 0 || k_seg == q_seg)
+//   layout_mode == 2: state_sees_all_questions (packed: k_seg == 0 || q_seg == 0 || k_seg == q_seg)
+layout(local_size_x = 128) in;
+
+layout(std430, binding = 0) buffer          QBuf    { float Q[]; };       // [T * n_q * D]
+layout(std430, binding = 1) buffer          KBuf    { float K[]; };       // [T * n_kv * D]
+layout(std430, binding = 2) readonly buffer VBuf    { float V[]; };       // [T * n_kv * D]
+layout(std430, binding = 3) writeonly buffer OBuf   { float O[]; };       // [T * n_q * D]
+layout(std430, binding = 4) readonly buffer FreqBuf { float inv_freq[]; };// [rot_dim / 2]
+layout(std430, binding = 5) readonly buffer PosBuf  { int   pos_seg[]; }; // [0..T-1]=pos, [T..2T-1]=seg
+
+layout(push_constant) uniform PC {
+    uint phase;        // 0 = RoPE + Llama-4 Q-scale; 1 = Bidirectional GQA Attention
+    uint T;
+    uint n_q;
+    uint n_kv;
+    uint D;            // <= 256
+    uint rot_dim;      // <= D
+    uint layout_mode;  // 0 = full bidir, 1 = state_sees_no_questions, 2 = state_sees_all_questions
+    uint orig_max_pos; // original_max_position_embeddings (e.g. 16384)
+    float attn_scale;  // 1 / sqrt(D)
+    float rope_mscale; // YaRN attention_factor (1.0 for Nemotron 3.5)
+    float llama4_beta; // llama_4_scaling_beta (0.1 for Ministral3 / Nemotron 3.5)
+    uint pad;
+} pc;
+
+shared float s_v[256];
+shared float s_red[4];
+
+float wg_sum_128(float v) {
+    float sg = subgroupAdd(v);
+    if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
+    barrier();
+    float tot = s_red[0] + s_red[1] + s_red[2] + s_red[3];
+    barrier();
+    return tot;
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint D   = pc.D;
+
+    if (pc.phase == 0u) {
+        // Dispatch: (T, n_q + n_kv, 1)
+        uint t   = gl_WorkGroupID.x;
+        uint blk = gl_WorkGroupID.y;
+        bool is_q = (blk < pc.n_q);
+        uint h    = is_q ? blk : (blk - pc.n_q);
+        uint base = is_q ? ((t * pc.n_q + h) * D) : ((t * pc.n_kv + h) * D);
+
+        for (uint d = tid; d < D; d += 128u) {
+            s_v[d] = is_q ? Q[base + d] : K[base + d];
+        }
+        barrier();
+
+        int pos = pos_seg[t];
+        float l4 = 1.0;
+        if (is_q && pc.llama4_beta > 0.0 && pc.orig_max_pos > 0u) {
+            l4 = 1.0 + pc.llama4_beta * log(1.0 + floor(float(pos) / float(pc.orig_max_pos)));
+        }
+        uint half_r = pc.rot_dim >> 1u;
+
+        for (uint d = tid; d < D; d += 128u) {
+            float out_v = s_v[d];
+            if (d < half_r) {
+                float ang = float(pos) * inv_freq[d];
+                float c = cos(ang) * pc.rope_mscale;
+                float s = sin(ang) * pc.rope_mscale;
+                out_v = s_v[d] * c - s_v[d + half_r] * s;
+            } else if (d < pc.rot_dim) {
+                uint j = d - half_r;
+                float ang = float(pos) * inv_freq[j];
+                float c = cos(ang) * pc.rope_mscale;
+                float s = sin(ang) * pc.rope_mscale;
+                out_v = s_v[d] * c + s_v[d - half_r] * s;
+            }
+            if (is_q) Q[base + d] = out_v * l4;
+            else      K[base + d] = out_v;
+        }
+        return;
+    }
+
+    // phase == 1: Exact FP32 Bidirectional GQA Attention
+    // Dispatch: (T, n_q, 1)
+    uint t   = gl_WorkGroupID.x;
+    uint qh  = gl_WorkGroupID.y;
+    uint G   = pc.n_q / pc.n_kv;
+    uint kvh = qh / G;
+
+    int q_seg = (pc.layout_mode != 0u) ? pos_seg[pc.T + t] : 0;
+    uint q_base = (t * pc.n_q + qh) * D;
+
+    float q0 = (tid < D) ? Q[q_base + tid] : 0.0;
+    float q1 = (tid + 128u < D) ? Q[q_base + tid + 128u] : 0.0;
+    float o0 = 0.0;
+    float o1 = 0.0;
+    float m_max = -1e30;
+    float l_sum = 0.0;
+
+    for (uint s = 0u; s < pc.T; ++s) {
+        if (pc.layout_mode != 0u) {
+            int k_seg = pos_seg[pc.T + s];
+            if (pc.layout_mode == 1u) {
+                if (k_seg != 0 && k_seg != q_seg) continue;
+            } else {
+                if (k_seg != 0 && q_seg != 0 && k_seg != q_seg) continue;
+            }
+        }
+        uint kv_base = (s * pc.n_kv + kvh) * D;
+        float prod = 0.0;
+        if (tid < D) prod = q0 * K[kv_base + tid];
+        if (tid + 128u < D) prod = fma(q1, K[kv_base + tid + 128u], prod);
+
+        float score = wg_sum_128(prod) * pc.attn_scale;
+        float m_new = max(m_max, score);
+        float alpha = exp(m_max - m_new);
+        float p     = exp(score - m_new);
+        l_sum = l_sum * alpha + p;
+        m_max = m_new;
+
+        if (tid < D) o0 = fma(p, V[kv_base + tid], o0 * alpha);
+        if (tid + 128u < D) o1 = fma(p, V[kv_base + tid + 128u], o1 * alpha);
+    }
+
+    float inv_l = 1.0 / (l_sum + 1e-12);
+    if (tid < D) O[q_base + tid] = o0 * inv_l;
+    if (tid + 128u < D) O[q_base + tid + 128u] = o1 * inv_l;
+}

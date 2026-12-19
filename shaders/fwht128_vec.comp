@@ -1,0 +1,66 @@
+#version 450
+
+// Fast Walsh-Hadamard Transform (block size 128, normalized by 1/sqrt(128))
+// Dispatch: (N / 128, 1, 1) x 128 threads. Safe both out-of-place and in-place!
+layout(local_size_x = 128) in;
+
+layout(std430, binding = 0) readonly buffer InBuf    { float x_in[]; };
+layout(std430, binding = 1) buffer          OutBuf   { float x_out[]; };
+layout(std430, binding = 2) readonly buffer ScaleBuf { float inv_s[]; };
+
+layout(push_constant) uniform PC {
+    uint N;      // mode 0: total floats (B*H or kh2); mode 1: H (per token)
+    uint H;      // mode 0: >0 scales x_in by inv_s; mode 1: P (largest pow2 <= nb128, <= 64)
+    uint s_off;  // mode 0: offset in inv_s; mode 1: nb128 (H / 128)
+    uint mode;   // 0 = intra-block FWHT-128 (x_in -> x_out), 1 = cross-block Full-H FWHT-P in-place on x_out
+} pc;
+
+shared float s[128];
+
+void run_strided_fwht(uint tok_base, uint b0, uint P, uint tid) {
+    float v[64];
+    for (uint i = 0u; i < P; ++i) v[i] = x_out[tok_base + ((b0 + i) << 7u) + tid];
+    for (uint stride = 1u; stride < P; stride <<= 1u) {
+        for (uint i = 0u; i < P; i += (stride << 1u)) {
+            for (uint j = 0u; j < stride; ++j) {
+                float a = v[i + j];
+                float b = v[i + j + stride];
+                v[i + j]          = a + b;
+                v[i + j + stride] = a - b;
+            }
+        }
+    }
+    float inv_sq = inversesqrt(float(P));
+    for (uint i = 0u; i < P; ++i) x_out[tok_base + ((b0 + i) << 7u) + tid] = v[i] * inv_sq;
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    if (pc.mode == 1u) {
+        uint tok_base = gl_WorkGroupID.x * pc.N;
+        uint P  = pc.H;
+        uint nb = pc.s_off;
+        if (P >= 2u && P <= 64u) {
+            run_strided_fwht(tok_base, 0u, P, tid);
+            if (nb > P) run_strided_fwht(tok_base, nb - P, P, tid);
+        }
+        return;
+    }
+    uint base = gl_WorkGroupID.x * 128u;
+    uint idx  = base + tid;
+    if (idx >= pc.N) return;
+    float v = x_in[idx];
+    if (pc.H > 0u) v *= inv_s[pc.s_off + (idx % pc.H)];
+    s[tid] = v;
+    barrier();
+
+    for (uint stride = 1u; stride < 128u; stride <<= 1u) {
+        uint partner = tid ^ stride;
+        float a = s[tid];
+        float b = s[partner];
+        barrier();
+        s[tid] = ((tid & stride) == 0u) ? (a + b) : (b - a);
+        barrier();
+    }
+    x_out[idx] = s[tid] * 0.08838834764831845; // 1 / sqrt(128)
+}

@@ -1,0 +1,36 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Pure Vulkan 1.2 Fused Causal Depthwise Conv1d (K=4) + SiLU + DeltaNet g/beta prep
+// Dispatch: ((C + 255) / 256, 1, 1) where C = 8192 for Qwen3.5-35B-A3B
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) readonly buffer InQKV  { float in_qkv[]; };
+layout(std430, binding = 1) readonly buffer Misc   { float misc[]; };
+layout(std430, binding = 2) buffer          ConvSt { float conv_st[]; }; // [n_lin * C * 4]
+layout(std430, binding = 3) writeonly buffer OutQKV { float out_qkv[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_f32;   // offset of conv1d [C, 4] in misc
+    uint st_off_f32;  // offset of this layer's conv_state [C, 4]
+    uint C;
+} pc;
+
+void main() {
+    uint c = gl_GlobalInvocationID.x;
+    if (c >= pc.C) return;
+
+    uint sb = pc.st_off_f32 + c * 4u;
+    uint wb = pc.w_off_f32 + c * 4u;
+    float s0 = conv_st[sb + 1u];
+    float s1 = conv_st[sb + 2u];
+    float s2 = conv_st[sb + 3u];
+    float s3 = in_qkv[c];
+    conv_st[sb + 0u] = s0;
+    conv_st[sb + 1u] = s1;
+    conv_st[sb + 2u] = s2;
+    conv_st[sb + 3u] = s3;
+
+    float acc = s0 * misc[wb + 0u] + s1 * misc[wb + 1u] + s2 * misc[wb + 2u] + s3 * misc[wb + 3u];
+    out_qkv[c] = acc / (1.0 + exp(-acc)); // SiLU
+}

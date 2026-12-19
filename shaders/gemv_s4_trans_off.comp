@@ -1,0 +1,110 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// OROCHI Pure Vulkan 1.2 — Coalesced Neuron-Major 4-bit S4 Transposed GEMV (0% CUDA)
+// Workgroup: local_size_x = 4 (4 consecutive 32-weight S4 blocks = 64B), local_size_y = 16 (parallel k split)
+// Dispatch: ((H + 127) / 128, 1, 1) -> 40 WGs on H=5120 (2x SM occupancy on RTX 3070 46 SMs + 8KB SMEM!)
+layout(local_size_x = 4, local_size_y = 16) in;
+
+layout(std430, binding = 0) readonly buffer SlabU4  { uvec4 w_u4[]; };
+layout(std430, binding = 1) readonly buffer SlabS16 { uint  w_s16[]; };
+layout(std430, binding = 2) readonly buffer InX     { float x_in[]; };
+layout(std430, binding = 3) buffer          OutY    { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint q_off_u4;   // byte_offset_qs / 16
+    uint s_off_f32;  // byte_offset_scales / 4
+    uint K;          // number of active neurons (rows in W_T)
+    uint H;          // output dimension (multiple of 128)
+    uint add_mode;   // 0 = store, 1 = add
+    float scale_out;
+} pc;
+
+shared float s_red[16][128]; // 16 k-workers x 128 output floats = 8 KB SMEM
+
+void main() {
+    uint bx  = gl_LocalInvocationID.x; // 0..3
+    uint ky  = gl_LocalInvocationID.y; // 0..15
+    uint g   = gl_WorkGroupID.x * 4u + bx; // global S4 block index in 0..(H/32 - 1)
+    uint ng  = pc.H >> 5u;
+
+    const uint MAGIC = 0x64006400u;
+    const vec2 BIAS  = vec2(1032.0);
+
+    vec2 a0 = vec2(0.0), a1 = vec2(0.0), a2 = vec2(0.0), a3 = vec2(0.0);
+    vec2 a4 = vec2(0.0), a5 = vec2(0.0), a6 = vec2(0.0), a7 = vec2(0.0);
+    vec2 a8 = vec2(0.0), a9 = vec2(0.0), aA = vec2(0.0), aB = vec2(0.0);
+    vec2 aC = vec2(0.0), aD = vec2(0.0), aE = vec2(0.0), aF = vec2(0.0);
+
+    if (g < ng) {
+        uint num_sw = ((pc.H >> 7u) + 1u) >> 1u;
+        uint s_idx  = g >> 2u;
+        uint s_w    = s_idx >> 1u;
+        bool s_hi   = (s_idx & 1u) != 0u;
+        for (uint k = ky; k < pc.K; k += 16u) {
+            uint idx = k * ng + g;
+            uvec4 q = w_u4[pc.q_off_u4 + idx];
+            vec2 sp = unpackHalf2x16(w_s16[pc.s_off_f32 + k * num_sw + s_w]);
+            float xw = x_in[k] * (s_hi ? sp.y : sp.x);
+            vec2 v = vec2(xw);
+
+            uint w0 = q.x;
+            a0 = fma(unpackHalf2x16(( w0         & 0x000F000Fu) | MAGIC) - BIAS, v, a0);
+            a1 = fma(unpackHalf2x16(((w0 >>  4u) & 0x000F000Fu) | MAGIC) - BIAS, v, a1);
+            a2 = fma(unpackHalf2x16(((w0 >>  8u) & 0x000F000Fu) | MAGIC) - BIAS, v, a2);
+            a3 = fma(unpackHalf2x16(((w0 >> 12u) & 0x000F000Fu) | MAGIC) - BIAS, v, a3);
+
+            uint w1 = q.y;
+            a4 = fma(unpackHalf2x16(( w1         & 0x000F000Fu) | MAGIC) - BIAS, v, a4);
+            a5 = fma(unpackHalf2x16(((w1 >>  4u) & 0x000F000Fu) | MAGIC) - BIAS, v, a5);
+            a6 = fma(unpackHalf2x16(((w1 >>  8u) & 0x000F000Fu) | MAGIC) - BIAS, v, a6);
+            a7 = fma(unpackHalf2x16(((w1 >> 12u) & 0x000F000Fu) | MAGIC) - BIAS, v, a7);
+
+            uint w2 = q.z;
+            a8 = fma(unpackHalf2x16(( w2         & 0x000F000Fu) | MAGIC) - BIAS, v, a8);
+            a9 = fma(unpackHalf2x16(((w2 >>  4u) & 0x000F000Fu) | MAGIC) - BIAS, v, a9);
+            aA = fma(unpackHalf2x16(((w2 >>  8u) & 0x000F000Fu) | MAGIC) - BIAS, v, aA);
+            aB = fma(unpackHalf2x16(((w2 >> 12u) & 0x000F000Fu) | MAGIC) - BIAS, v, aB);
+
+            uint w3 = q.w;
+            aC = fma(unpackHalf2x16(( w3         & 0x000F000Fu) | MAGIC) - BIAS, v, aC);
+            aD = fma(unpackHalf2x16(((w3 >>  4u) & 0x000F000Fu) | MAGIC) - BIAS, v, aD);
+            aE = fma(unpackHalf2x16(((w3 >>  8u) & 0x000F000Fu) | MAGIC) - BIAS, v, aE);
+            aF = fma(unpackHalf2x16(((w3 >> 12u) & 0x000F000Fu) | MAGIC) - BIAS, v, aF);
+        }
+    }
+
+    uint ob = bx << 5u;
+    s_red[ky][ob +  0u] = a0.x; s_red[ky][ob +  1u] = a0.y;
+    s_red[ky][ob +  2u] = a1.x; s_red[ky][ob +  3u] = a1.y;
+    s_red[ky][ob +  4u] = a2.x; s_red[ky][ob +  5u] = a2.y;
+    s_red[ky][ob +  6u] = a3.x; s_red[ky][ob +  7u] = a3.y;
+    s_red[ky][ob +  8u] = a4.x; s_red[ky][ob +  9u] = a4.y;
+    s_red[ky][ob + 10u] = a5.x; s_red[ky][ob + 11u] = a5.y;
+    s_red[ky][ob + 12u] = a6.x; s_red[ky][ob + 13u] = a6.y;
+    s_red[ky][ob + 14u] = a7.x; s_red[ky][ob + 15u] = a7.y;
+    s_red[ky][ob + 16u] = a8.x; s_red[ky][ob + 17u] = a8.y;
+    s_red[ky][ob + 18u] = a9.x; s_red[ky][ob + 19u] = a9.y;
+    s_red[ky][ob + 20u] = aA.x; s_red[ky][ob + 21u] = aA.y;
+    s_red[ky][ob + 22u] = aB.x; s_red[ky][ob + 23u] = aB.y;
+    s_red[ky][ob + 24u] = aC.x; s_red[ky][ob + 25u] = aC.y;
+    s_red[ky][ob + 26u] = aD.x; s_red[ky][ob + 27u] = aD.y;
+    s_red[ky][ob + 28u] = aE.x; s_red[ky][ob + 29u] = aE.y;
+    s_red[ky][ob + 30u] = aF.x; s_red[ky][ob + 31u] = aF.y;
+    barrier();
+
+    // 64 threads reduce 128 outputs (2 outputs per thread!)
+    uint tid = ky * 4u + bx;
+    uint out_base = gl_WorkGroupID.x * 128u;
+    for (uint pass = 0u; pass < 2u; ++pass) {
+        uint c = tid + pass * 64u;
+        uint col = out_base + c;
+        if (col < pc.H) {
+            float sum = 0.0;
+            for (uint w = 0u; w < 16u; ++w) sum += s_red[w][c];
+            sum *= pc.scale_out;
+            if (pc.add_mode != 0u) y_out[col] += sum;
+            else                   y_out[col]  = sum;
+        }
+    }
+}

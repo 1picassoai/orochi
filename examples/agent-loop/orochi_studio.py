@@ -184,10 +184,18 @@ def extract_files(text: str) -> list:
         if rel and content.strip():
             out.append((rel, content.rstrip() + "\n"))
     if not out:
-        # Fallback: standard ```python block with optional filename hint above it
-        for m in re.finditer(r"(?:(?:`|[*_# ]+)([A-Za-z0-9_./-]+\.(?:py|js|mjs|ts|json|sh))(?:`|[*_ ]+)?[^\n]*\r?\n)?```(?:python|py|javascript|js|ts)\r?\n(.*?)\r?\n```[ \t]*(?=\r?\n|$)", clean, flags=re.S):
-            rel = (m.group(1) or "solution.py").strip()
-            content = m.group(2)
+        # Fallback: standard ```typescript/tsx/ts/js/python block with optional filename hint above or on line 1
+        for m in re.finditer(r"(?:(?:`|[*_# ]+)([A-Za-z0-9_./-]+\.(?:tsx?|jsx?|py|mjs|json|sh))(?:`|[*_ ]+)?[^\n]*\r?\n)?```(python|py|javascript|js|jsx|typescript|tsx|ts)\r?\n(.*?)\r?\n```[ \t]*(?=\r?\n|$)", clean, flags=re.S):
+            lang = (m.group(2) or "").lower()
+            content = m.group(3)
+            rel = (m.group(1) or "").strip()
+            if not rel:
+                first_ln = content.lstrip().splitlines()[0] if content.strip() else ""
+                fm = re.search(r"([A-Za-z0-9_./-]+\.(?:tsx?|jsx?|py|mjs))", first_ln)
+                if fm:
+                    rel = fm.group(1)
+                else:
+                    rel = "solution.tsx" if lang == "tsx" else ("solution.ts" if lang in ("ts", "typescript") else ("solution.js" if lang in ("js", "jsx", "javascript") else "solution.py"))
             if content.strip():
                 out.append((rel, content.rstrip() + "\n"))
     return out
@@ -243,7 +251,7 @@ def list_workspace_files(workspace: Path) -> list:
 
 def detect_default_test_cmd(workspace: Path) -> str:
     files = [f["path"] for f in list_workspace_files(workspace)]
-    ts_tests = [f for f in files if f.endswith(".ts") and ("test" in Path(f).name.lower() or "spec" in Path(f).name.lower())]
+    ts_tests = [f for f in files if f.endswith((".ts", ".tsx")) and ("test" in Path(f).name.lower() or "spec" in Path(f).name.lower())]
     if ts_tests:
         return "jest"
     py_tests = [f for f in files if f.endswith(".py") and ("test" in Path(f).name.lower())]
@@ -252,7 +260,7 @@ def detect_default_test_cmd(workspace: Path) -> str:
     js_tests = [f for f in files if (f.endswith(".mjs") or f.endswith(".js")) and ("test" in Path(f).name.lower())]
     if js_tests:
         return "node --test " + " ".join(js_tests)
-    if any(f.endswith(".ts") for f in files):
+    if any(f.endswith((".ts", ".tsx")) for f in files):
         return "jest"
     return f"{sys.executable} -m unittest discover -v"
 
@@ -263,25 +271,34 @@ def ensure_ts_runner_config(workspace: Path):
     dist_dir = workspace / ".orochi_dist"
     if dist_dir.exists():
         shutil.rmtree(dist_dir, ignore_errors=True)
+    ws_files = [f["path"] for f in list_workspace_files(workspace)]
+    has_tsx = any(f.endswith(".tsx") for f in ws_files)
     tsconfig_p = workspace / ".tsconfig.orochi.json"
     tsconfig_p.write_text(json.dumps({
         "compilerOptions": {
             "target": "ES2020",
             "module": "CommonJS",
+            "lib": ["ES2020", "DOM", "DOM.Iterable"],
+            "jsx": "react-jsx",
             "strict": True,
             "esModuleInterop": True,
             "skipLibCheck": True,
             "outDir": str(dist_dir),
             "typeRoots": [str(runner / "@types")],
-            "types": ["jest"],
+            "types": ["jest", "react", "react-dom"] if has_tsx else ["jest"],
         },
-        "include": ["*.ts", "**/*.ts"],
+        "include": ["*.ts", "**/*.ts", "*.tsx", "**/*.tsx"],
     }, indent=2), encoding="utf-8")
+    jest_setup_p = runner_dir / "jest.setup.cjs"
+    jest_setup_p.write_text("try { require('@testing-library/jest-dom'); } catch (e) {}\n", encoding="utf-8")
     jest_cfg_p = runner_dir / "jest.config.cjs"
+    env_name = "jsdom" if has_tsx else "node"
+    setup_line = f"  setupFilesAfterEnv: [{json.dumps(str(jest_setup_p))}],\n" if has_tsx else ""
     jest_cfg_p.write_text(
         f"module.exports = {{\n"
         f"  rootDir: {json.dumps(str(dist_dir))},\n"
-        f"  testEnvironment: 'node',\n"
+        f"  testEnvironment: {json.dumps(env_name)},\n"
+        f"{setup_line}"
         f"  testMatch: ['**/?(*.)+(spec|test).js'],\n"
         f"}};\n",
         encoding="utf-8",
@@ -323,7 +340,7 @@ def parse_test_counts(output: str, returncode: int) -> tuple:
 
 def run_test_command(workspace: Path, cmd: str) -> dict:
     files = [f["path"] for f in list_workspace_files(workspace)]
-    has_ts = any(f.endswith(".ts") for f in files)
+    has_ts = any(f.endswith((".ts", ".tsx")) for f in files)
     cmd_clean = (cmd or "").strip()
     if not cmd_clean:
         cmd_clean = detect_default_test_cmd(workspace)
@@ -568,29 +585,36 @@ class StudioSession:
                             f"Output a 1-2 sentence summary and ONLY the updated/new ```file:filename.ext``` block(s)."
                         )
                 else:
-                    dev_msg = (
-                        f"[ROLE: DEV] QA tests FAILED in Cycle {cyc - 1}. Fix the root cause cleanly.\n"
-                        f"Do NOT weaken or delete QA tests. Output a 1-2 sentence fix note and ONLY the updated implementation ```file:...``` block(s).\n\n"
-                        f"{fail_feedback}"
-                    )
+                    test_file_err = bool(re.search(r"[\w./-]+\.(?:test|spec)\.(?:tsx?|jsx?|mjs|py)\b.*(?:error TS|SyntaxError|ParseError|Unexpected token)", fail_feedback, re.I))
+                    if test_file_err:
+                        dev_msg = (
+                            f"[ROLE: DEV] Compile/syntax error in Cycle {cyc - 1} is inside the TEST file itself.\n"
+                            f"Fix the broken test file cleanly (keep all required test cases, emit the complete fixed ```file:...``` block for the test file). "
+                            f"Do NOT rewrite clean implementation files unless they also have errors.\n\n"
+                            f"{fail_feedback}"
+                        )
+                    else:
+                        dev_msg = (
+                            f"[ROLE: DEV] QA tests FAILED in Cycle {cyc - 1}. Fix the root cause cleanly.\n"
+                            f"Do NOT weaken or delete QA tests. Output a 1-2 sentence fix note and ONLY the updated implementation ```file:...``` block(s).\n\n"
+                            f"{fail_feedback}"
+                        )
 
                 self.messages.append({"role": "user", "content": dev_msg})
                 dev_resp = call_llm_stream(
                     self.orochi_url,
                     model,
                     self.messages,
-                    temperature=0.1,
-                    max_tokens=6144,
+                    temperature=0.4,
+                    max_tokens=8192,
                     on_token=self._make_streamer(f"DEV · Cycle {cyc}"),
                     cancel_fn=lambda: self.cancel,
                 )
                 dev_text = dev_resp["choices"][0]["message"]["content"]
                 dev_m = self._record_llm_metrics(dev_resp)
-                # Guard against in-context truncation mimicry if output hit token cap mid-fence
-                stored_dev_text = dev_text
-                if dev_m["completion_tokens"] >= 6140 or dev_text.count("```") % 2 == 1:
-                    stored_dev_text = dev_text.rstrip() + "\n```\n[Output hit token limit; complete the remaining file cleanly on next turn.]"
-                self.messages.append({"role": "assistant", "content": stored_dev_text})
+                # CRITICAL: Never mutate assistant text — keep byte-for-byte identical for 98%+ KV+DeltaNet prefix cache hit!
+                dev_was_truncated = (dev_m["completion_tokens"] >= 8185 or dev_text.count("```") % 2 == 1)
+                self.messages.append({"role": "assistant", "content": dev_text})
 
                 written_dev = []
                 for rel, content in extract_files(dev_text):
@@ -620,9 +644,9 @@ class StudioSession:
                 written_qa = []
                 qa_m = None
                 ws_files_now = [f["path"] for f in list_workspace_files(self.workspace)]
-                has_ts_ws = any(f.endswith(".ts") for f in ws_files_now)
+                has_ts_ws = any(f.endswith((".ts", ".tsx")) for f in ws_files_now) or bool(re.search(r"\b(?:typescript|jest|\.tsx?)\b", user_prompt, re.I))
                 has_existing_ts_test = any(
-                    f.endswith(".ts") and ("test" in Path(f).name.lower() or "spec" in Path(f).name.lower())
+                    f.endswith((".ts", ".tsx")) and ("test" in Path(f).name.lower() or "spec" in Path(f).name.lower())
                     for f in ws_files_now
                 )
                 if need_qa_write and has_existing_ts_test and not is_followup:
@@ -656,8 +680,8 @@ class StudioSession:
                         self.orochi_url,
                         model,
                         self.messages,
-                        temperature=0.1,
-                        max_tokens=3072,
+                        temperature=0.3,
+                        max_tokens=4096,
                         on_token=self._make_streamer(f"QA · Writing Tests"),
                         cancel_fn=lambda: self.cancel,
                     )

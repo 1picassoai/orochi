@@ -1,0 +1,32 @@
+#version 450
+
+// Fast Walsh-Hadamard Transform (block size 32, normalized by 1/sqrt(32))
+// Dispatch: (N / 32, 1, 1) x 32 threads. Orthogonal: (H w) . (H x) == w . x!
+layout(local_size_x = 32) in;
+
+layout(std430, binding = 0) readonly buffer InBuf  { float x_in[]; };
+layout(std430, binding = 1) writeonly buffer OutBuf { float x_out[]; };
+
+layout(push_constant) uniform PC {
+    uint N;
+} pc;
+
+shared float s[32];
+
+void main() {
+    uint base = gl_WorkGroupID.x * 32u;
+    uint tid  = gl_LocalInvocationID.x;
+    if (base + tid >= pc.N) return;
+    s[tid] = x_in[base + tid];
+    barrier();
+
+    for (uint stride = 1u; stride < 32u; stride <<= 1u) {
+        uint partner = tid ^ stride;
+        float a = s[tid];
+        float b = s[partner];
+        barrier();
+        s[tid] = ((tid & stride) == 0u) ? (a + b) : (b - a);
+        barrier();
+    }
+    x_out[base + tid] = s[tid] * 0.1767766953; // 1 / sqrt(32)
+}
