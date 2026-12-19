@@ -2,9 +2,7 @@
   var KEY = "orochi_theme";
   var saved = null;
   try { saved = localStorage.getItem(KEY); } catch (_) {}
-  var initial = (saved === "dark" || saved === "light")
-    ? saved
-    : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  var initial = (saved === "dark" || saved === "light") ? saved : "dark";
 
   document.documentElement.setAttribute("data-theme", initial);
 
