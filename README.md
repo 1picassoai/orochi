@@ -12,9 +12,7 @@
   <h1>OROCHI &nbsp;大蛇</h1>
 
   <p>
-    <a href="https://github.com/1picassoai/orochi/stargazers"><img src="https://img.shields.io/badge/%E2%98%85%20IF%20YOU%20USE%20OROCHI%20%E2%80%94%20DROP%20A%20STAR%20UP%20TOP%20%E2%86%97-FREE%20FOR%20INDIE%20DEVS-F6C453?style=for-the-badge&amp;labelColor=1B1916" alt="Star OROCHI on GitHub" height="36" /></a>
-    &nbsp;
-    <a href="https://github.com/1picassoai/orochi/stargazers"><img src="https://img.shields.io/github/stars/1picassoai/orochi?style=for-the-badge&amp;label=%E2%98%85%20STARS&amp;color=D99B26&amp;labelColor=1B1916" alt="GitHub Stars" height="36" /></a>
+    <a href="https://github.com/1picassoai/orochi/stargazers"><img src="https://img.shields.io/badge/%E2%98%85%20USE%20OROCHI%3F%20DROP%20A%20STAR%20UP%20TOP%20%E2%86%97-FF6B00?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Star OROCHI on GitHub" height="46" /></a>
   </p>
 
   <p><strong>Run Qwen3.5-35B-A3B at 38 tok/s on a single 8 GB GPU from your existing <code>.gguf</code> — 262K context via KV-Vault, 99.5% KV cache hit, 0% CUDA, 0% Python.</strong></p>
