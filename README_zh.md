@@ -11,17 +11,20 @@
 
   <h1>OROCHI &nbsp;大蛇</h1>
 
-  <p><strong>在单张 8 GB 消费级显卡上流畅运行 55 GB+ 全稠密（Full Dense）27B 与 72 GB MoE 大模型 —— 纯 C++17 + Vulkan 1.2（0% CUDA、0% Python、0% PyTorch）。</strong></p>
+  <p>
+    <a href="https://github.com/1picassoai/orochi#top"><img src="https://img.shields.io/badge/%E2%98%85%20IF%20YOU%20USE%20OROCHI%2C%20SHOW%20US%20SOME%20LOVE%20BY%20DROPPING%20A%20STAR%20ON%20GITHUB%20%E2%86%97-FF6B00?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Star OROCHI on GitHub" height="46" /></a>
+  </p>
+
+  <p><strong>在单张 8 GB 消费级显卡上流畅运行 Meta Muse-Glimmer-1.5 (30B, 19.1 tok/s) 与 Qwen3.5-35B-A3B (38 tok/s) —— 262K 上下文（KV-Vault），支持 Windows &amp; Linux，纯 C++17 + Vulkan 1.2（0% CUDA、0% Python）。</strong></p>
 
   <p>
-    仅 <strong>847 KB</strong> 的单一原生可执行文件（<code>348 KB</code> <code>.tar.gz</code>），内置 GPU 自动探测、标准 Hugging Face <code>.safetensors</code> 流式边下边压缩、GPU + 内存双脑协同，以及本地 Web 对话界面与 OpenAI 兼容 API。
+    开源（<strong>AGPL-3.0 + 商业授权</strong>）单一 <strong>&lt;1 MB</strong> 原生可执行文件，支持直接加载本地量化 <code>.gguf</code> 与标准 Hugging Face <code>.safetensors</code>，内置 GPU 自动探测、GPU + 内存双脑协同以及 OpenAI 兼容 API。
   </p>
 
   <p>
-    <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/badge/release-v0.2.0%20Linux%20x86__64-215440?style=flat-square" alt="Release v0.2.0" /></a>
-    <img src="https://img.shields.io/badge/runtime-Pure%20Vulkan%201.2%20(0%25%20CUDA)-B8351A?style=flat-square" alt="Pure Vulkan 1.2" />
-    <img src="https://img.shields.io/badge/27B%20Dense%208GB-16.77%20tok%2Fs%20%7C%2078.05%25%20HE-215440?style=flat-square" alt="27B Dense" />
-    <img src="https://img.shields.io/badge/35B%20MoE%208GB-21.35%20tok%2Fs%20%7C%2090.85%25%20HE-B8351A?style=flat-square" alt="35B MoE" />
+    <a href="https://github.com/1picassoai/orochi/releases/latest"><img src="https://img.shields.io/badge/Download%20v0.2.3-Windows%20%26%20Linux%20x86__64-FF6B00?style=for-the-badge&amp;labelColor=1B1916" alt="Release v0.2.3" /></a>
+    <img src="https://img.shields.io/badge/Meta%20Muse--Glimmer--1.5%2030B-19.1%20tok%2Fs%20%7C%20262K%20ctx-B8351A?style=flat-square" alt="Muse-Glimmer-1.5 30B" />
+    <img src="https://img.shields.io/badge/Qwen3.5%2035B%20MoE%208GB-38.1%20tok%2Fs%20%7C%20262K%20ctx-215440?style=flat-square" alt="35B MoE" />
   </p>
 
   <p>

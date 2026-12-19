@@ -96,6 +96,12 @@
             const uint16_t* erow = model.embed_bf16.data() + (size_t)tid * H;
             const float esc = C.embed_scale;
             for (int i = 0; i < H; ++i) X_b[b][i] = bf16_to_f32(erow[i]) * esc;
+            if (C.embed_rms_norm) {
+                double ss = 0.0;
+                for (int i = 0; i < H; ++i) ss += (double)X_b[b][i] * (double)X_b[b][i];
+                float inv = 1.0f / std::sqrt((float)(ss / (double)H) + C.rms_norm_eps);
+                for (int i = 0; i < H; ++i) X_b[b][i] *= inv;
+            }
         }
 
         float* io = (float*)b_io.mapped;
@@ -120,6 +126,8 @@
             dispatch2d(pipes[m.slab_id], &pc, sizeof(pc), ((uint32_t)m.M + 15u) / 16u, ((uint32_t)B + 15u) / 16u);
         };
         uint32_t opw = C.one_plus_w_norm ? 1u : 0u;
+        const float post_eps = (C.post_norm_eps > 0.0f) ? C.post_norm_eps : C.rms_norm_eps;
+        (void)post_eps;
         uint32_t act_mode = C.use_gelu ? 4u : 0u;
         uint32_t q_dim = (uint32_t)C.max_q_dim();
         uint32_t q_proj_out = C.has_q_gate ? (q_dim * 2u) : q_dim;
@@ -232,7 +240,7 @@
                 emit_b(p_bl_o, L.wo, aout_dim, (uint32_t)H);
                 barrier();
                 if (L.has_post_norms) {
-                    RmsPC rpa{L.post_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                    RmsPC rpa{L.post_ln_off, (uint32_t)H, post_eps, opw};
                     dispatch(p_rmsnorm_sub_b, &rpa, sizeof(rpa), (uint32_t)B);
                     barrier();
                     dispatch(p_add_xn_b, &va_b, sizeof(va_b), ((uint32_t)(B * H) + 255u) / 256u);
@@ -269,7 +277,7 @@
                 }
                 barrier();
                 if (L.has_post_norms) {
-                    RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                    RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, post_eps, opw};
                     dispatch(p_rmsnorm_sub_b, &rpf, sizeof(rpf), (uint32_t)B);
                     barrier();
                     dispatch(p_add_xn_b, &va_b, sizeof(va_b), ((uint32_t)(B * H) + 255u) / 256u);
@@ -402,7 +410,7 @@
             }
             barrier();
             if (L.has_post_norms) {
-                RmsPC rpa{L.post_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                RmsPC rpa{L.post_ln_off, (uint32_t)H, post_eps, opw};
                 dispatch(p_rmsnorm_sub_b, &rpa, sizeof(rpa), (uint32_t)B);
                 barrier();
                 dispatch(p_add_xn_b, &va_b, sizeof(va_b), ((uint32_t)(B * H) + 255u) / 256u);
@@ -550,7 +558,7 @@
                     float* dst = X_b[b].data();
                     double ss = 0.0;
                     for (int i = 0; i < H; ++i) { float v = gs[i] + cs[i]; ss += (double)v * (double)v; }
-                    float inv = 1.0f / std::sqrt((float)(ss / (double)H) + C.rms_norm_eps);
+                    float inv = 1.0f / std::sqrt((float)(ss / (double)H) + post_eps);
                     for (int i = 0; i < H; ++i) {
                         float wt = C.one_plus_w_norm ? (1.0f + pfw[i]) : pfw[i];
                         dst[i] = (dst[i] + (gs[i] + cs[i]) * inv * wt) * lsc;
@@ -759,6 +767,12 @@
             const uint16_t* erow = model.embed_bf16.data() + (size_t)tid * H;
             const float esc = C.embed_scale;
             for (int i = 0; i < H; ++i) X_b[b][i] = bf16_to_f32(erow[i]) * esc;
+            if (C.embed_rms_norm) {
+                double ss = 0.0;
+                for (int i = 0; i < H; ++i) ss += (double)X_b[b][i] * (double)X_b[b][i];
+                float inv = 1.0f / std::sqrt((float)(ss / (double)H) + C.rms_norm_eps);
+                for (int i = 0; i < H; ++i) X_b[b][i] *= inv;
+            }
         }
 
         float* io = (float*)b_io.mapped;
@@ -774,6 +788,8 @@
         };
 
         uint32_t opw = C.one_plus_w_norm ? 1u : 0u;
+        const float post_eps = (C.post_norm_eps > 0.0f) ? C.post_norm_eps : C.rms_norm_eps;
+        (void)post_eps;
         uint32_t act_mode = C.use_gelu ? 4u : 0u;
         uint32_t q_dim = (uint32_t)C.max_q_dim();
         uint32_t q_proj_out = C.has_q_gate ? (q_dim * 2u) : q_dim;

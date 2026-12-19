@@ -1,7 +1,7 @@
-# Installing & Running OROCHI (`v0.2.1`)
+# Installing & Running OROCHI (`v0.2.3`)
 
-OROCHI is a single, self-contained **Pure C++17 + Vulkan 1.2** binary (`958 KB`, `393 KB` `.tar.gz`) — **0% CUDA, 0% Python, 0% PyTorch**.  
-It runs standard, unmodified open-weights models (Full Dense, MoE, and NVIDIA Nemotron Decision models) directly on consumer GPUs (NVIDIA, AMD, or Intel).
+OROCHI is a single, self-contained **Pure C++17 + Vulkan 1.2** binary (`<1 MB` compressed) — **0% CUDA, 0% Python, 0% PyTorch**.  
+It runs standard quantized `.gguf` files (Meta `Muse-Glimmer-1.5-30B`, `Qwen3.5-35B-A3B`, etc.) and raw Hugging Face `.safetensors` directly on consumer GPUs (NVIDIA, AMD, or Intel).
 
 > **Requirements:** Windows 10/11 `x86_64` or Linux `x86_64` with any Vulkan 1.2–capable GPU (NVIDIA, AMD, or Intel).  
 > Standard desktop Windows & Linux GPU drivers already include `vulkan-1.dll` / `libvulkan.so.1`. On minimal/headless Ubuntu or Docker containers, install `sudo apt install -y libvulkan1 libegl1` (NVIDIA) or `sudo apt install -y libvulkan1 mesa-vulkan-drivers` (AMD/Intel). No CUDA Toolkit, no Vulkan SDK, no MSVC Redistributable, no Python, and no PyTorch needed.
@@ -18,7 +18,7 @@ Install the standalone `orochi.exe` (`764 KB` zip, zero external DLLs) with one 
 irm https://orochi.juvina.ai/install.ps1 | iex
 ```
 
-Or download `orochi-v0.2.1-windows-x86_64.zip` directly from **[GitHub Releases](https://github.com/1picassoai/orochi/releases)** and extract `orochi.exe`.
+Or download `orochi-v0.2.3-windows-x86_64.zip` directly from **[GitHub Releases](https://github.com/1picassoai/orochi/releases/latest)** and extract `orochi.exe`.
 
 ### Linux `x86_64`
 
@@ -28,10 +28,10 @@ Install the single binary with one command:
 curl -fsSL https://orochi.juvina.ai/install.sh | sh
 ```
 
-Or download `orochi-v0.2.1-linux-x86_64.tar.gz` directly from **[GitHub Releases](https://github.com/1picassoai/orochi/releases)**, extract it, and make it executable:
+Or download `orochi-v0.2.3-linux-x86_64.tar.gz` directly from **[GitHub Releases](https://github.com/1picassoai/orochi/releases/latest)**, extract it, and make it executable:
 
 ```bash
-tar -xzf orochi-v0.2.1-linux-x86_64.tar.gz
+tar -xzf orochi-v0.2.3-linux-x86_64.tar.gz
 chmod +x orochi
 ```
 

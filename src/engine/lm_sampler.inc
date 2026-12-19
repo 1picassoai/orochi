@@ -110,6 +110,9 @@
                     }
                     exact_sc[i] = hsum256(acc);
                 }
+                if (C.logit_scale != 1.0f) {
+                    exact_sc[i] *= C.logit_scale;
+                }
                 if (C.final_logit_softcapping > 0.0f) {
                     exact_sc[i] = C.final_logit_softcapping * std::tanh(exact_sc[i] / C.final_logit_softcapping);
                 }

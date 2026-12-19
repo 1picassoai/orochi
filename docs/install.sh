@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
-# OROCHI v0.2.2 — 1-Line Linux x86_64 Installer (Open Source C++17 + Vulkan 1.2 · 0% CUDA · 0% Python)
+# OROCHI v0.2.3 — 1-Line Linux x86_64 Installer (Open Source C++17 + Vulkan 1.2 · 0% CUDA · 0% Python)
 set -eu
 
-VER="v0.2.2"
+VER="v0.2.3"
 BIN_DIR="${OROCHI_BIN_DIR:-$HOME/.local/bin}"
 URL="https://github.com/1picassoai/orochi/releases/download/${VER}/orochi-${VER}-linux-x86_64.tar.gz"
 

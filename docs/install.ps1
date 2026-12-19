@@ -1,7 +1,7 @@
-﻿# OROCHI v0.2.2 — 1-Line Windows x86_64 Installer (Open Source C++17 + Vulkan 1.2 · 0% CUDA · 0% Python)
+﻿# OROCHI v0.2.3 — 1-Line Windows x86_64 Installer (Open Source C++17 + Vulkan 1.2 · 0% CUDA · 0% Python)
 $ErrorActionPreference = "Stop"
 
-$Ver = "v0.2.2"
+$Ver = "v0.2.3"
 $BinDir = if ($env:OROCHI_BIN_DIR) { $env:OROCHI_BIN_DIR } else { Join-Path $env:USERPROFILE ".local\bin" }
 $Url = "https://github.com/1picassoai/orochi/releases/download/$Ver/orochi-$Ver-windows-x86_64.zip"
 

@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>OROCHI 大蛇 — Run 35B MoE at 38 tok/s on an 8 GB GPU</title>
+<title>OROCHI 大蛇 — Run Meta Muse-Glimmer-1.5 (30B) &amp; Qwen3.5-35B on an 8 GB GPU</title>
 <link rel="icon" type="image/png" href="./favicon.png" />
 <script src="./orochi-theme.js"></script>
-<meta name="description" content="Open-source Pure C++17 + Vulkan 1.2 engine. Run Qwen3.5-35B-A3B from your existing .gguf at 38 tok/s on an 8 GB GPU — 262K context via KV-Vault (25 MB hot VRAM), 99.5% KV cache hit, 0% CUDA, 0% Python." />
-<meta property="og:title" content="OROCHI 大蛇 — 35B MoE at 38 tok/s &amp; 262K Context on an 8 GB GPU (Open Source)" />
-<meta property="og:description" content="Bring your own .gguf. Qwen3.5-35B-A3B at 38 tok/s on an 8 GB RTX 3070, 262K context (KV-Vault 25 MB hot VRAM), 99.5% KV cache hit, 90.85% HumanEval. 0% CUDA, 0% Python." />
-<meta property="og:image" content="https://orochi.juvina.ai/assets/orochi_35b_gguf_sketch_card.jpg" />
+<meta name="description" content="Open-source Pure C++17 + Vulkan 1.2 engine. Run Meta Muse-Glimmer-1.5 (30B, Apache-2.0) at 19.1 tok/s and Qwen3.5-35B-A3B at 38 tok/s on an 8 GB GPU — 262K context via KV-Vault, Windows &amp; Linux, 0% CUDA, 0% Python." />
+<meta property="og:title" content="OROCHI 大蛇 — Run Meta Muse-Glimmer-1.5 (30B) at 19.1 tok/s on an 8 GB GPU" />
+<meta property="og:description" content="Meta's official runtime has no Windows support and wants 24 GB VRAM + CUDA 13.2. OROCHI v0.2.3 runs Muse-Glimmer-1.5-30B at 19.1 tok/s with 262K context on an 8 GB RTX 3070 (Windows &amp; Linux, 0% CUDA, 0% Python)." />
+<meta property="og:image" content="https://orochi.juvina.ai/assets/orochi_muse_glimmer_poster.jpg" />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:image" content="https://orochi.juvina.ai/assets/orochi_35b_gguf_sketch_card.jpg" />
+<meta name="twitter:image" content="https://orochi.juvina.ai/assets/orochi_muse_glimmer_poster.jpg" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700;800&family=Yuji+Boku&display=swap" rel="stylesheet" />
@@ -371,7 +371,7 @@
     <a class="brand" href="./">
       <img src="./favicon.png" alt="OROCHI" />
       <span class="brand-name">OROCHI</span>
-      <span class="brand-tag">v0.2.2 · AGPL-3.0</span>
+      <span class="brand-tag">v0.2.3 · AGPL-3.0</span>
     </a>
     <div class="nav-links">
       <a href="#proof">Live Numbers</a>
@@ -389,9 +389,9 @@
   <!-- SECTION 1: WHAT IS OROCHI -->
   <section id="about">
     <p class="kicker">01 · What is OROCHI</p>
-    <h1>Run 35B MoE at 38 tok/s on the 8 GB GPU you already own.</h1>
+    <h1>Run Meta Muse-Glimmer-1.5 (30B) &amp; Qwen3.5-35B on the 8 GB GPU you already own.</h1>
     <p class="lead">
-      OROCHI is a single <strong>&lt;1 MB</strong> open-source Pure C++17 + Vulkan 1.2 inference engine for NVIDIA, AMD, and Intel GPUs. Point it directly at your existing quantized <strong><code>.gguf</code></strong> file (or Hugging Face <code>.safetensors</code>) — zero CUDA, zero Python, zero slowdown as context grows.
+      OROCHI is a single <strong>&lt;1 MB</strong> open-source Pure C++17 + Vulkan 1.2 inference engine for Windows &amp; Linux (NVIDIA, AMD, and Intel GPUs). Point it directly at your local quantized <strong><code>.gguf</code></strong> file — zero CUDA, zero Python, zero slowdown as context grows.
     </p>
     <div class="actions">
       <a class="btn btn-star" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener">★ Star OROCHI on GitHub</a>
@@ -399,29 +399,67 @@
     </div>
     <div class="pillars">
       <div class="pillar">
-        <h3>Bring Your Own Local Quants</h3>
-        <p>Loads your existing <code>.gguf</code> files (<code>Q4_K_M</code>, <code>Q5_K</code>, <code>Q6_K</code>, <code>Q8_0</code>, <code>IQ4_XS</code>) straight off disk — embedded tokenizer &amp; config auto-probed, no redownloads.</p>
+        <h3>Day-0 Meta Muse-Glimmer-1.5 (Apache-2.0)</h3>
+        <p>Meta's official runtime has no Windows support and wants 18–24 GB VRAM + CUDA 13.2. OROCHI runs the official <code>15.69 GB</code> <code>.gguf</code> at <strong>19.1 tok/s</strong> on an <strong>8 GB GPU</strong> (Windows &amp; Linux).</p>
       </div>
       <div class="pillar">
         <h3>Dual-Brain GPU + RAM Engine</h3>
-        <p>Probes your exact GPU VRAM and dynamically packs the attention backbone + <strong>111/256</strong> hot MoE experts onto GPU while overlapping cold experts across AVX2 CPU cores.</p>
+        <p>Probes your exact GPU VRAM and dynamically packs hot dense layers or MoE experts onto GPU while overlapping cold weights across AVX2 CPU cores inside 32 GB RAM.</p>
       </div>
       <div class="pillar">
         <h3>262K Context · KV-Vault</h3>
-        <p>Tiered 4-bit S4 KV-Vault holds a 25 MB hot VRAM window + lossless 4-bit CPU vault with exact AVX2 recall and <strong>99.5% prefix cache reuse</strong> so coding agents stay flat-fast.</p>
+        <p>Tiered 4-bit S4 KV-Vault holds 262,144 tokens in <strong>25–38 MB</strong> hot VRAM + lossless 4-bit CPU vault with exact AVX2 recall and <strong>1.08–1.2s warm TTFT</strong>.</p>
       </div>
     </div>
   </section>
 
-  <!-- SECTION 2: QWEN3.5-35B-A3B LIVE NUMBERS (EXACT 6 BOXES FROM ADVERT) -->
+  <!-- SECTION 2: LIVE NUMBERS ON 8 GB RTX 3070 -->
   <section id="proof">
-    <p class="kicker">02 · Verified Live on a Single 8 GB RTX 3070</p>
-    <h2>Qwen3.5-35B-A3B — Real Coding Speed, Real Context, Real Quality</h2>
+    <p class="kicker">02 · Verified Live on a Single 8 GB RTX 3070 (Day-0 v0.2.3)</p>
+    <h2>Meta Muse-Glimmer-1.5-30B — 19.1 tok/s · 262K Context · Windows &amp; Linux</h2>
     <p class="lead" style="margin-bottom:0;">
-      Measured live on an everyday 8 GB RTX 3070 + 6-core Ryzen 5 5600X running a plain 22 GB <code>Q4_K_M.gguf</code> — 0% CUDA, 0% Python, 0% speculative drafts (9/9 regression &amp; KV-Vault checks PASS).
+      Measured live on an everyday 8 GB RTX 3070 + 32 GB RAM running Meta's official Apache-2.0 <code>Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf</code> — 0% CUDA, 0% Python, 52/52 GPU layers (4.8K flushed needle recall &amp; live code exec PASS).
     </p>
 
     <div class="six-grid">
+      <div class="stat-box">
+        <div class="stat-label">Model (Apache-2.0)</div>
+        <div class="stat-val">Muse-Glimmer 1.5</div>
+        <div class="stat-sub">30B Full Dense &middot; 15.69 GB .gguf</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Decode Speed</div>
+        <div class="stat-val">19.1 tok/s</div>
+        <div class="stat-sub">52/52 GPU layers &middot; 13.7s cache boot</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Hardware</div>
+        <div class="stat-val">8 GB RTX 3070</div>
+        <div class="stat-sub">7.49 / 8.00 GB VRAM &middot; 32 GB RAM</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Context</div>
+        <div class="stat-val">262K Context</div>
+        <div class="stat-sub">KV-Vault &middot; 38.4 MB Hot VRAM</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Prefix Cache</div>
+        <div class="stat-val">1.08s Warm TTFT</div>
+        <div class="stat-sub">4.8K flushed needle recall PASS</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Coding Score</div>
+        <div class="stat-val">76.0% SWE-bench</div>
+        <div class="stat-sub">Verified &middot; Windows &amp; Linux</div>
+      </div>
+    </div>
+
+    <div class="sketch-frame">
+      <img src="./assets/orochi_muse_glimmer_poster.jpg" alt="OROCHI v0.2.3 — Run Meta Muse-Glimmer-1.5 (30B) at 19.1 tok/s on an 8 GB RTX 3070 with 262K Context (Windows &amp; Linux)" />
+    </div>
+
+    <h3 style="margin-top:38px;margin-bottom:10px;font-size:1.35rem;">Also Verified Live on 8 GB RTX 3070 — Qwen3.5-35B-A3B MoE</h3>
+    <div class="six-grid" style="margin-top:14px;">
       <div class="stat-box">
         <div class="stat-label">Model</div>
         <div class="stat-val">Qwen3.5-35B-A3B</div>
@@ -452,10 +490,6 @@
         <div class="stat-val">90.85% HumanEval</div>
         <div class="stat-sub">149 / 164 verified tasks</div>
       </div>
-    </div>
-
-    <div class="sketch-frame">
-      <img src="./assets/orochi_35b_gguf_sketch_card.jpg" alt="OROCHI — 35B MoE on an 8 GB GPU: 38 tok/s, 262K context, 99.5% KV cache hit, 90.85% HumanEval" />
     </div>
 
     <div class="sub-links">
@@ -514,10 +548,12 @@
 
     <div class="code-card run-card">
       <div class="code-head">
-        <span>Run your existing .gguf (OpenAI API on :8080 for Cline, Cursor, Aider &amp; Open WebUI)</span>
-        <button class="copy-btn" onclick="copyText(this, 'orochi probe\norochi run ./Qwen3.5-35B-A3B-Q4_K_M.gguf --ctx 262144 --port 8080')">Copy</button>
+        <span>Run Meta Muse-Glimmer-1.5 (30B) or Qwen3.5-35B .gguf (OpenAI API on :8080)</span>
+        <button class="copy-btn" onclick="copyText(this, 'orochi probe\norochi run ./Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --ctx 262144 --port 8080')">Copy</button>
       </div>
       <pre>orochi probe
+orochi run ./Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --ctx 262144 --port 8080
+# or Qwen3.5-35B-A3B (38 tok/s on 8 GB):
 orochi run ./Qwen3.5-35B-A3B-Q4_K_M.gguf --ctx 262144 --port 8080</pre>
     </div>
 

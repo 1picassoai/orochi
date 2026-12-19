@@ -319,7 +319,7 @@
 
                 const uint64_t MAX_SLAB = 3850ULL * 1024 * 1024;
                 uint64_t cur0 = 0, cur1 = 0, cur2 = 0, cur3 = 0, curc = 0;
-                std::vector<uint8_t> nslab0, nslab1, nslab2, nslab3, ncpu;
+                ByteSlab nslab0, nslab1, nslab2, nslab3, ncpu;
                 struct CopyPlan { S4Matrix* mat; int old_slab; uint64_t old_q, old_s; uint64_t qb, sb; };
                 std::vector<CopyPlan> bb_copies;
                 auto alloc_new = [&](int M, int K, S4Matrix& dst) {
@@ -456,9 +456,32 @@
                     std::memcpy(ns + cp.mat->off_q, os + cp.old_q, cp.qb);
                     std::memcpy(ns + cp.mat->off_s, os + cp.old_s, cp.sb);
                 }
+                // Precompute suffix minimum offsets per old slab so we can MADV_DONTNEED consumed pages
+                // chunk-by-chunk as nslab/ncpu demand-page in (cuts 30B+ peak RAM by ~11 GiB on 32 GB hosts!).
+                std::vector<std::array<uint64_t, 5>> suf_min(C.num_hidden_layers + 1);
+                {
+                    auto slab_idx = [](int sid) -> int { return (sid >= 0 && sid <= 3) ? sid : 4; };
+                    uint64_t szs[5] = { model.gpu_slab0.size(), model.gpu_slab1.size(),
+                                        model.gpu_slab2.size(), model.gpu_slab3.size(), model.cpu_slab.size() };
+                    for (int s = 0; s < 5; ++s) suf_min[C.num_hidden_layers][s] = szs[s];
+                    for (int li = C.num_hidden_layers - 1; li >= 0; --li) {
+                        suf_min[li] = suf_min[li + 1];
+                        auto upd = [&](const S4Matrix& m) {
+                            if (m.M <= 0 || m.K <= 0) return;
+                            int s = slab_idx(m.slab_id);
+                            uint64_t lo = std::min(m.off_q, m.off_s);
+                            if (lo < suf_min[li][s]) suf_min[li][s] = lo;
+                        };
+                        upd(old_g[li]); upd(old_u[li]); upd(old_d[li]); upd(old_cu[li]); upd(old_cd[li]);
+                    }
+                }
+                uint64_t released_end[5] = {0, 0, 0, 0, 0};
+                const int CHUNK_L = 8;
+                for (int li_base = 0; li_base < C.num_hidden_layers; li_base += CHUNK_L) {
+                int li_end = std::min(C.num_hidden_layers, li_base + CHUNK_L);
                 pool.run([&](int tid, int nt) {
                     static constexpr int SH[8] = {0, 16, 4, 20, 8, 24, 12, 28};
-                    for (int li = tid; li < C.num_hidden_layers; li += nt) {
+                    for (int li = li_base + tid; li < li_end; li += nt) {
                         const auto& L = model.layers[li];
                         int okh = old_kh[li];
                         int lkh = layer_kh[li];
@@ -608,11 +631,27 @@
                         }
                     }
                 });
-                model.gpu_slab0.swap(nslab0);
-                model.gpu_slab1.swap(nslab1);
-                model.gpu_slab2.swap(nslab2);
-                model.gpu_slab3.swap(nslab3);
-                model.cpu_slab.swap(ncpu);
+#ifndef _WIN32
+                {
+                    ByteSlab* slabs[5] = { &model.gpu_slab0, &model.gpu_slab1, &model.gpu_slab2, &model.gpu_slab3, &model.cpu_slab };
+                    for (int s = 0; s < 5; ++s) {
+                        uint64_t lim = suf_min[li_end][s];
+                        if (lim > released_end[s] + 4096ULL && slabs[s]->data()) {
+                            uintptr_t base = (uintptr_t)slabs[s]->data();
+                            uintptr_t a = (base + released_end[s] + 4095ULL) & ~(uintptr_t)4095ULL;
+                            uintptr_t b = (base + lim) & ~(uintptr_t)4095ULL;
+                            if (b > a) madvise((void*)a, (size_t)(b - a), MADV_DONTNEED);
+                            released_end[s] = lim;
+                        }
+                    }
+                }
+#endif
+                }
+                model.gpu_slab0.swap(nslab0); nslab0.clear();
+                model.gpu_slab1.swap(nslab1); nslab1.clear();
+                model.gpu_slab2.swap(nslab2); nslab2.clear();
+                model.gpu_slab3.swap(nslab3); nslab3.clear();
+                model.cpu_slab.swap(ncpu);    ncpu.clear();
                 double dp_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_dp0).count();
                 (void)min_lkh; (void)max_lkh; (void)base_kh; (void)min_sp; (void)max_sp;
                 printf("[OROCHI DUAL-BRAIN] Packed GPU+RAM layout in %.1f ms\n", dp_ms);
@@ -645,7 +684,7 @@
                 }
                 const uint64_t MAX_SLAB = (4ULL << 30) - (64ULL << 20);
                 uint64_t cur0 = 0, cur1 = 0;
-                std::vector<uint8_t> nslab0, nslab1;
+                ByteSlab nslab0, nslab1;
                 struct CopyPlan { S4Matrix* mat; int old_slab; uint64_t old_q, old_s; uint64_t qb, sb; };
                 std::vector<CopyPlan> bb_copies;
                 auto alloc_new = [&](int M, int K, S4Matrix& dst) {
@@ -783,7 +822,7 @@
                 });
                 model.gpu_slab0.swap(nslab0);
                 model.gpu_slab1.swap(nslab1);
-                std::vector<uint8_t>().swap(model.cpu_slab);
+                model.cpu_slab.clear();
                 double rp_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_rp0).count();
                 printf("[OROCHI ALL-GPU HEATMAP] Packed edge=%d / core=%d (avg %d/%d = %.1f%%) FULL 4-bit S4 neurons/L into %.2f GiB GPU VRAM in %.1f ms! (comp=%.2f)\n",
                        layer_kh[0], layer_kh[C.num_hidden_layers / 2], base_kh, I, 100.0 * base_kh / I,
@@ -890,8 +929,8 @@
         if (!model.cpu_slab.empty()) {
             madvise(model.cpu_slab.data(), model.cpu_slab.size(), MADV_HUGEPAGE);
         }
-        if (model.gpu_slab2.empty()) model.gpu_slab2.resize(256, 0);
-        if (model.gpu_slab3.empty()) model.gpu_slab3.resize(256, 0);
+        if (model.gpu_slab2.empty()) model.gpu_slab2.resize(256);
+        if (model.gpu_slab3.empty()) model.gpu_slab3.resize(256);
         b_slab0 = make_buf(model.gpu_slab0.size(), S, DL);
         upload_chunked(b_slab0, model.gpu_slab0.data(), model.gpu_slab0.size());
         b_slab1 = make_buf(model.gpu_slab1.size(), S, DL);
@@ -901,10 +940,10 @@
         b_slab3 = make_buf(model.gpu_slab3.size(), S, DL);
         upload_chunked(b_slab3, model.gpu_slab3.data(), model.gpu_slab3.size());
         if (!dual_brain_active || gpu_s2_k_auto > 0) {
-            std::vector<uint8_t>().swap(model.gpu_slab0);
-            std::vector<uint8_t>().swap(model.gpu_slab1);
-            std::vector<uint8_t>().swap(model.gpu_slab2);
-            std::vector<uint8_t>().swap(model.gpu_slab3);
+            model.gpu_slab0.clear();
+            model.gpu_slab1.clear();
+            model.gpu_slab2.clear();
+            model.gpu_slab3.clear();
         }
 
         b_misc = make_buf(std::max<size_t>(256, model.misc_f32.size() * 4), S, DL);

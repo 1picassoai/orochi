@@ -1,6 +1,6 @@
 # Security & Independent Verification
 
-Never run an unknown binary blindly. OROCHI's complete Pure C++17 + Vulkan 1.2 source code (`src/`, `shaders/`, `Makefile`) is open source under **AGPL-3.0** so you can audit every line and compile from source in 10 seconds — or independently verify our prebuilt `v0.2.2` release binaries below.
+Never run an unknown binary blindly. OROCHI's complete Pure C++17 + Vulkan 1.2 source code (`src/`, `shaders/`, `Makefile`) is open source under **AGPL-3.0** so you can audit every line and compile from source in 10 seconds — or independently verify our prebuilt `v0.2.3` release binaries below.
 
 ## 1. Zero-Network / Air-Gapped Verification
 `orochi probe` makes **zero network calls**. You can run `orochi probe` or `orochi run ./model.gguf` completely offline inside **Windows Sandbox** or **`docker run --network=none`**.
@@ -9,13 +9,13 @@ Never run an unknown binary blindly. OROCHI's complete Pure C++17 + Vulkan 1.2 s
 - **Windows (`orochi.exe`):** Imports **only 4 standard OS DLLs** — `KERNEL32.dll`, `msvcrt.dll`, `WS2_32.dll`, and `vulkan-1.dll`.
 - **Zero admin elevation**, zero registry writes, zero background daemons, zero telemetry.
 
-## 3. SHA-256 Checksums (`v0.2.2`)
-Verify directly against [`SHA256SUMS.txt`](https://github.com/1picassoai/orochi/releases/download/v0.2.2/SHA256SUMS.txt):
+## 3. SHA-256 Checksums (`v0.2.3`)
+Verify directly against [`SHA256SUMS.txt`](https://github.com/1picassoai/orochi/releases/download/v0.2.3/SHA256SUMS.txt):
 ```text
-eebad34c1d08933066aae4e70df661dd0f4decd4a9c9a48961c9ee85c4039b44  orochi
-ab786348f1875db1409df337d55e22016adb174881be1311729c2cdeceb3aed7  orochi.exe
-03748f539bd6df5e414bafb5a59e6d07cf8e3c7a0abcd503aee4863175b0525f  orochi-v0.2.2-linux-x86_64.tar.gz
-f4b1c9941f3e350019516eb4a08c416c419e9cb9900b10f5be9fbde5a79c28b7  orochi-v0.2.2-windows-x86_64.zip
+f0d3ef7e1fcbf8434f0af466f827f6650671e6ecfe492ad8350659692868ed1b  orochi
+9aae8d1be0b6f773471cd125726606a4a468dba5ad56287d0e42d7536e2474b2  orochi.exe
+a213bfe437dd679cb848da9c46b31776037d33907ce2ba8b4150afd5badcd6b4  orochi-v0.2.3-linux-x86_64.tar.gz
+58111f8dd35da9388a9af0fd325ef0607f80a43001cecc2e156160aa2bbbe1af  orochi-v0.2.3-windows-x86_64.zip
 ```
 
 ## 4. Full Open-Source Code & Audit Surface

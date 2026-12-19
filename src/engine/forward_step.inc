@@ -26,6 +26,12 @@
         const uint16_t* erow = model.embed_bf16.data() + (size_t)tok_id * H;
         const float esc = C.embed_scale;
         for (int i = 0; i < H; ++i) io[i] = bf16_to_f32(erow[i]) * esc;
+        if (C.embed_rms_norm) {
+            double ss = 0.0;
+            for (int i = 0; i < H; ++i) ss += (double)io[i] * (double)io[i];
+            float inv = 1.0f / std::sqrt((float)(ss / (double)H) + C.rms_norm_eps);
+            for (int i = 0; i < H; ++i) io[i] *= inv;
+        }
 
         begin_cmd();
         VkBufferCopy c_emb{0, 0, (VkDeviceSize)H * 4};
@@ -48,6 +54,7 @@
         };
 
         uint32_t opw = C.one_plus_w_norm ? 1u : 0u;
+        const float post_eps = (C.post_norm_eps > 0.0f) ? C.post_norm_eps : C.rms_norm_eps;
         uint32_t act_mode = C.use_gelu ? 4u : 0u;
         uint32_t lin_c = (uint32_t)(C.lin_nk * C.lin_kd * 2 + C.lin_nv * C.lin_vd);
 
@@ -130,7 +137,7 @@
             barrier();
             VecPC va{1, (uint32_t)H, 1.0f, 0};
             if (L.has_post_norms) {
-                RmsPC rpa{L.post_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                RmsPC rpa{L.post_ln_off, (uint32_t)H, post_eps, opw};
                 dispatch(p_rmsnorm_sub, &rpa, sizeof(rpa), 1);
                 barrier();
                 dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
@@ -272,7 +279,7 @@
                     }
                     barrier();
                     if (L.has_post_norms) {
-                        RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                        RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, post_eps, opw};
                         dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);
                         barrier();
                         dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
@@ -351,7 +358,7 @@
                         dispatch(p_add_sub, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
                         if (k_tail <= 0) { barrier(); continue; }
                     } else if (k_tail <= 0) {
-                        RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                        RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, post_eps, opw};
                         dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);
                         barrier();
                         dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
@@ -380,7 +387,7 @@
                     if (L.has_post_norms) {
                         dispatch(p_add_io_sub, &vc, sizeof(vc), ((uint32_t)H + 255u) / 256u);
                         barrier();
-                        RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                        RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, post_eps, opw};
                         dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);
                         barrier();
                         dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
@@ -469,7 +476,7 @@
                         dispatch(p_add_io_sub, &vc, sizeof(vc), ((uint32_t)H + 255u) / 256u);
                         barrier();
                     }
-                    RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                    RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, post_eps, opw};
                     dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);
                     barrier();
                     dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
@@ -620,7 +627,7 @@
                 }
                 barrier();
                 if (L.has_post_norms) {
-                    RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                    RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, post_eps, opw};
                     dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);
                     barrier();
                     dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
