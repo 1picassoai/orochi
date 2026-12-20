@@ -20,11 +20,6 @@
     <a href="https://github.com/1picassoai/orochi/stargazers"><img src="https://img.shields.io/github/stars/1picassoai/orochi?style=for-the-badge&amp;color=FF6B00&amp;labelColor=1B1916&amp;label=Stars" alt="GitHub Stars" /></a>
     <a href="https://orochi.juvina.ai"><img src="https://img.shields.io/badge/Configure%20%26%20Launch-Interactive%20Builder-215440?style=for-the-badge&amp;labelColor=1B1916" alt="コマンドビルダーで設定・起動" /></a>
   </p>
-
-  <br />
-  <a href="https://orochi.juvina.ai">
-    <img src="./assets/orochi_muse_glimmer_poster.jpg" alt="OROCHI v0.2.3 — 8 GB RTX 3070 で Meta Muse-Glimmer-1.5 (30B) を 19.1 tok/s・262K コンテキストで実行" width="100%" />
-  </a>
 </div>
 
 ---
