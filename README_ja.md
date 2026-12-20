@@ -6,89 +6,97 @@
   </p>
 
   <a href="https://orochi.juvina.ai">
-    <img src="./assets/orochi-icon.png" alt="OROCHI" width="112" height="112" />
+    <img src="./assets/orochi-icon.png" alt="OROCHI" width="104" height="104" />
   </a>
 
   <h1>OROCHI &nbsp;大蛇</h1>
 
   <p>
-    <a href="https://github.com/1picassoai/orochi#top"><img src="https://img.shields.io/badge/%E2%98%85%20IF%20YOU%20USE%20OROCHI%2C%20SHOW%20US%20SOME%20LOVE%20BY%20DROPPING%20A%20STAR%20ON%20GITHUB%20%E2%86%97-FF6B00?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Star OROCHI on GitHub" height="46" /></a>
+    <a href="https://github.com/1picassoai/orochi#top"><img src="https://img.shields.io/badge/%E2%98%85%20IF%20YOU%20USE%20OROCHI%2C%20SHOW%20US%20SOME%20LOVE%20BY%20DROPPING%20A%20STAR%20ON%20GITHUB%20%E2%86%97-FF6B00?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="GitHubでOROCHIにスターを付ける" height="46" /></a>
   </p>
 
-  <p><strong>8 GB GPU 1枚で Meta Muse-Glimmer-1.5 (30B, 19.1 tok/s) および Qwen3.5-35B-A3B (38 tok/s) を動作させる — KV-Vault による 262K コンテキスト、Windows &amp; Linux 対応、純粋 C++17 + Vulkan 1.2（CUDA 0%・Python 0%）。</strong></p>
+  <p><strong>Meta Muse-Glimmer-1.5 (30B) や Qwen3.5-35B を 8 GB GPU 1枚で実行。</strong><br />
+  Windows &amp; Linux 対応・1 MB未満のオープンソース C++17 + Vulkan 1.2 単一バイナリ &middot; CUDA不要 &middot; Python不要。</p>
 
   <p>
-    オープンソース（<strong>AGPL-3.0 + 商用ライセンス</strong>）の単一 <strong>&lt;1 MB</strong> ネイティブバイナリ。手元の量子化 <code>.gguf</code> や標準 Hugging Face <code>.safetensors</code> をそのまま読み込み、OpenAI 互換 API で動作します。
-  </p>
-
-  <p>
-    <a href="https://github.com/1picassoai/orochi/releases/latest"><img src="https://img.shields.io/badge/Download%20v0.2.3-Windows%20%26%20Linux%20x86__64-FF6B00?style=for-the-badge&amp;labelColor=1B1916" alt="Release v0.2.3" /></a>
-    <img src="https://img.shields.io/badge/Meta%20Muse--Glimmer--1.5%2030B-19.1%20tok%2Fs%20%7C%20262K%20ctx-B8351A?style=flat-square" alt="Muse-Glimmer-1.5 30B" />
-    <img src="https://img.shields.io/badge/Qwen3.5%2035B%20MoE%208GB-38.1%20tok%2Fs%20%7C%20262K%20ctx-215440?style=flat-square" alt="35B MoE" />
-  </p>
-
-  <p>
-    <a href="./INSTALL.md"><strong>インストール・クイックスタート</strong></a> &middot;
-    <a href="https://orochi.juvina.ai/proof.html"><strong>難問コーディング実証 (&lt;think&gt; + コード)</strong></a> &middot;
-    <a href="https://orochi.juvina.ai/benchmarks.html">164問 HumanEval 全件監査</a> &middot;
-    <a href="https://orochi.juvina.ai">公式サイト</a> &middot;
-    <a href="https://github.com/1picassoai/orochi/issues">Issues</a>
+    <a href="https://github.com/1picassoai/orochi/releases/latest"><img src="https://img.shields.io/badge/Download%20v0.2.3-Windows%20%26%20Linux-FF6B00?style=for-the-badge&amp;labelColor=1B1916" alt="v0.2.3 をダウンロード" /></a>
+    <a href="https://orochi.juvina.ai"><img src="https://img.shields.io/badge/Configure%20%26%20Launch-Interactive%20Builder-215440?style=for-the-badge&amp;labelColor=1B1916" alt="コマンドビルダーで設定・起動" /></a>
   </p>
 
   <br />
   <a href="https://orochi.juvina.ai">
-    <img src="./assets/orochi-architecture.gif" alt="OROCHI — 純粋 Vulkan 1.2 ベアメタル推論エンジン" width="100%" />
+    <img src="./assets/orochi_muse_glimmer_poster.jpg" alt="OROCHI v0.2.3 — 8 GB RTX 3070 で Meta Muse-Glimmer-1.5 (30B) を 19.1 tok/s・262K コンテキストで実行" width="100%" />
   </a>
 </div>
 
 ---
 
-## 2コマンドで導入・起動（Linux `x86_64` · NVIDIA / AMD / Intel Vulkan 1.2 対応）
+## 30秒でインストール＆起動
 
-OROCHI は**モデル非依存**です。専用変換モデルのアップロードは不要で、標準の Hugging Face リポジトリまたはローカルの `.safetensors` フォルダをそのまま指定できます：
-
-```bash
-# 1. 単一 847 KB バイナリをインストール（CUDA 0%・Python 0%・PyTorch 0%）
-curl -fsSL https://orochi.juvina.ai/install.sh | sh
-
-# 2. 8 GB GPU で 55.6 GB フルデンス 27B または 71.9 GB 35B MoE を即座に実行：
-orochi run Qwen/Qwen3.8-27B --port 8080
-# または
-orochi run Qwen/Qwen3.5-35B-A3B --port 8080
+**Windows (PowerShell):**
+```powershell
+irm https://orochi.juvina.ai/install.ps1 | iex
+orochi run ./Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --ctx 262144 --port 8080
 ```
 
-**初回起動時に自動で実行される処理：**
-1. **ハードウェア計測（`orochi probe`）** — 0.2秒で GPU VRAM 容量と実測メモリ帯域幅を自動検出します。
-2. **モデル解析（`config.json`）** — Dense / MoE を自動判別し、環境に合わせて最適化します。
-3. **1シャードずつのストリーミング圧縮** — 標準の `.safetensors` を順次ローカル `.oro` キャッシュへ保存し、一時ファイルを自動削除します。
-4. **即座にサービング開始** — ローカル **Web チャット UI**（`http://127.0.0.1:8080`）と **OpenAI 互換 API**（`/v1/chat/completions`）を同時に起動します。
+**Linux (`x86_64`):**
+```bash
+curl -fsSL https://orochi.juvina.ai/install.sh | sh
+orochi run ./Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --ctx 262144 --port 8080
+```
+
+`orochi run` に任意のローカル `.gguf`（7B〜35B：Meta `Muse-Glimmer-1.5-30B`、`Qwen3.5-35B-A3B` など）または Hugging Face リポジトリを指定するだけで、`http://127.0.0.1:8080/v1` にローカル Web チャット UI と OpenAI 互換 API が起動し、**Cline・Cursor・Aider・Open WebUI** からそのまま接続できます。
 
 ---
 
-## 実測 164/164 公式 HumanEval ベンチマーク（`v0.2.0` · 単一 8 GB RTX 3070）
+## 実機計測ベンチマーク（コンシューマー GPU 1枚）
 
-以下の数値はすべて市販の **8 GB RTX 3070 1枚** 上での実測値です（単一ユーザー `B=1` 公式 `pass@1`、バッチ水増し・投機デコードなし、**CUDA 0%・Python 0%・PyTorch 0%**）：
+| モデル | GPU | 生成速度 | コンテキスト (KV-Vault) |
+| :--- | :--- | :---: | :---: |
+| **Meta `Muse-Glimmer-1.5-30B`** *(Apache-2.0 · `.gguf`)* | **8 GB RTX 3070** | **19.1 tok/s** | **262K** *(常駐 VRAM 38 MB)* |
+| **`Qwen3.5-35B-A3B`** *(MoE · `.gguf`)* | **8 GB RTX 3070** | **38.1 tok/s** | **262K** *(常駐 VRAM 25 MB)* |
+| **`Qwen3.8-27B`** *(Dense)* | **8 GB RTX 3070** | **16.8 tok/s** | **100K+** |
+| **`Gemma-4-31B-it`** *(Dense)* | **16 GB RTX A4000** | **18.4 tok/s** | **32K** *(HumanEval 96.3%)* |
 
-| モデル | 元 BF16 サイズ | 実行モード | 実測 VRAM | 実測 `B=1` 速度 | 公式 HumanEval (`pass@1`) |
-| :--- | :---: | :--- | :---: | :---: | :--- |
-| **Qwen/Qwen3.8-27B**<br />*（27.8B フルデンス）* | `55.6 GB` | 混合 4-bit / 2-bit · デュアルブレイン | **`7.47 / 8 GB`** | **`16.77 tok/s` 平均**<br />*（最大 `17.62 tok/s`）* | **`78.05%`** (`128/164`) · 生 [CSV](./docs/benchmarks/qwen38_27b_humaneval_164.csv) |
-| **Qwen/Qwen3.5-35B-A3B**<br />*（35B MoE・3B 活性）* | `71.9 GB` | フル 4-bit · デュアルブレイン | **`7.38 / 8 GB`** | **`21.35 tok/s` 平均**<br />*（最大 `31.15 tok/s`）* | **`90.85%`** (`149/164`) · 生 [CSV](./docs/benchmarks/moe_humaneval_164.csv) |
-
-> 全 164 問の PASS / FAIL を含む生の CSV・JSON 台帳は [`/docs/benchmarks`](./docs/benchmarks/) および **[orochi.juvina.ai/benchmarks.html](https://orochi.juvina.ai/benchmarks.html)** で公開しています。
-
----
-
-## 今後の対応予定モデル
-
-OROCHI は特定のチェックポイントに依存せず、最新のオープンウェイトモデルへ順次対応していきます：
-- **GLM-4.5 Air**（Zhipu AI）
-- **Ling**（InclusionAI）
-- **Gemma**（Google）
-- **その他すべての最新主要オープンウェイトモデル**（Dense・MoE）— ご希望のモデルは [GitHub Issues](https://github.com/1picassoai/orochi/issues) よりお気軽にリクエストください。
+インタラクティブコマンドビルダー・対応モデル一覧・164タスク生データ CSV → **[orochi.juvina.ai](https://orochi.juvina.ai)**
 
 ---
 
-## コミュニティ＆サポート
+<details>
+<summary><strong>ソースからビルド（約10秒 · g++ &amp; Vulkan 1.2）</strong></summary>
 
-- **不具合報告・モデル検証：** `orochi probe` の出力とモデル名を添えて **[GitHub Issues](https://github.com/1picassoai/orochi/issues)** までお寄せください。
-- **お問い合わせ：** [vinn.joseph@Juvina.onmicrosoft.com](mailto:vinn.joseph@Juvina.onmicrosoft.com)
+```bash
+git clone https://github.com/1picassoai/orochi.git
+cd orochi
+make -j$(nproc)
+./build/orochi probe
+```
+
+</details>
+
+<details>
+<summary><strong>Cline・Cursor・Aider・Open WebUI との接続</strong></summary>
+
+| ツール | 設定 |
+| :--- | :--- |
+| **Cline / Roo Code** | OpenAI Compatible · Base URL: `http://127.0.0.1:8080/v1` · Key: `orochi` · Model: `orochi` |
+| **Aider** | `OPENAI_API_BASE=http://127.0.0.1:8080/v1 OPENAI_API_KEY=orochi aider --model openai/orochi` |
+| **Open WebUI / Cursor** | Base URL: `http://127.0.0.1:8080/v1` · Model: `orochi` |
+
+</details>
+
+<details>
+<summary><strong>自律型 DEV ↔ QA コーディングスタジオ＆アーキテクチャ</strong></summary>
+
+- **DEV ↔ QA スタジオ:** `python3 examples/agent-loop/orochi_studio.py --orochi-url http://127.0.0.1:8080 --port 8081`
+- **ソース＆シェーダー:** [`src/`](./src/) に純 C++17 エンジン、[`shaders/`](./shaders/) に 20 本の GLSL Vulkan 1.2 コンピュートシェーダー
+- **セキュリティ＆チェックサム:** [SECURITY.md](./SECURITY.md)
+
+</details>
+
+---
+
+## ライセンス
+
+- **オープンソース:** [GNU AGPL-3.0](./LICENSE) — 個人開発者・研究者・オープンソースプロジェクトは無料。
+- **エンタープライズ／商用:** [COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md) — クローズドソース組み込み・OEM・商用 SaaS 向け。
