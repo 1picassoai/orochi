@@ -11,10 +11,6 @@
 
   <h1>OROCHI &nbsp;大蛇</h1>
 
-  <p>
-    <a href="https://github.com/1picassoai/orochi#top"><img src="https://img.shields.io/badge/%E2%98%85%20IF%20YOU%20USE%20OROCHI%2C%20SHOW%20US%20SOME%20LOVE%20BY%20DROPPING%20A%20STAR%20ON%20GITHUB%20%E2%86%97-FF6B00?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="在 GitHub 为 OROCHI 点亮 Star" height="46" /></a>
-  </p>
-
   <p><strong>单张 8 GB 显卡运行 Meta Muse-Glimmer-1.5 (30B) 与 Qwen3.5-35B。</strong><br />
   开源单文件 &lt;1 MB C++17 + Vulkan 1.2 引擎（支持 Windows &amp; Linux）&middot; 无需 CUDA &middot; 无需 Python。</p>
 
