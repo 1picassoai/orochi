@@ -1,6 +1,7 @@
 #pragma once
-// http_server.hpp — OpenAI-compatible HTTP/SSE server, prefix cache manager, and Safari-proof Web UI
+// http_server.hpp — OpenAI (/v1/*) + Ollama (/api/*) + llama-server (/health, /props) + Zero-Leak Hot-Switch HTTP Server
 #include "chat_format.hpp"
+#include "ollama_api.hpp"
 #include "../chat_ui.hpp"
 #include "../decision.hpp"
 #include "../vk_dense_engine.hpp"
@@ -37,13 +38,28 @@ static inline bool oro_client_disconnected(oro_sock_t fd) {
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
 namespace orochi {
+
+struct ServerConfig {
+    int port = 8080;
+    std::string host = "0.0.0.0";
+    std::string initial_spec;
+    std::string model_name;
+    std::string models_dir;
+    std::string brain_path;
+    std::string brains_dir;
+    int default_ctx = 0;
+    int threads = 8;
+    bool use_cache = true;
+};
 
 static bool send_all(oro_sock_t fd, const char* data, size_t len) {
     size_t sent = 0;
@@ -64,9 +80,9 @@ struct BgJobState {
     std::mutex state_mu;
     uint64_t job_id = 0;
     std::string phase = "idle"; // idle, prefill, stream, done, stopped
-    int pf_done = 0, pf_total = 0;
+    int pf_done = 0, pf_total = 0, pf_cached = 0;
     int tok_count = 0;
-    double tps = 0.0, sec = 0.0;
+    double tps = 0.0, sec = 0.0, pf_ms = 0.0;
     std::string text;
     std::atomic<bool> cancel_req{false};
 };
@@ -113,7 +129,7 @@ static std::string execute_decision_json(DenseVulkanEngine& eng, const BpeTokeni
     return format_decision_response_json(model_name, answers, total_in_toks, ms, eng.vram_used_gib);
 }
 
-static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int port, const std::string& model_name) {
+static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const ServerConfig& scfg) {
 #ifdef _WIN32
     WSADATA wsa{};
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
@@ -127,11 +143,29 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
         fprintf(stderr, "[OROCHI ERR] Cannot create socket\n"); std::exit(1);
     }
     int opt = 1; setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
-    sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = INADDR_ANY; addr.sin_port = htons((uint16_t)port);
+    sockaddr_in addr{}; addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = (scfg.host == "127.0.0.1") ? htonl(INADDR_LOOPBACK) : INADDR_ANY;
+    addr.sin_port = htons((uint16_t)scfg.port);
     if (bind(srv, (sockaddr*)&addr, sizeof(addr)) != 0 || listen(srv, 32) != 0) {
-        fprintf(stderr, "[OROCHI ERR] Cannot bind port %d\n", port); std::exit(1);
+        fprintf(stderr, "[OROCHI ERR] Cannot bind %s:%d\n", scfg.host.c_str(), scfg.port); std::exit(1);
     }
-    printf("[OROCHI HTTP SERVER] Live on http://127.0.0.1:%d (Safari-Proof Job UI + OpenAI SSE /v1/chat/completions · 0%% Python · 0%% CUDA!)\n", port);
+
+    std::string active_spec = scfg.initial_spec;
+    std::string active_name = scfg.model_name.empty() ? display_name_for_spec(active_spec) : scfg.model_name;
+    std::string models_dir  = scfg.models_dir.empty() ? default_models_dir_for_spec(active_spec) : scfg.models_dir;
+    std::string brains_dir  = scfg.brains_dir;
+    if (brains_dir.empty() && !eng.brain_path.empty()) {
+        std::filesystem::path bp(eng.brain_path);
+        if (bp.has_parent_path()) brains_dir = bp.parent_path().string();
+    }
+    if (brains_dir.empty()) brains_dir = ".";
+
+    printf("[OROCHI v0.3.0 SERVER] Live on http://%s:%d\n",
+           (scfg.host == "0.0.0.0") ? "127.0.0.1" : scfg.host.c_str(), scfg.port);
+    printf("  Routes: OpenAI (/v1/*) · Ollama (/api/*) · Repo Brains (/api/brains,/api/brain/mount,/api/brain/reset) · Hot-Switch (/api/switch)\n");
+    if (!models_dir.empty()) printf("  Models Dir: %s\n", models_dir.c_str());
+    if (eng.has_brain()) printf("  Mounted Brain: %s (%zu tok · %.1f ms cold mount)\n",
+                                eng.brain_name.c_str(), eng.brain_base_tok_ids.size(), eng.brain_mount_ms);
     fflush(stdout);
 
     std::mutex gpu_mu;
@@ -140,6 +174,63 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
     uint64_t next_job_id = 1;
     std::vector<std::pair<std::string, std::string>> cached_msgs;
     std::vector<int> cached_tok_ids;
+
+    // Zero-Leak Model Hot-Switch (caller MUST hold gpu_mu and have stopped bg_worker!)
+    auto hot_switch_model_locked = [&](const std::string& target, int req_ctx, std::string& err_out, double& load_sec_out) -> bool {
+        if (target.empty() || target == active_name || target == active_spec) {
+            load_sec_out = 0.0;
+            return true;
+        }
+        std::string resolved_path;
+        auto avail = discover_local_models(models_dir, active_spec, active_name);
+        for (const auto& e : avail) {
+            if (e.name == target || e.path == target) { resolved_path = e.path; break; }
+        }
+        if (resolved_path.empty()) {
+            std::error_code ec;
+            if (std::filesystem::exists(target, ec)) resolved_path = target;
+            else if (!models_dir.empty() && std::filesystem::exists(models_dir + "/" + target, ec))
+                resolved_path = models_dir + "/" + target;
+        }
+        if (resolved_path.empty()) {
+            err_out = "Model not found: " + target;
+            return false;
+        }
+        auto t0 = std::chrono::steady_clock::now();
+        printf("[OROCHI HOT-SWITCH] Unloading %s (VRAM=%.2f GiB) -> Loading %s ...\n",
+               active_name.c_str(), eng.vram_used_gib, resolved_path.c_str());
+        fflush(stdout);
+
+        cached_msgs.clear();
+        cached_tok_ids.clear();
+        eng.unload_model();
+        printf("[OROCHI HOT-SWITCH] Unloaded cleanly -> VRAM=%.3f GiB\n", eng.vram_used_gib);
+        fflush(stdout);
+
+        BpeTokenizer new_tok;
+        bool tok_ok = gguf::is_gguf_spec(resolved_path)
+            ? gguf::load_tokenizer_from_gguf(resolved_path, new_tok)
+            : new_tok.load(resolved_path);
+        if (!tok_ok) {
+            err_out = "Failed to load tokenizer for " + resolved_path;
+            return false;
+        }
+        int use_ctx = (req_ctx > 0) ? req_ctx : scfg.default_ctx;
+        if (!eng.load_model(resolved_path, "", use_ctx, scfg.threads, scfg.use_cache)) {
+            err_out = "Failed to load model " + resolved_path;
+            return false;
+        }
+        tok = std::move(new_tok);
+        pin_core_lm_tokens(eng, tok);
+        active_spec = resolved_path;
+        active_name = display_name_for_spec(resolved_path);
+        load_sec_out = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        printf("[OROCHI HOT-SWITCH] Ready: %s in %.2fs (VRAM=%.2f GiB · DP4A=%s · Spec=%s)\n",
+               active_name.c_str(), load_sec_out, eng.vram_used_gib,
+               eng.has_dp4a ? "ON" : "OFF", eng.spec_enabled() ? "ON" : "OFF");
+        fflush(stdout);
+        return true;
+    };
 
     auto build_prompt_ids = [&](const std::vector<std::pair<std::string, std::string>>& msgs, bool think) -> std::vector<int> {
         if (!cached_msgs.empty() && msgs.size() > cached_msgs.size() &&
@@ -160,8 +251,209 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
                 return out;
             }
         }
+        if (eng.has_brain()) {
+            std::vector<int> out = eng.brain_base_tok_ids;
+            std::string fup = format_brain_followup(tok, eng.model.cfg, msgs, think);
+            std::vector<int> f_ids = tok.encode(fup);
+            out.insert(out.end(), f_ids.begin(), f_ids.end());
+            return out;
+        }
         std::string chat = format_chat_msgs(tok, eng.model.cfg, msgs, think);
         return tok.encode(chat);
+    };
+
+    auto prepare_kv_prefix_locked = [&](const std::vector<int>& ids) -> size_t {
+        size_t pf_start = eng.match_prefix(ids);
+        if (pf_start > 0) return pf_start;
+        if (eng.has_brain() && ids.size() > eng.brain_base_tok_ids.size() &&
+            std::equal(eng.brain_base_tok_ids.begin(), eng.brain_base_tok_ids.end(), ids.begin())) {
+            eng.restore_brain();
+            return eng.brain_base_tok_ids.size();
+        }
+        eng.reset();
+        return 0;
+    };
+
+    auto prefill_tokens_locked = [&](oro_sock_t sock, const std::vector<int>& tok_ids, size_t start_pos, bool& cancelled) {
+        cancelled = false;
+        eng.cancel_requested.store(false, std::memory_order_relaxed);
+        const int pbs = eng.prefill_batch_size();
+        size_t pf_new = (tok_ids.size() > start_pos + 1) ? (tok_ids.size() - 1 - start_pos) : 0;
+        bool do_probe = (eng.dual_brain_active && !eng.gpu_s2_active && !eng.pcie_cold_active && pf_new >= 64 && (!eng.prompt_recycled_once || start_pos == 0));
+        int p_target = (pf_new >= 256) ? 24 : 12;
+        if (const char* pt = std::getenv("OROCHI_PROBE_TOKS")) p_target = std::max(4, std::atoi(pt));
+        size_t p_stride = do_probe ? std::max<size_t>(1, pf_new / (size_t)p_target) : 1;
+        if (do_probe) eng.begin_prompt_probe();
+        if (eng.dual_brain_active || eng.all_gpu_batch_active || eng.model.cfg.is_moe) {
+            size_t pf_end = tok_ids.size() - 1;
+            size_t batch_end = eng.kv_vault.active
+                ? ((pf_end > start_pos + 64) ? (pf_end - 64) : (eng.kv_vault.has_vault_pages() ? start_pos : pf_end))
+                : pf_end;
+            size_t i = start_pos;
+            while (i < batch_end) {
+                if (sock != ORO_INVALID_SOCK && oro_client_disconnected(sock)) { cancelled = true; break; }
+                if (do_probe && ((i - start_pos) % std::max<size_t>(1, p_stride) < 8) && eng.prompt_hm_toks < p_target) {
+                    eng.probe_prompt_hm = true; eng.step(tok_ids[i], (int)i, true); eng.probe_prompt_hm = false; eng.prompt_hm_toks++;
+                    i++;
+                } else {
+                    int bs = (int)std::min<size_t>((size_t)pbs, batch_end - i);
+                    if (eng.model.cfg.is_moe) eng.prefill_moe_batch(&tok_ids[i], bs, (int)i);
+                    else                      eng.verify_batch(&tok_ids[i], bs, (int)i, true, nullptr);
+                    i += (size_t)bs;
+                }
+            }
+            if (!cancelled && i < pf_end) {
+                if (eng.kv_vault.has_vault_pages()) {
+                    for (; i < pf_end; ++i) {
+                        if ((i & 7u) == 0u && sock != ORO_INVALID_SOCK && oro_client_disconnected(sock)) { cancelled = true; break; }
+                        eng.step(tok_ids[i], (int)i, true);
+                    }
+                    eng.kv_vault.fresh_decode_tokens = 0u;
+                    eng.kv_vault.decode_ticks_since_recall = 0u;
+                } else {
+                    while (i < pf_end) {
+                        if (sock != ORO_INVALID_SOCK && oro_client_disconnected(sock)) { cancelled = true; break; }
+                        int bs = (int)std::min<size_t>((size_t)pbs, pf_end - i);
+                        if (eng.model.cfg.is_moe) eng.prefill_moe_batch(&tok_ids[i], bs, (int)i);
+                        else                      eng.verify_batch(&tok_ids[i], bs, (int)i, true, nullptr);
+                        i += (size_t)bs;
+                    }
+                }
+            }
+        } else {
+            for (size_t i = start_pos; i + 1 < tok_ids.size(); ++i) {
+                if ((i & 15u) == 0u && sock != ORO_INVALID_SOCK && oro_client_disconnected(sock)) { cancelled = true; break; }
+                if (do_probe && (i % p_stride == 0) && eng.prompt_hm_toks < p_target) {
+                    eng.probe_prompt_hm = true; eng.step(tok_ids[i], (int)i, true); eng.probe_prompt_hm = false; eng.prompt_hm_toks++;
+                } else { eng.step(tok_ids[i], (int)i, true); }
+            }
+        }
+        if (cancelled) {
+            printf("[OROCHI CANCEL] Client disconnected mid-prefill — releasing GPU cleanly!\n");
+            fflush(stdout);
+            if (eng.has_brain()) eng.restore_brain();
+            else                 eng.reset();
+            cached_msgs.clear();
+            cached_tok_ids.clear();
+            return;
+        }
+        if (do_probe) eng.maybe_recycle_from_probe();
+    };
+
+    // Unified decode loop helper (supports both plain B=1 and zero-tax lossless --spec!)
+    // Includes zero-false-positive 96-token verbatim document-replay guard AND bounded thinking-to-answer pivot
+    // so long reasoning turns cleanly close thinking and write the final answer instead of looping in thought.
+    auto run_decode_loop_locked = [&](int first_tok, int pos0, int max_tok,
+                                      const std::function<bool(int)>& on_token,
+                                      int* out_dup_trim_toks = nullptr,
+                                      bool started_in_think = false) -> bool {
+        if (out_dup_trim_toks) *out_dup_trim_toks = 0;
+        std::vector<int> gen_hist;
+        gen_hist.reserve(std::min(max_tok, 4096));
+        int think_end_id = -1;
+        std::vector<int> pivot_ids;
+        if (started_in_think) {
+            if (tok.token_to_id("<|eom|>") >= 0 && tok.token_to_id("<|start|>") >= 0 && tok.token_to_id("<|message|>") >= 0) {
+                think_end_id = tok.token_to_id("<|eom|>");
+                pivot_ids = tok.encode("<|eom|><|start|>assistant to=user<|message|>");
+            } else if (tok.token_to_id("</think>") >= 0) {
+                think_end_id = tok.token_to_id("</think>");
+                pivot_ids = tok.encode("\n</think>\n\n");
+            } else if (tok.token_to_id("<channel|>") >= 0) {
+                think_end_id = tok.token_to_id("<channel|>");
+                pivot_ids = tok.encode("<channel|>");
+            }
+        }
+        int think_cap = 1024;
+        if (const char* tc = std::getenv("OROCHI_THINK_CAP")) think_cap = std::max(128, std::atoi(tc));
+        bool in_think = (started_in_think && think_end_id >= 0 && !pivot_ids.empty());
+        int think_toks = 0;
+        auto is_doc_replay = [&]() -> bool {
+            const size_t W = 96;
+            const size_t MIN_DIST = 512;
+            const size_t n = gen_hist.size();
+            if (n < W + MIN_DIST) return false;
+            const int a0 = gen_hist[n - 1], a1 = gen_hist[n - 2], a2 = gen_hist[n - 3];
+            const size_t lim = n - MIN_DIST;
+            for (size_t s = 0; s + W <= lim; ++s) {
+                if (gen_hist[s + W - 1] != a0 || gen_hist[s + W - 2] != a1 || gen_hist[s + W - 3] != a2) continue;
+                bool ok = true;
+                for (size_t k = 0; k + 3 < W; ++k) {
+                    if (gen_hist[s + k] != gen_hist[n - W + k]) { ok = false; break; }
+                }
+                if (ok) {
+                    if (out_dup_trim_toks) *out_dup_trim_toks = (int)W;
+                    return true;
+                }
+            }
+            return false;
+        };
+        int nxt = first_tok;
+        int n_gen = 0;
+        int pos_cur = pos0;
+        auto do_think_pivot = [&]() -> bool {
+            in_think = false;
+            if (out_dup_trim_toks) *out_dup_trim_toks = 0;
+            for (size_t pi = 0; pi < pivot_ids.size() && pos_cur < eng.max_ctx - 2; ++pi) {
+                int pt = pivot_ids[pi];
+                if (!on_token(pt)) return false;
+                gen_hist.push_back(pt);
+                n_gen++;
+                bool skip_lm = (pi + 1 < pivot_ids.size());
+                int out_t = eng.step(pt, pos_cur++, skip_lm);
+                if (!skip_lm) nxt = out_t;
+            }
+            return true;
+        };
+        if (eng.spec_enabled()) {
+            std::vector<int> emitted;
+            bool stop_hit = false;
+            while (n_gen < max_tok && pos_cur < eng.max_ctx - 1 && !stop_hit) {
+                if (is_eos(eng.model.cfg, nxt)) break;
+                if (!on_token(nxt)) return false;
+                if (in_think) { if (nxt == think_end_id) in_think = false; else think_toks++; }
+                gen_hist.push_back(nxt);
+                n_gen++;
+                bool replay = is_doc_replay();
+                if (in_think && (replay || think_toks >= think_cap)) {
+                    if (!do_think_pivot()) return false;
+                    continue;
+                }
+                if (replay) break;
+                if (n_gen >= max_tok || pos_cur >= eng.max_ctx - 2) break;
+                eng.step_speculative(nxt, pos_cur, max_tok - n_gen + 1, emitted);
+                pos_cur += (int)emitted.size();
+                for (size_t ei = 0; ei + 1 < emitted.size(); ++ei) {
+                    int t_em = emitted[ei];
+                    if (is_eos(eng.model.cfg, t_em)) { stop_hit = true; break; }
+                    if (!on_token(t_em)) return false;
+                    if (in_think) { if (t_em == think_end_id) in_think = false; else think_toks++; }
+                    gen_hist.push_back(t_em);
+                    n_gen++;
+                    if (is_doc_replay()) { stop_hit = true; break; }
+                    if (n_gen >= max_tok) { stop_hit = true; break; }
+                }
+                nxt = emitted.back();
+            }
+        } else {
+            for (int k = 0; k < max_tok && pos_cur < eng.max_ctx - 1; ++k) {
+                if (is_eos(eng.model.cfg, nxt)) break;
+                if (!on_token(nxt)) return false;
+                if (in_think) { if (nxt == think_end_id) in_think = false; else think_toks++; }
+                gen_hist.push_back(nxt);
+                n_gen++;
+                bool replay = is_doc_replay();
+                if (in_think && (replay || think_toks >= think_cap)) {
+                    // Advance KV for the just-emitted token, then inject clean end-of-thought transition
+                    eng.step(nxt, pos_cur++, true);
+                    if (!do_think_pivot()) return false;
+                    continue;
+                }
+                if (replay) break;
+                nxt = eng.step(nxt, pos_cur++, false);
+            }
+        }
+        return true;
     };
 
     while (true) {
@@ -212,9 +504,11 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
                 body_str = req.substr(hdr_end + 4);
             }
         }
+
         auto reply_raw = [&](int code, const char* ctype, const std::string& body) {
+            const char* reason = (code == 200) ? "OK" : ((code == 400) ? "Bad Request" : ((code == 404) ? "Not Found" : "Error"));
             std::ostringstream os;
-            os << "HTTP/1.1 " << code << " OK\r\nContent-Type: " << ctype
+            os << "HTTP/1.1 " << code << " " << reason << "\r\nContent-Type: " << ctype
                << "\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: "
                << body.size() << "\r\nConnection: close\r\n\r\n" << body;
             std::string s = os.str();
@@ -230,38 +524,197 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
         if (req.rfind("GET / ", 0) == 0 || req.rfind("GET /index.html", 0) == 0) {
             reply_raw(200, "text/html; charset=utf-8", OROCHI_CHAT_UI_HTML); continue;
         }
+
+        // ---- Health & llama-server /props ----
         if (req.rfind("GET /health", 0) == 0) {
-            char j[384];
+            std::ostringstream os;
             const char* qstr = (eng.gpu_s2_active || (eng.dual_brain_active && eng.use_cold_s2))
                              ? "Mixed 4-bit / 2-bit"
                              : ((eng.dual_brain_active && eng.use_cold_s3) ? "Mixed 4-bit / 3-bit" : "4-bit S4");
-            std::snprintf(j, sizeof(j), "{\"ok\":true,\"model\":\"%s\",\"decision_model\":%s,\"quant\":\"%s\",\"backend\":\"Vulkan 1.2 (0%% CUDA, 0%% Python)\",\"vram_gib\":%.3f,\"max_ctx\":%d,\"kv_mode\":\"%s\"}",
-                          model_name.c_str(), eng.model.cfg.is_decision_model ? "true" : "false", qstr, eng.vram_used_gib, eng.max_ctx, eng.kv_vault.active ? "kv_vault_vram" : (eng.kv_on_host ? "host_pcie_4bit" : "gpu_vram_4bit"));
-            reply_http(200, j); continue;
+            char vbuf[32]; std::snprintf(vbuf, sizeof(vbuf), "%.3f", eng.vram_used_gib);
+            char mbuf[32]; std::snprintf(mbuf, sizeof(mbuf), "%.1f", eng.brain_mount_ms);
+            os << "{\"status\":\"ok\",\"ok\":true,\"version\":\"0.3.0\""
+               << ",\"model\":\"" << json_escape(active_name) << "\""
+               << ",\"gpu\":\"" << json_escape(eng.gpu_name) << "\""
+               << ",\"decision_model\":" << (eng.model.cfg.is_decision_model ? "true" : "false")
+               << ",\"quant\":\"" << qstr << "\""
+               << ",\"backend\":\"Vulkan 1.2 (0% CUDA, 0% Python)\""
+               << ",\"vram_gib\":" << vbuf
+               << ",\"max_ctx\":" << eng.max_ctx
+               << ",\"dp4a\":" << (eng.has_dp4a ? "true" : "false")
+               << ",\"prefill_b\":" << eng.prefill_batch_size()
+               << ",\"brain\":\"" << json_escape(eng.has_brain() ? eng.brain_name : "") << "\""
+               << ",\"brain_tokens\":" << (eng.has_brain() ? eng.brain_base_tok_ids.size() : 0)
+               << ",\"brain_mount_ms\":" << mbuf
+               << ",\"kv_mode\":\"" << (eng.kv_vault.active ? "kv_vault_vram" : (eng.kv_on_host ? "host_pcie_4bit" : "gpu_vram_4bit")) << "\"}";
+            reply_http(200, os.str()); continue;
         }
-        if (req.rfind("POST /v1/decisions", 0) == 0 && hdr_end != std::string::npos) {
+        if (req.rfind("GET /props", 0) == 0) {
+            reply_http(200, llama_props_json(active_name, eng)); continue;
+        }
+
+        // ---- Ollama Native Metadata Endpoints ----
+        if (req.rfind("GET /api/version", 0) == 0) {
+            reply_http(200, ollama_version_json()); continue;
+        }
+        if (req.rfind("GET /api/tags", 0) == 0) {
+            auto avail = discover_local_models(models_dir, active_spec, active_name);
+            reply_http(200, ollama_tags_json(avail, active_name, eng)); continue;
+        }
+        if (req.rfind("GET /api/ps", 0) == 0) {
+            reply_http(200, ollama_ps_json(active_name, eng)); continue;
+        }
+        if (req.rfind("POST /api/show", 0) == 0) {
+            reply_http(200, ollama_show_json(active_name, eng)); continue;
+        }
+
+        // ---- OpenAI /v1/models & Web UI /api/models ----
+        if (req.rfind("GET /v1/models", 0) == 0) {
+            auto avail = discover_local_models(models_dir, active_spec, active_name);
+            std::ostringstream os;
+            os << "{\"object\":\"list\",\"data\":[";
+            for (size_t i = 0; i < avail.size(); ++i) {
+                if (i > 0) os << ",";
+                os << "{\"id\":\"" << json_escape(avail[i].name) << "\",\"object\":\"model\",\"owned_by\":\"orochi\"}";
+            }
+            os << "]}";
+            reply_http(200, os.str()); continue;
+        }
+        if (req.rfind("GET /api/models", 0) == 0) {
+            auto avail = discover_local_models(models_dir, active_spec, active_name);
+            std::ostringstream os;
+            char vbuf[32]; std::snprintf(vbuf, sizeof(vbuf), "%.3f", eng.vram_used_gib);
+            os << "{\"active\":\"" << json_escape(active_name) << "\",\"vram_gib\":" << vbuf
+               << ",\"spec\":" << (eng.spec_enabled() ? "true" : "false")
+               << ",\"dp4a\":" << (eng.has_dp4a ? "true" : "false")
+               << ",\"models\":[";
+            for (size_t i = 0; i < avail.size(); ++i) {
+                if (i > 0) os << ",";
+                os << "{\"name\":\"" << json_escape(avail[i].name) << "\",\"size_bytes\":" << avail[i].size_bytes << "}";
+            }
+            os << "]}";
+            reply_http(200, os.str()); continue;
+        }
+
+        // ---- Persistent Repo Brains (.orokv): GET /api/brains, POST /api/brain/mount, POST /api/brain/reset ----
+        auto brains_status_json = [&]() -> std::string {
+            auto avail = discover_local_brains(brains_dir, eng.brain_path);
+            uint64_t cur_arch = compute_model_arch_hash(eng.model.cfg);
+            std::ostringstream os;
+            char mbuf[32]; std::snprintf(mbuf, sizeof(mbuf), "%.1f", eng.brain_mount_ms);
+            os << "{\"active\":\"" << json_escape(eng.has_brain() ? eng.brain_name : "") << "\""
+               << ",\"active_path\":\"" << json_escape(eng.has_brain() ? eng.brain_path : "") << "\""
+               << ",\"active_tokens\":" << (eng.has_brain() ? eng.brain_base_tok_ids.size() : 0)
+               << ",\"active_bytes\":" << (eng.has_brain() ? eng.brain_file_bytes : 0)
+               << ",\"mount_ms\":" << mbuf
+               << ",\"manifest\":" << (eng.has_brain() && !eng.brain_manifest_json.empty() ? eng.brain_manifest_json : "null")
+               << ",\"brains\":[";
+            for (size_t i = 0; i < avail.size(); ++i) {
+                if (i > 0) os << ",";
+                os << "{\"name\":\"" << json_escape(avail[i].name) << "\""
+                   << ",\"path\":\"" << json_escape(avail[i].path) << "\""
+                   << ",\"size_bytes\":" << avail[i].size_bytes
+                   << ",\"n_tokens\":" << avail[i].n_tokens
+                   << ",\"compatible\":" << (avail[i].arch_hash == cur_arch ? "true" : "false") << "}";
+            }
+            os << "]}";
+            return os.str();
+        };
+        if (req.rfind("GET /api/brains", 0) == 0) {
+            reply_http(200, brains_status_json()); continue;
+        }
+        if (req.rfind("POST /api/brain/reset", 0) == 0) {
+            bg.cancel_req.store(true);
+            if (bg_worker.joinable()) bg_worker.join();
             std::lock_guard<std::mutex> lk(gpu_mu);
-            int code = 200;
-            std::string resp = execute_decision_json(eng, tok, model_name, body_str, code);
-            reply_http(code, resp);
+            cached_msgs.clear();
+            cached_tok_ids.clear();
+            if (eng.has_brain()) eng.restore_brain();
+            else                 eng.reset();
+            reply_http(200, "{\"ok\":true,\"brain_tokens\":" + std::to_string(eng.has_brain() ? eng.brain_base_tok_ids.size() : 0) + "}");
             continue;
         }
-        if (req.rfind("GET /v1/models", 0) == 0) {
-            reply_http(200, "{\"object\":\"list\",\"data\":[{\"id\":\"" + json_escape(model_name) + "\",\"object\":\"model\",\"owned_by\":\"orochi\"}]}");
+        if (req.rfind("POST /api/brain/mount", 0) == 0) {
+            bg.cancel_req.store(true);
+            if (bg_worker.joinable()) bg_worker.join();
+            std::string target = extract_json_string_field(body_str, "brain");
+            std::lock_guard<std::mutex> lk(gpu_mu);
+            cached_msgs.clear();
+            cached_tok_ids.clear();
+            if (target.empty() || target == "none") {
+                eng.unmount_brain();
+                reply_http(200, "{\"ok\":true,\"status\":" + brains_status_json() + "}");
+                continue;
+            }
+            std::string resolved;
+            auto avail = discover_local_brains(brains_dir, eng.brain_path);
+            for (const auto& b : avail) {
+                if (b.name == target || b.path == target) { resolved = b.path; break; }
+            }
+            if (resolved.empty()) {
+                std::error_code ec;
+                if (std::filesystem::exists(target, ec)) resolved = target;
+                else if (std::filesystem::exists(brains_dir + "/" + target, ec)) resolved = brains_dir + "/" + target;
+            }
+            if (resolved.empty()) {
+                reply_http(400, "{\"ok\":false,\"error\":\"Brain file not found: " + json_escape(target) + "\"}");
+                continue;
+            }
+            std::string err;
+            if (!eng.load_brain(resolved, err)) {
+                reply_http(400, "{\"ok\":false,\"error\":\"" + json_escape(err) + "\"}");
+                continue;
+            }
+            reply_http(200, "{\"ok\":true,\"status\":" + brains_status_json() + "}");
             continue;
         }
 
-        // Safari-Proof Background Job API: POST /api/start, GET /api/poll, POST /api/stop
+        // ---- Live --spec Toggle & Zero-Leak Model Hot-Switch ----
+        if (req.rfind("POST /api/spec", 0) == 0) {
+            bool en = ModelConfig::get_bool(body_str, "enabled", !eng.enable_ngram_spec);
+            eng.enable_ngram_spec = en;
+            reply_http(200, std::string("{\"ok\":true,\"spec\":") + (eng.spec_enabled() ? "true" : "false") + "}");
+            continue;
+        }
+        if (req.rfind("POST /api/switch", 0) == 0) {
+            bg.cancel_req.store(true);
+            if (bg_worker.joinable()) bg_worker.join();
+            std::string target = extract_json_string_field(body_str, "model");
+            int req_ctx = ModelConfig::get_int(body_str, "ctx", 0);
+            std::lock_guard<std::mutex> lk(gpu_mu);
+            std::string err;
+            double lsec = 0.0;
+            if (!hot_switch_model_locked(target, req_ctx, err, lsec)) {
+                reply_http(400, "{\"ok\":false,\"error\":\"" + json_escape(err) + "\"}");
+                continue;
+            }
+            char resp[512];
+            std::snprintf(resp, sizeof(resp),
+                          "{\"ok\":true,\"model\":\"%s\",\"vram_gib\":%.3f,\"max_ctx\":%d,\"load_sec\":%.2f,\"dp4a\":%s,\"prefill_b\":%d,\"spec\":%s}",
+                          json_escape(active_name).c_str(), eng.vram_used_gib, eng.max_ctx, lsec,
+                          eng.has_dp4a ? "true" : "false", eng.prefill_batch_size(), eng.spec_enabled() ? "true" : "false");
+            reply_http(200, resp); continue;
+        }
+
+        if (req.rfind("POST /v1/decisions", 0) == 0 && hdr_end != std::string::npos) {
+            std::lock_guard<std::mutex> lk(gpu_mu);
+            int code = 200;
+            std::string resp = execute_decision_json(eng, tok, active_name, body_str, code);
+            reply_http(code, resp);
+            continue;
+        }
+
+        // ---- Safari-Proof Background Job API: POST /api/start, GET /api/poll, POST /api/stop ----
         if (req.rfind("POST /api/stop", 0) == 0) {
             bg.cancel_req.store(true);
             reply_http(200, "{\"ok\":true}"); continue;
         }
         if (req.rfind("GET /api/poll", 0) == 0) {
             std::lock_guard<std::mutex> lk(bg.state_mu);
-            char hdr[256];
+            char hdr[384];
             std::snprintf(hdr, sizeof(hdr),
-                          "{\"job_id\":%llu,\"phase\":\"%s\",\"pf_done\":%d,\"pf_total\":%d,\"tok\":%d,\"tps\":%.2f,\"sec\":%.2f,\"vram_gib\":%.3f,\"text\":\"",
-                          (unsigned long long)bg.job_id, bg.phase.c_str(), bg.pf_done, bg.pf_total,
+                          "{\"job_id\":%llu,\"phase\":\"%s\",\"pf_done\":%d,\"pf_total\":%d,\"pf_cached\":%d,\"pf_ms\":%.1f,\"tok\":%d,\"tps\":%.2f,\"sec\":%.2f,\"vram_gib\":%.3f,\"text\":\"",
+                          (unsigned long long)bg.job_id, bg.phase.c_str(), bg.pf_done, bg.pf_total, bg.pf_cached, bg.pf_ms,
                           bg.tok_count, bg.tps, bg.sec, eng.vram_used_gib);
             reply_http(200, std::string(hdr) + json_escape(bg.text) + "\"}");
             continue;
@@ -281,7 +734,7 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
                 std::lock_guard<std::mutex> lk(bg.state_mu);
                 bg.job_id = jid;
                 bg.phase = "prefill";
-                bg.pf_done = 0; bg.pf_total = 0;
+                bg.pf_done = 0; bg.pf_total = 0; bg.pf_cached = 0; bg.pf_ms = 0.0;
                 bg.tok_count = 0; bg.tps = 0.0; bg.sec = 0.0;
                 bg.text.clear();
                 bg.cancel_req.store(false);
@@ -295,15 +748,16 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
                 if ((int)ids.size() >= eng.max_ctx - 128) {
                     ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - (eng.max_ctx - 512)));
                 }
-                size_t pf_start = eng.match_prefix(ids);
-                if (pf_start == 0) eng.reset();
-                else printf("[OROCHI PREFIX CACHE HIT] Reused %zu/%zu cached KV+DeltaNet tokens (0s re-prefill!)\n", pf_start, ids.size());
+                size_t pf_start = prepare_kv_prefix_locked(ids);
+                if (pf_start > 0) printf("[OROCHI PREFIX CACHE HIT] Reused %zu/%zu cached KV+DeltaNet tokens (0s re-prefill!)\n", pf_start, ids.size());
                 fflush(stdout);
                 {
                     std::lock_guard<std::mutex> lk(bg.state_mu);
                     bg.pf_total = (int)ids.size();
                     bg.pf_done = (int)pf_start;
+                    bg.pf_cached = (int)pf_start;
                 }
+                const int pbs = eng.prefill_batch_size();
                 size_t pf_new = (ids.size() > pf_start + 1) ? (ids.size() - 1 - pf_start) : 0;
                 bool do_probe = (eng.dual_brain_active && !eng.gpu_s2_active && !eng.pcie_cold_active && pf_new >= 64 && (!eng.prompt_recycled_once || pf_start == 0));
                 int p_target = (pf_new >= 256) ? 24 : 12;
@@ -321,7 +775,7 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
                             eng.probe_prompt_hm = true; eng.step(ids[i], (int)i, true); eng.probe_prompt_hm = false; eng.prompt_hm_toks++;
                             i++;
                         } else {
-                            int bs = (int)std::min<size_t>(DenseVulkanEngine::MAX_SPEC_B, batch_end - i);
+                            int bs = (int)std::min<size_t>((size_t)pbs, batch_end - i);
                             if (eng.model.cfg.is_moe) eng.prefill_moe_batch(&ids[i], bs, (int)i);
                             else                      eng.verify_batch(&ids[i], bs, (int)i, true, nullptr);
                             i += (size_t)bs;
@@ -344,7 +798,7 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
                             eng.kv_vault.decode_ticks_since_recall = 0u;
                         } else {
                             while (i < pf_end && !bg.cancel_req.load()) {
-                                int bs = (int)std::min<size_t>(DenseVulkanEngine::MAX_SPEC_B, pf_end - i);
+                                int bs = (int)std::min<size_t>((size_t)pbs, pf_end - i);
                                 if (eng.model.cfg.is_moe) eng.prefill_moe_batch(&ids[i], bs, (int)i);
                                 else                      eng.verify_batch(&ids[i], bs, (int)i, true, nullptr);
                                 i += (size_t)bs;
@@ -382,68 +836,41 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
                     nxt = eng.step(ids.back(), (int)ids.size() - 1, false);
                 }
                 auto t_dec = std::chrono::steady_clock::now();
+                double pf_ms_val = std::chrono::duration<double, std::milli>(t_dec - t_all).count();
                 int n_gen = 0;
-
                 {
                     std::lock_guard<std::mutex> lk(bg.state_mu);
                     bg.phase = "stream";
                     bg.pf_done = (int)ids.size();
+                    bg.pf_ms = pf_ms_val;
                 }
-                int pos_cur = (int)ids.size();
-                if (eng.dual_brain_active && eng.spec_k > 0) {
-                    std::vector<int> emitted;
-                    bool stop_hit = false;
-                    while (n_gen < max_tok && pos_cur < eng.max_ctx - 1 && !bg.cancel_req.load() && !stop_hit) {
-                        if (is_eos(eng.model.cfg, nxt)) break;
-                        {
-                            std::string piece = tok.decode_token(nxt);
-                            n_gen++;
-                            double dt = std::max(1e-4, std::chrono::duration<double>(std::chrono::steady_clock::now() - t_dec).count());
-                            std::lock_guard<std::mutex> lk(bg.state_mu);
-                            bg.text += piece;
-                            bg.tok_count = n_gen;
-                            bg.tps = (double)n_gen / dt;
-                            bg.sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_all).count();
-                        }
-                        if (n_gen >= max_tok || pos_cur >= eng.max_ctx - 2 || bg.cancel_req.load()) break;
-                        eng.step_speculative(nxt, pos_cur, max_tok - n_gen + 1, emitted);
-                        pos_cur += (int)emitted.size();
-                        for (size_t ei = 0; ei + 1 < emitted.size(); ++ei) {
-                            int t_em = emitted[ei];
-                            if (is_eos(eng.model.cfg, t_em)) { stop_hit = true; break; }
-                            std::string piece = tok.decode_token(t_em);
-                            n_gen++;
-                            double dt = std::max(1e-4, std::chrono::duration<double>(std::chrono::steady_clock::now() - t_dec).count());
-                            std::lock_guard<std::mutex> lk(bg.state_mu);
-                            bg.text += piece;
-                            bg.tok_count = n_gen;
-                            bg.tps = (double)n_gen / dt;
-                            bg.sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_all).count();
-                            if (n_gen >= max_tok) { stop_hit = true; break; }
-                        }
-                        nxt = emitted.back();
-                    }
-                } else {
-                    for (int k = 0; k < max_tok && pos_cur < eng.max_ctx - 1; ++k) {
-                        if (bg.cancel_req.load()) break;
-                        if (is_eos(eng.model.cfg, nxt)) break;
-                        std::string piece = tok.decode_token(nxt);
-                        n_gen++;
-                        double dt = std::max(1e-4, std::chrono::duration<double>(std::chrono::steady_clock::now() - t_dec).count());
-                        {
-                            std::lock_guard<std::mutex> lk(bg.state_mu);
-                            bg.text += piece;
-                            bg.tok_count = n_gen;
-                            bg.tps = (double)n_gen / dt;
-                            bg.sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_all).count();
-                        }
-                        nxt = eng.step(nxt, pos_cur++, false);
-                    }
-                }
+                int dup_trim_toks = 0;
+                std::vector<size_t> piece_lens;
+                piece_lens.reserve(4096);
+                run_decode_loop_locked(nxt, (int)ids.size(), max_tok, [&](int tid) -> bool {
+                    if (bg.cancel_req.load()) return false;
+                    std::string piece = tok.decode_token(tid);
+                    piece_lens.push_back(piece.size());
+                    n_gen++;
+                    double dt = std::max(1e-4, std::chrono::duration<double>(std::chrono::steady_clock::now() - t_dec).count());
+                    std::lock_guard<std::mutex> lk(bg.state_mu);
+                    bg.text += piece;
+                    bg.tok_count = n_gen;
+                    bg.tps = (double)n_gen / dt;
+                    bg.sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_all).count();
+                    return true;
+                }, &dup_trim_toks, think);
                 {
                     std::string final_gen;
                     {
                         std::lock_guard<std::mutex> lk(bg.state_mu);
+                        if (dup_trim_toks > 0 && (int)piece_lens.size() >= dup_trim_toks) {
+                            size_t trim_bytes = 0;
+                            for (int ti = 0; ti < dup_trim_toks; ++ti) trim_bytes += piece_lens[piece_lens.size() - 1 - ti];
+                            if (trim_bytes < bg.text.size()) bg.text.resize(bg.text.size() - trim_bytes);
+                            while (!bg.text.empty() && (bg.text.back() == '\n' || bg.text.back() == ' ' || bg.text.back() == '\r')) bg.text.pop_back();
+                            bg.tok_count = std::max(0, bg.tok_count - dup_trim_toks);
+                        }
                         final_gen = bg.text;
                         bg.phase = bg.cancel_req.load() ? "stopped" : "done";
                         bg.sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_all).count();
@@ -466,6 +893,123 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
             continue;
         }
 
+        // ---- Native Ollama POST /api/chat & POST /api/generate ----
+        if ((req.rfind("POST /api/chat", 0) == 0 || req.rfind("POST /api/generate", 0) == 0) && hdr_end != std::string::npos) {
+            bool is_gen = (req.rfind("POST /api/generate", 0) == 0);
+            bool stream = ModelConfig::get_bool(body_str, "stream", true);
+            bool think  = ModelConfig::get_bool(body_str, "think", false);
+            int max_tok = eng.max_ctx;
+            double temp = 0.2;
+            parse_ollama_options(body_str, eng.max_ctx, 0.2, max_tok, temp);
+            std::string req_model = extract_json_string_field(body_str, "model");
+
+            bg.cancel_req.store(true);
+            if (bg_worker.joinable()) bg_worker.join();
+            std::lock_guard<std::mutex> lk(gpu_mu);
+
+            if (!req_model.empty() && req_model != active_name && req_model != active_spec) {
+                std::string sw_err; double lsec = 0.0;
+                // Auto-switch only if requested model matches an actual local file/model
+                auto avail = discover_local_models(models_dir, active_spec, active_name);
+                for (const auto& e : avail) {
+                    if (e.name == req_model || e.path == req_model) {
+                        if (!hot_switch_model_locked(req_model, 0, sw_err, lsec)) {
+                            reply_http(400, "{\"error\":\"" + json_escape(sw_err) + "\"}");
+                            goto done_req;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            {
+                std::vector<std::pair<std::string, std::string>> msgs;
+                if (is_gen) {
+                    std::string sys = extract_json_string_field(body_str, "system");
+                    std::string pr  = extract_json_string_field(body_str, "prompt");
+                    if (!sys.empty()) msgs.push_back({"system", sys});
+                    msgs.push_back({"user", pr});
+                } else {
+                    msgs = parse_messages(body_str);
+                }
+
+                eng.samp_temp = (float)temp;
+                bool raw_mode = is_gen && ModelConfig::get_bool(body_str, "raw", false);
+                std::vector<int> ids = raw_mode ? tok.encode(extract_json_string_field(body_str, "prompt"))
+                                                : build_prompt_ids(msgs, think);
+                if (ids.empty()) ids.push_back(1);
+                if ((int)ids.size() >= eng.max_ctx - 64) {
+                    ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - (eng.max_ctx - 256)));
+                }
+                size_t pf_start = prepare_kv_prefix_locked(ids);
+
+                auto t_pf0 = std::chrono::steady_clock::now();
+                bool cancelled = false;
+                if (stream) {
+                    std::string sh = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-cache\r\n"
+                                     "X-Accel-Buffering: no\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+                    if (!send_all(cli, sh.data(), sh.size())) { oro_close_sock(cli); continue; }
+                }
+                prefill_tokens_locked(cli, ids, pf_start, cancelled);
+                if (cancelled) { oro_close_sock(cli); continue; }
+
+                int nxt = 0;
+                if (eng.dual_brain_active && eng.spec_k > 0) {
+                    int last_id = ids.back();
+                    eng.verify_batch(&last_id, 1, (int)ids.size() - 1, false, &nxt);
+                } else {
+                    nxt = eng.step(ids.back(), (int)ids.size() - 1, false);
+                }
+                auto t_dec0 = std::chrono::steady_clock::now();
+                uint64_t pf_ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(t_dec0 - t_pf0).count();
+
+                int n_gen = 0;
+                std::string final_gen;
+                bool alive = run_decode_loop_locked(nxt, (int)ids.size(), max_tok, [&](int tid) -> bool {
+                    std::string piece = tok.decode_token(tid);
+                    final_gen += piece;
+                    n_gen++;
+                    if (stream) {
+                        std::string line = is_gen
+                            ? ollama_generate_chunk_json(active_name, piece, false)
+                            : ollama_chat_chunk_json(active_name, piece, false);
+                        return send_all(cli, line.data(), line.size());
+                    }
+                    return true;
+                });
+                uint64_t eval_ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now() - t_dec0).count();
+
+                if (stream) {
+                    if (alive) {
+                        std::string fin = is_gen
+                            ? ollama_generate_chunk_json(active_name, "", true, ids.size(), n_gen, pf_ns, eval_ns)
+                            : ollama_chat_chunk_json(active_name, "", true, ids.size(), n_gen, pf_ns, eval_ns);
+                        send_all(cli, fin.data(), fin.size());
+                    }
+                    oro_close_sock(cli);
+                } else {
+                    std::string resp = is_gen
+                        ? ollama_generate_chunk_json(active_name, final_gen, true, ids.size(), n_gen, pf_ns, eval_ns)
+                        : ollama_chat_chunk_json(active_name, final_gen, true, ids.size(), n_gen, pf_ns, eval_ns);
+                    reply_http(200, resp);
+                }
+
+                if (alive && !raw_mode && !final_gen.empty()) {
+                    cached_msgs = msgs;
+                    cached_msgs.push_back({"assistant", final_gen});
+                    cached_tok_ids = eng.kv_tok_ids;
+                } else {
+                    cached_msgs.clear();
+                    cached_tok_ids.clear();
+                }
+                eng.promote_hot_experts(2);
+            }
+            done_req:
+            continue;
+        }
+
+        // ---- OpenAI POST /v1/chat/completions ----
         if (req.rfind("POST /v1/chat/completions", 0) == 0 && hdr_end != std::string::npos) {
             std::string body = body_str;
             auto msgs = parse_messages(body);
@@ -483,92 +1027,26 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
             bool stream = ModelConfig::get_bool(body, "stream", false);
             bool think  = ModelConfig::get_bool(body, "think", false) || ModelConfig::get_bool(body, "enable_thinking", false);
 
+            bg.cancel_req.store(true);
+            if (bg_worker.joinable()) bg_worker.join();
             std::lock_guard<std::mutex> lk(gpu_mu);
+
             eng.samp_temp = (float)temp;
             std::vector<int> ids = build_prompt_ids(msgs, think);
             if ((int)ids.size() >= eng.max_ctx - 64) {
                 ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - (eng.max_ctx - 256)));
             }
-            size_t pf_start = eng.match_prefix(ids);
-            if (pf_start == 0) eng.reset();
-            else printf("[OROCHI PREFIX CACHE HIT] Reused %zu/%zu cached KV+DeltaNet tokens (0s re-prefill!)\n", pf_start, ids.size());
+            size_t pf_start = prepare_kv_prefix_locked(ids);
+            if (pf_start > 0) printf("[OROCHI PREFIX CACHE HIT] Reused %zu/%zu cached KV+DeltaNet tokens (0s re-prefill!)\n", pf_start, ids.size());
             fflush(stdout);
-
-            auto prefill_prompt = [&](oro_sock_t sock, const std::vector<int>& tok_ids, size_t start_pos, bool& cancelled) {
-                cancelled = false;
-                eng.cancel_requested.store(false, std::memory_order_relaxed);
-                size_t pf_new = (tok_ids.size() > start_pos + 1) ? (tok_ids.size() - 1 - start_pos) : 0;
-                bool do_probe = (eng.dual_brain_active && !eng.gpu_s2_active && !eng.pcie_cold_active && pf_new >= 64 && (!eng.prompt_recycled_once || start_pos == 0));
-                int p_target = (pf_new >= 256) ? 24 : 12;
-                if (const char* pt = std::getenv("OROCHI_PROBE_TOKS")) p_target = std::max(4, std::atoi(pt));
-                size_t p_stride = do_probe ? std::max<size_t>(1, pf_new / (size_t)p_target) : 1;
-                if (do_probe) eng.begin_prompt_probe();
-                if (eng.dual_brain_active || eng.all_gpu_batch_active || eng.model.cfg.is_moe) {
-                    size_t pf_end = tok_ids.size() - 1;
-                    // When KV-Vault is active on long prompts or multi-turn follow-ups after a flush,
-                    // run the final 64 question tokens with Vault-aware step() so queries attend to Vault pages!
-                    size_t batch_end = eng.kv_vault.active
-                        ? ((pf_end > start_pos + 64) ? (pf_end - 64) : (eng.kv_vault.has_vault_pages() ? start_pos : pf_end))
-                        : pf_end;
-                    size_t i = start_pos;
-                    while (i < batch_end) {
-                        if (oro_client_disconnected(sock)) { cancelled = true; break; }
-                        if (do_probe && ((i - start_pos) % std::max<size_t>(1, p_stride) < 8) && eng.prompt_hm_toks < p_target) {
-                            eng.probe_prompt_hm = true; eng.step(tok_ids[i], (int)i, true); eng.probe_prompt_hm = false; eng.prompt_hm_toks++;
-                            i++;
-                        } else {
-                            int bs = (int)std::min<size_t>(DenseVulkanEngine::MAX_SPEC_B, batch_end - i);
-                            if (eng.model.cfg.is_moe) eng.prefill_moe_batch(&tok_ids[i], bs, (int)i);
-                            else                      eng.verify_batch(&tok_ids[i], bs, (int)i, true, nullptr);
-                            i += (size_t)bs;
-                        }
-                    }
-                    if (!cancelled && i < pf_end) {
-                        if (eng.kv_vault.has_vault_pages()) {
-                            // Step the final question tokens with exact AVX2 Top-K Vault recall active!
-                            for (; i < pf_end; ++i) {
-                                if ((i & 7u) == 0u && oro_client_disconnected(sock)) { cancelled = true; break; }
-                                eng.step(tok_ids[i], (int)i, true);
-                            }
-                            eng.kv_vault.fresh_decode_tokens = 0u;
-                            eng.kv_vault.decode_ticks_since_recall = 0u;
-                        } else {
-                            while (i < pf_end) {
-                                if (oro_client_disconnected(sock)) { cancelled = true; break; }
-                                int bs = (int)std::min<size_t>(DenseVulkanEngine::MAX_SPEC_B, pf_end - i);
-                                if (eng.model.cfg.is_moe) eng.prefill_moe_batch(&tok_ids[i], bs, (int)i);
-                                else                      eng.verify_batch(&tok_ids[i], bs, (int)i, true, nullptr);
-                                i += (size_t)bs;
-                            }
-                        }
-                    }
-                } else {
-                    for (size_t i = start_pos; i + 1 < tok_ids.size(); ++i) {
-                        if ((i & 15u) == 0u && oro_client_disconnected(sock)) { cancelled = true; break; }
-                        if (do_probe && (i % p_stride == 0) && eng.prompt_hm_toks < p_target) {
-                            eng.probe_prompt_hm = true; eng.step(tok_ids[i], (int)i, true); eng.probe_prompt_hm = false; eng.prompt_hm_toks++;
-                        } else { eng.step(tok_ids[i], (int)i, true); }
-                    }
-                }
-                if (cancelled) {
-                    printf("[OROCHI CANCEL] Client disconnected mid-prefill — releasing GPU cleanly!\n");
-                    fflush(stdout);
-                    eng.reset();
-                    cached_msgs.clear();
-                    cached_tok_ids.clear();
-                    return;
-                }
-                if (do_probe) eng.maybe_recycle_from_probe();
-            };
 
             if (stream) {
                 std::string sh = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
                                  "X-Accel-Buffering: no\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
                 if (!send_all(cli, sh.data(), sh.size())) { oro_close_sock(cli); continue; }
-                bool alive = true;
                 bool cancelled = false;
                 auto t_pf0 = std::chrono::steady_clock::now();
-                prefill_prompt(cli, ids, pf_start, cancelled);
+                prefill_tokens_locked(cli, ids, pf_start, cancelled);
                 if (cancelled) { oro_close_sock(cli); continue; }
                 int nxt = 0;
                 if (eng.dual_brain_active && eng.spec_k > 0) {
@@ -581,7 +1059,7 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
                 double pf_ms = std::chrono::duration<double, std::milli>(t0 - t_pf0).count();
                 int n_gen = 0;
                 std::string final_gen;
-                auto send_tok_chunk = [&](int tid) -> bool {
+                bool alive = run_decode_loop_locked(nxt, (int)ids.size(), max_tok, [&](int tid) -> bool {
                     std::string piece = tok.decode_token(tid);
                     final_gen += piece;
                     n_gen++;
@@ -593,32 +1071,7 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
                     std::string ev = "data: {\"id\":\"chatcmpl-orochi\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
                                    + json_escape(piece) + tail;
                     return send_all(cli, ev.data(), ev.size());
-                };
-                int pos_cur = (int)ids.size();
-                if (eng.dual_brain_active && eng.spec_k > 0) {
-                    std::vector<int> emitted;
-                    bool stop_hit = false;
-                    while (n_gen < max_tok && pos_cur < eng.max_ctx - 1 && alive && !stop_hit) {
-                        if (is_eos(eng.model.cfg, nxt)) break;
-                        if (!send_tok_chunk(nxt)) { alive = false; break; }
-                        if (n_gen >= max_tok || pos_cur >= eng.max_ctx - 2) break;
-                        eng.step_speculative(nxt, pos_cur, max_tok - n_gen + 1, emitted);
-                        pos_cur += (int)emitted.size();
-                        for (size_t ei = 0; ei + 1 < emitted.size(); ++ei) {
-                            int t_em = emitted[ei];
-                            if (is_eos(eng.model.cfg, t_em)) { stop_hit = true; break; }
-                            if (!send_tok_chunk(t_em)) { alive = false; stop_hit = true; break; }
-                            if (n_gen >= max_tok) { stop_hit = true; break; }
-                        }
-                        nxt = emitted.back();
-                    }
-                } else {
-                    for (int k = 0; k < max_tok && pos_cur < eng.max_ctx - 1; ++k) {
-                        if (is_eos(eng.model.cfg, nxt)) break;
-                        if (!send_tok_chunk(nxt)) { alive = false; break; }
-                        nxt = eng.step(nxt, pos_cur++, false);
-                    }
-                }
+                });
                 if (alive) {
                     double dt = std::max(1e-4, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
                     char fin[384];
@@ -640,10 +1093,10 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
                 continue;
             }
 
-                bool cancelled = false;
-                auto t_pf0 = std::chrono::steady_clock::now();
-                prefill_prompt(cli, ids, pf_start, cancelled);
-                if (cancelled) { oro_close_sock(cli); continue; }
+            bool cancelled = false;
+            auto t_pf0 = std::chrono::steady_clock::now();
+            prefill_tokens_locked(cli, ids, pf_start, cancelled);
+            if (cancelled) { oro_close_sock(cli); continue; }
             int nxt = 0;
             if (eng.dual_brain_active && eng.spec_k > 0) {
                 int last_id = ids.back();
@@ -653,38 +1106,17 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
             }
             std::vector<int> gen;
             auto t0 = std::chrono::steady_clock::now();
-            if (eng.dual_brain_active && eng.spec_k > 0) {
-                std::vector<int> emitted;
-                int pos_cur = (int)ids.size();
-                bool stop_hit = false;
-                while ((int)gen.size() < max_tok && pos_cur < eng.max_ctx - 1 && !stop_hit) {
-                    if (is_eos(eng.model.cfg, nxt)) break;
-                    gen.push_back(nxt);
-                    if ((int)gen.size() >= max_tok || pos_cur >= eng.max_ctx - 2) break;
-                    eng.step_speculative(nxt, pos_cur, max_tok - (int)gen.size() + 1, emitted);
-                    pos_cur += (int)emitted.size();
-                    for (size_t ei = 0; ei + 1 < emitted.size(); ++ei) {
-                        int t_em = emitted[ei];
-                        if (is_eos(eng.model.cfg, t_em)) { stop_hit = true; break; }
-                        gen.push_back(t_em);
-                        if ((int)gen.size() >= max_tok) { stop_hit = true; break; }
-                    }
-                    nxt = emitted.back();
-                }
-            } else {
-                for (int k = 0; k < max_tok && (int)(ids.size() + k) < eng.max_ctx - 1; ++k) {
-                    if (is_eos(eng.model.cfg, nxt)) break;
-                    gen.push_back(nxt);
-                    nxt = eng.step(nxt, (int)ids.size() + k, false);
-                }
-            }
+            run_decode_loop_locked(nxt, (int)ids.size(), max_tok, [&](int tid) -> bool {
+                gen.push_back(tid);
+                return true;
+            });
             double dt = std::max(1e-6, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
             double pf_ms = std::chrono::duration<double, std::milli>(t0 - t_pf0).count();
             std::string text = tok.decode(gen);
             char meta[384];
             std::snprintf(meta, sizeof(meta), ",\"usage\":{\"prompt_tokens\":%zu,\"completion_tokens\":%zu},\"orochi_cached_tokens\":%zu,\"orochi_prefill_ms\":%.1f,\"orochi_tps\":%.2f,\"orochi_vram_gib\":%.3f}",
                           ids.size(), gen.size(), pf_start, pf_ms, (double)gen.size() / dt, eng.vram_used_gib);
-            std::string resp = "{\"id\":\"chatcmpl-orochi\",\"object\":\"chat.completion\",\"model\":\"" + json_escape(model_name) +
+            std::string resp = "{\"id\":\"chatcmpl-orochi\",\"object\":\"chat.completion\",\"model\":\"" + json_escape(active_name) +
                                "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"" + json_escape(text) +
                                "\"},\"finish_reason\":\"stop\"}]" + meta;
             reply_http(200, resp);
@@ -699,9 +1131,9 @@ static void run_http_server(DenseVulkanEngine& eng, const BpeTokenizer& tok, int
             eng.promote_hot_experts(2);
             continue;
         }
+
         reply_http(404, "{\"error\":\"not found\"}");
     }
 }
-
 
 } // namespace orochi

@@ -1,7 +1,8 @@
 #version 450
+#extension GL_KHR_shader_subgroup_shuffle : require
 
 // Fast Walsh-Hadamard Transform (block size 128, normalized by 1/sqrt(128))
-// Dispatch: (N / 128, 1, 1) x 128 threads. Safe both out-of-place and in-place!
+// Uses subgroupShuffleXor for strides 1..16 (0 barriers!) + only 2 SMEM barriers for strides 32 & 64!
 layout(local_size_x = 128) in;
 
 layout(std430, binding = 0) readonly buffer InBuf    { float x_in[]; };
@@ -51,16 +52,22 @@ void main() {
     if (idx >= pc.N) return;
     float v = x_in[idx];
     if (pc.H > 0u) v *= inv_s[pc.s_off + (idx % pc.H)];
+    for (uint stride = 1u; stride <= 16u; stride <<= 1u) {
+        float p = subgroupShuffleXor(v, stride);
+        v = ((tid & stride) == 0u) ? (v + p) : (p - v);
+    }
     s[tid] = v;
     barrier();
-
-    for (uint stride = 1u; stride < 128u; stride <<= 1u) {
-        uint partner = tid ^ stride;
-        float a = s[tid];
-        float b = s[partner];
-        barrier();
-        s[tid] = ((tid & stride) == 0u) ? (a + b) : (b - a);
-        barrier();
+    {
+        float p = s[tid ^ 32u];
+        v = ((tid & 32u) == 0u) ? (v + p) : (p - v);
     }
-    x_out[idx] = s[tid] * 0.08838834764831845; // 1 / sqrt(128)
+    barrier();
+    s[tid] = v;
+    barrier();
+    {
+        float p = s[tid ^ 64u];
+        v = ((tid & 64u) == 0u) ? (v + p) : (p - v);
+    }
+    x_out[idx] = v * 0.08838834764831845; // 1 / sqrt(128)
 }

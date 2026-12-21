@@ -422,7 +422,7 @@ struct Gemma4DraftEngine {
         p_rms_sub   = make_pipe(rmsnorm_spv, rmsnorm_spv_len, {b_sub, b_misc, b_xn}, 16);
         p_rms_ple   = make_pipe(rmsnorm_spv, rmsnorm_spv_len, {b_ple_all, b_misc, b_ple_norm}, 16);
         p_attn      = make_pipe(attn_gqa_step_spv, attn_gqa_step_spv_len,
-                                {b_q, b_k, b_v, b_misc, b_qrot, b_kcache, b_vcache, b_aout, b_attn_split}, 76);
+                                {b_q, b_k, b_v, b_misc, b_qrot, b_kcache, b_vcache, b_aout, b_attn_split, b_attn_split}, 92);
         p_geglu_mlp = make_pipe(vec_ops_spv, vec_ops_spv_len, {b_gate, b_up, b_h}, 16);
         p_geglu_ple = make_pipe(vec_ops_spv, vec_ops_spv_len, {b_ple_g, b_ple_cur, b_ple_h}, 16);
         p_add_xn    = make_pipe(vec_ops_spv, vec_ops_spv_len, {b_xn, b_xn, b_x}, 16);

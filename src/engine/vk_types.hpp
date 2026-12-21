@@ -55,6 +55,7 @@ struct VkBuf {
     VkBuffer buf = VK_NULL_HANDLE;
     VkDeviceMemory mem = VK_NULL_HANDLE;
     VkDeviceSize size = 0;
+    VkDeviceSize alloc_size = 0;
     void* mapped = nullptr;
     bool is_device_local = false;
 };

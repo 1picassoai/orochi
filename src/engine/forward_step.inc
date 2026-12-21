@@ -1,10 +1,621 @@
 // forward_step.inc — Single-token autoregressive decode step and KV prefix matching
-    size_t match_prefix(const std::vector<int>& ids) const {
-        if (!kv_tok_ids.empty() && ids.size() > kv_tok_ids.size() &&
+    size_t match_prefix(const std::vector<int>& ids) {
+        if (kv_tok_ids.empty() || ids.empty()) return 0;
+        // Exact full prefix hit (0 work)
+        if (ids.size() > kv_tok_ids.size() &&
             std::equal(kv_tok_ids.begin(), kv_tok_ids.end(), ids.begin())) {
             return kv_tok_ids.size();
         }
+        // Continuous-session Longest-Common-Prefix rollback (safe whenever no DeltaNet, no KV-Vault, and sliding rings haven't wrapped!)
+        const auto& C = model.cfg;
+        bool can_rollback = !C.has_deltanet && !kv_vault.active &&
+                            (C.sliding_window == 0 || (int)kv_tok_ids.size() <= C.sliding_window);
+        if (can_rollback) {
+            size_t lim = std::min(kv_tok_ids.size(), ids.size() > 0 ? ids.size() - 1 : 0);
+            size_t lcp = 0;
+            while (lcp < lim && kv_tok_ids[lcp] == ids[lcp]) ++lcp;
+            if (lcp >= 32) {
+                kv_tok_ids.resize(lcp);
+                recent_toks.clear();
+                return lcp;
+            }
+        }
         return 0;
+    }
+
+    // Record reusable All-GPU decode command buffer ONCE per (ns_slide, ns_glob) bucket -> 0.02 ms CPU submit (eliminates 3.1 ms/tok re-record!)
+    void record_cached_decode_cmd(uint32_t ns_slide, uint32_t ns_glob) {
+        const auto& C = model.cfg;
+        int H = C.hidden_size, V = C.vocab_size;
+        struct GemvS4PC { uint32_t q, s, xo, yo, M, K, add; float sc; };
+        struct RmsPC    { uint32_t w, N; float eps; uint32_t opw; };
+        struct VecPC    { uint32_t mode, N; float sc; uint32_t pad; };
+        struct AttnPC {
+            uint32_t ph, kv_base, pos, max_slots, nq, nkv, D, rd, flags, qn, kn, qb, kb, vb;
+            float eps, theta, asc;
+            uint32_t n_splits, win_len, write_slot, hot_len, recall_base, recall_len;
+        };
+
+        VkCommandBuffer orig_cmd = cmd;
+        cmd = cmd_decode;
+        ORO_VK_CHECK(vkResetCommandBuffer(cmd, 0));
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = 0; // Reusable across submissions!
+        ORO_VK_CHECK(vkBeginCommandBuffer(cmd, &bi));
+
+        auto emit_s4 = [&](const VkPipe* sl, const S4Matrix& m) {
+            GemvS4PC pc{(uint32_t)(m.off_q >> 4), (uint32_t)(m.off_s >> 2), 0, 0, (uint32_t)m.M, (uint32_t)m.K, 0, 1.0f};
+            dispatch(sl[m.slab_id & 3], &pc, sizeof(pc), ((uint32_t)m.M + 7u) / 8u);
+        };
+
+        VkBufferCopy c_emb{0, 0, (VkDeviceSize)H * 4};
+        vkCmdCopyBuffer(cmd, b_io.buf, b_x.buf, 1, &c_emb);
+        barrier(); // transfer -> compute
+
+        uint32_t opw = C.one_plus_w_norm ? 1u : 0u;
+        const float post_eps = (C.post_norm_eps > 0.0f) ? C.post_norm_eps : C.rms_norm_eps;
+        uint32_t act_mode = C.use_gelu ? 4u : 0u;
+        VecPC va{1, (uint32_t)H, 1.0f, 0};
+
+        bool xn_ready = false;
+        for (int li = 0; li < C.num_hidden_layers; ++li) {
+            const auto& L = model.layers[li];
+            if (!xn_ready) {
+                RmsPC r1{L.in_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                dispatch(p_rmsnorm, &r1, sizeof(r1), 1);
+                barrier_compute();
+            }
+            xn_ready = false;
+
+            if (attn_qo_s3) {
+                emit_s4(p_sl_k, L.wk);
+                if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
+                struct FwhtPC { uint32_t N, H, s_off, mode; } fwx{(uint32_t)H, 0u, 0u, 0u};
+                dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                barrier_compute();
+                const auto& mq = gpu_s3_wq[li];
+                uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
+                GemvS4PC pq3{(uint32_t)(mq.off_q >> 4), (uint32_t)(mq.off_sz >> 2), 0u, 0u, (uint32_t)mq.M, (uint32_t)mq.K, a3_g256, 1.0f};
+                dispatch(p_s3_q, &pq3, sizeof(pq3), use_q8_dp4a ? (((uint32_t)mq.M + 7u) / 8u) : (((uint32_t)mq.M + 15u) / 16u));
+            } else {
+                emit_s4(p_sl_q, L.wq);
+                emit_s4(p_sl_k, L.wk);
+                if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
+            }
+            barrier_compute();
+
+            uint32_t lhd  = (uint32_t)(L.head_dim > 0 ? L.head_dim : C.head_dim);
+            uint32_t lnkv = (uint32_t)(L.n_kv > 0 ? L.n_kv : C.num_key_value_heads);
+            uint32_t lrd  = (uint32_t)C.layer_rot_dim(li);
+            float l_theta = C.layer_rope_theta(li);
+            float l_asc   = (C.attn_scale_override > 0.0f) ? C.attn_scale_override : (1.0f / std::sqrt((float)lhd));
+            uint32_t win_len = (L.is_sliding && C.sliding_window > 0) ? (uint32_t)C.sliding_window : 0u;
+            uint32_t flags = (L.has_qk_norm ? 1u : 0u) | (C.one_plus_w_norm ? 2u : 0u)
+                           | (L.has_qkv_bias ? 4u : 0u) | (C.has_q_gate ? 8u : 0u)
+                           | (C.has_v_norm ? 16u : 0u) | (L.k_eq_v ? 32u : 0u)
+                           | (C.layer_rope_prop(li) ? 64u : 0u);
+            uint32_t n_splits = (win_len > 0u) ? ns_slide : ns_glob;
+            uint32_t G = (uint32_t)C.num_attention_heads / std::max(1u, lnkv);
+            uint32_t g_chunks = (lhd == 128u) ? ((G + 15u) >> 4u) : ((G + 7u) >> 3u);
+            AttnPC apc{0, kv_layer_base_u32[li], 0xFFFFFFFFu, kv_layer_max_slots[li],
+                       (uint32_t)C.num_attention_heads, lnkv,
+                       lhd, lrd, flags,
+                       L.q_norm_off, L.k_norm_off, L.q_bias_off, L.k_bias_off, L.v_bias_off,
+                       C.rms_norm_eps, l_theta, l_asc, n_splits, win_len,
+                       0u, 0u, kv_vault.hot_limit, 0u};
+            dispatch(p_attn, &apc, sizeof(apc), (uint32_t)C.num_attention_heads + lnkv);
+            barrier_compute();
+            apc.ph = 1;
+            dispatch2d(p_attn, &apc, sizeof(apc), lnkv * g_chunks, n_splits);
+            if (n_splits > 1u) {
+                barrier_compute();
+                apc.ph = 2;
+                dispatch(p_attn, &apc, sizeof(apc), (uint32_t)C.num_attention_heads);
+            }
+            barrier_compute();
+            if (attn_qo_s3) {
+                const auto& mo = gpu_s3_wo[li];
+                struct FwhtPC { uint32_t N, H, s_off, mode; } fwo{(uint32_t)mo.K, 0u, 0u, 0u};
+                dispatch(use_q8_dp4a ? p_fwht128_q8_aout : p_fwht128_aout, &fwo, sizeof(fwo), ((uint32_t)mo.K + 127u) / 128u);
+                barrier_compute();
+                uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
+                GemvS4PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2), 0u, 0u, (uint32_t)mo.M, (uint32_t)mo.K, a3_g256, 1.0f};
+                dispatch(p_s3_o, &po3, sizeof(po3), use_q8_dp4a ? (((uint32_t)mo.M + 7u) / 8u) : (((uint32_t)mo.M + 15u) / 16u));
+            } else {
+                emit_s4(p_sl_o, L.wo);
+            }
+            barrier_compute();
+
+            if (L.has_post_norms) {
+                RmsPC rpa{L.post_ln_off, (uint32_t)H, post_eps, opw};
+                dispatch(p_rmsnorm_sub, &rpa, sizeof(rpa), 1);
+                barrier_compute();
+                dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
+                barrier_compute();
+                RmsPC r2{L.pre_ff_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                dispatch(p_rmsnorm, &r2, sizeof(r2), 1);
+                barrier_compute();
+            } else {
+                // Fused b_x += b_sub + RMSNorm(b_x) -> b_xn (saves 52 dispatches + 52 barriers!)
+                RmsPC r2{L.post_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                dispatch(p_add_rmsnorm, &r2, sizeof(r2), 1);
+                barrier_compute();
+            }
+
+            if (all_s2_zero_tail && gpu_s2_active && L.gpu_exp_slab == 3) {
+                // 8 GB 3-Tier GPU-First Overlapped MLP (4 compute barriers instead of 10 transfer barriers!)
+                uint32_t kh  = (uint32_t)L.gpu_hot_experts;
+                uint32_t kh2 = (uint32_t)gpu_s2_k[li];
+                // Wave 1: Tier-1 4-bit Gate+Up+SwiGLU (if kh > 0) || FWHT-128(b_xn -> b_qx_xn/b_xn_rot) in parallel!
+                if (kh > 0u) {
+                    if (L.wgate.slab_id == L.wup.slab_id && L.wgate.M == L.wup.M && L.wgate.K == L.wup.K) {
+                        struct GemvGuPC { uint32_t gq, gs, uq, us, M, K, act; float sc; };
+                        GemvGuPC gupc{(uint32_t)(L.wgate.off_q >> 4), (uint32_t)(L.wgate.off_s >> 2),
+                                      (uint32_t)(L.wup.off_q >> 4),   (uint32_t)(L.wup.off_s >> 2),
+                                      (uint32_t)L.wgate.M, (uint32_t)L.wgate.K, act_mode, 1.0f};
+                        dispatch(p_sl_gu[L.wgate.slab_id & 3], &gupc, sizeof(gupc), ((uint32_t)L.wgate.M + 3u) / 4u);
+                    } else {
+                        emit_s4(p_sl_g, L.wgate);
+                        emit_s4(p_sl_u, L.wup);
+                        barrier_compute();
+                        VecPC vsw{act_mode, kh, 1.0f, 0};
+                        dispatch(p_swiglu, &vsw, sizeof(vsw), (kh + 255u) / 256u);
+                    }
+                }
+                if (kh2 > 0u && (s2_use_fwht || use_q8_dp4a)) {
+                    struct FwhtPC { uint32_t N, H, s_off, mode; };
+                    FwhtPC fwx{(uint32_t)H, (s2_fold_alpha > 0.0f) ? (uint32_t)H : 0u, (uint32_t)(li * H), s2_use_fwht ? 0u : 1u};
+                    dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                    if (s2_use_full_fwht && !use_q8_dp4a) {
+                        barrier_compute();
+                        uint32_t nb = (uint32_t)(H >> 7);
+                        FwhtPC fwc{(uint32_t)H, (uint32_t)fwht_full_p((int)nb), nb, 1u};
+                        dispatch(p_fwht128_xn, &fwc, sizeof(fwc), 1u);
+                    }
+                }
+                barrier_compute();
+                // Wave 2: Tier-1 4-bit W_down (-> b_sub) || Tier-2 3/2-bit Fused Gate+Up+SwiGLU (-> b_gate) in parallel!
+                if (kh > 0u) emit_s4(p_sl_d, L.wdown);
+                if (kh2 > 0u) {
+                    const auto& mg = gpu_s2_gate[li];
+                    const auto& mu = gpu_s2_up[li];
+                    const auto& md = gpu_s2_down[li];
+                    uint32_t g256_f = s2_use_g256 ? 2u : 0u;
+                    uint32_t s3_g256_f = gpu_s3_use_g256 ? 2u : 0u;
+                    uint32_t d_add  = (kh > 0u) ? 1u : 0u;
+                    GemvS4PC pd2{(uint32_t)(md.off_q >> 4), (uint32_t)(md.off_sz >> 2), 0u, 0u, (uint32_t)md.M, (uint32_t)md.K, d_add | (gpu_s2_use_s3_d ? s3_g256_f : g256_f), 1.0f};
+                    bool can_fused_gu = ((!gpu_s2_use_s3_gu) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && use_q8_dp4a)) &&
+                                        mg.slab_id == mu.slab_id && (s2_use_fwht || use_q8_dp4a) && p_s2_gu[mg.slab_id].pipe != VK_NULL_HANDLE;
+                    if (can_fused_gu) {
+                        struct GemvS2GuPC { uint32_t gq, gs, uq, us, M, K, flags; float sc; };
+                        uint32_t gu_g256 = ((!gpu_s2_use_s3_gu && s2_use_g256) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && gpu_s3_use_g256)) ? 8u : 0u;
+                        GemvS2GuPC gu2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2),
+                                       (uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2),
+                                       (uint32_t)mg.M, (uint32_t)mg.K, act_mode | gu_g256, 1.0f};
+                        dispatch(p_s2_gu[mg.slab_id], &gu2, sizeof(gu2), use_q8_dp4a ? (((uint32_t)mg.M + 3u) / 4u) : (((uint32_t)mg.M + 7u) / 8u));
+                        barrier_compute();
+                        struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, s2_use_fwht ? 0u : 1u};
+                        dispatch(use_q8_dp4a ? p_fwht128_q8_g2h : p_fwht128_g2h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
+                    } else {
+                        GemvS4PC pg2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2), 0u, 0u, (uint32_t)mg.M, (uint32_t)mg.K, gpu_s2_use_s3_g ? s3_g256_f : g256_f, 1.0f};
+                        GemvS4PC pu2{(uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2), 0u, 0u, (uint32_t)mu.M, (uint32_t)mu.K, gpu_s2_use_s3_u ? s3_g256_f : g256_f, 1.0f};
+                        uint32_t wg_g = use_q8_dp4a ? (((uint32_t)mg.M + 7u) / 8u) : (((uint32_t)mg.M + 15u) / 16u);
+                        uint32_t wg_u = use_q8_dp4a ? (((uint32_t)mu.M + 7u) / 8u) : (((uint32_t)mu.M + 15u) / 16u);
+                        dispatch(p_s2_g[mg.slab_id], &pg2, sizeof(pg2), wg_g);
+                        dispatch(p_s2_u[mu.slab_id], &pu2, sizeof(pu2), wg_u);
+                        barrier_compute();
+                        if (use_q8_dp4a) {
+                            VecPC vsw2{act_mode, kh2, 1.0f, 0};
+                            dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
+                            barrier_compute();
+                            struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, s2_use_fwht ? 0u : 1u};
+                            dispatch(p_fwht128_q8_h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
+                        } else if (s2_use_fwht) {
+                            struct SwFPC { uint32_t N, act, p0, p1; } sfp{kh2, act_mode, 0u, 0u};
+                            dispatch(p_swiglu_fwht128, &sfp, sizeof(sfp), (kh2 + 127u) / 128u);
+                        } else {
+                            VecPC vsw2{act_mode, kh2, 1.0f, 0};
+                            dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
+                        }
+                    }
+                    barrier_compute();
+                    // Wave 4: Tier-2 2-bit W_down (stores or adds into b_sub!)
+                    dispatch(p_s2_d[md.slab_id], &pd2, sizeof(pd2), use_q8_dp4a ? (((uint32_t)md.M + 7u) / 8u) : (((uint32_t)md.M + 15u) / 16u));
+                }
+                barrier_compute();
+            } else if (L.wgate.slab_id == L.wup.slab_id && L.wgate.M == L.wup.M && L.wgate.K == L.wup.K) {
+                struct GemvGuPC { uint32_t gq, gs, uq, us, M, K, act; float sc; };
+                GemvGuPC gupc{(uint32_t)(L.wgate.off_q >> 4), (uint32_t)(L.wgate.off_s >> 2),
+                              (uint32_t)(L.wup.off_q >> 4),   (uint32_t)(L.wup.off_s >> 2),
+                              (uint32_t)L.wgate.M, (uint32_t)L.wgate.K, act_mode, 1.0f};
+                dispatch(p_sl_gu[L.wgate.slab_id & 3], &gupc, sizeof(gupc), ((uint32_t)L.wgate.M + 3u) / 4u);
+                barrier_compute();
+                emit_s4(p_sl_d, L.wdown);
+                barrier_compute();
+            } else {
+                emit_s4(p_sl_g, L.wgate);
+                emit_s4(p_sl_u, L.wup);
+                barrier_compute();
+                VecPC vsw{act_mode, (uint32_t)L.wgate.M, 1.0f, 0};
+                dispatch(p_swiglu, &vsw, sizeof(vsw), ((uint32_t)L.wgate.M + 255u) / 256u);
+                barrier_compute();
+                emit_s4(p_sl_d, L.wdown);
+                barrier_compute();
+            }
+
+            if (L.has_post_norms) {
+                RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, post_eps, opw};
+                dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);
+                barrier_compute();
+                dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
+                if (L.layer_scalar != 1.0f) {
+                    barrier_compute();
+                    VecPC vls{5u, (uint32_t)H, L.layer_scalar, 0u};
+                    dispatch(p_scale_x, &vls, sizeof(vls), ((uint32_t)H + 255u) / 256u);
+                }
+                barrier_compute();
+            } else {
+                // Fuse b_x += b_sub with NEXT layer's in_ln_off OR final_norm_off (saves 52 more dispatches + 52 barriers!)
+                uint32_t next_norm_off = (li + 1 < C.num_hidden_layers) ? model.layers[li + 1].in_ln_off : model.final_norm_off;
+                RmsPC rn{next_norm_off, (uint32_t)H, C.rms_norm_eps, opw};
+                dispatch(p_add_rmsnorm, &rn, sizeof(rn), 1);
+                barrier_compute();
+                xn_ready = true;
+            }
+        }
+
+        if (!xn_ready) {
+            RmsPC rf{model.final_norm_off, (uint32_t)H, C.rms_norm_eps, opw};
+            dispatch(p_rmsnorm, &rf, sizeof(rf), 1);
+        }
+        barrier(); // compute -> transfer
+        VkBufferCopy c_out{0, 0, (VkDeviceSize)H * 4};
+        vkCmdCopyBuffer(cmd, b_xn.buf, b_rb.buf, 1, &c_out);
+        if (gpu_lm_active) {
+            if (gpu_lm_is_s2) {
+                if (s2_use_fwht || use_q8_dp4a) {
+                    struct FwhtPC { uint32_t N, H, s_off, mode; };
+                    FwhtPC fwx{(uint32_t)H, 0u, 0u, s2_use_fwht ? 0u : 1u};
+                    dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                    barrier_compute();
+                }
+                GemvS4PC lpc{(uint32_t)(lm_s2_mat.off_q >> 4), (uint32_t)(lm_s2_mat.off_sz >> 2), 0u, 0u, (uint32_t)V, (uint32_t)H, lm_s2_g256 ? 2u : 0u, 1.0f};
+                dispatch(p_lm_s2, &lpc, sizeof(lpc), use_q8_dp4a ? (((uint32_t)V + 7u) / 8u) : (((uint32_t)V + 15u) / 16u));
+            } else {
+                GemvS4PC lpc{(uint32_t)(lm_s4_mat.off_q >> 4), (uint32_t)(lm_s4_mat.off_s >> 2), 0u, 0u, (uint32_t)V, (uint32_t)H, 0u, 1.0f};
+                dispatch(p_lm_s4, &lpc, sizeof(lpc), ((uint32_t)V + 7u) / 8u);
+            }
+            barrier();
+            VkBufferCopy c_lm{0, 0, (VkDeviceSize)V * 4};
+            vkCmdCopyBuffer(cmd, b_lm_out.buf, b_lm_rb.buf, 1, &c_lm);
+        }
+        ORO_VK_CHECK(vkEndCommandBuffer(cmd));
+        cmd = orig_cmd;
+        cached_dec_ns_slide = ns_slide;
+        cached_dec_ns_glob  = ns_glob;
+    }
+
+    // Pre-record static per-layer Hybrid 3-Tier command buffers ONCE per (ns_slide, ns_glob) bucket!
+    // Eliminates 100% of per-token vkResetCommandBuffer + vkCmd* CPU recording (~1,100 dispatches/tok) and fuses add_io!
+    void record_cached_hybrid_cmds(uint32_t ns_slide, uint32_t ns_glob) {
+        const auto& C = model.cfg;
+        int Lc = C.num_hidden_layers, H = C.hidden_size, I = C.intermediate_size, V = C.vocab_size;
+        if (cmd_attn_h.empty()) {
+            cmd_attn_h.resize(Lc, VK_NULL_HANDLE);
+            cmd_mlp_h.resize(Lc, VK_NULL_HANDLE);
+            VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            ai.commandPool = cmd_pool; ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            ai.commandBufferCount = (uint32_t)Lc;
+            ORO_VK_CHECK(vkAllocateCommandBuffers(dev, &ai, cmd_attn_h.data()));
+            ORO_VK_CHECK(vkAllocateCommandBuffers(dev, &ai, cmd_mlp_h.data()));
+            ai.commandBufferCount = 1u;
+            ORO_VK_CHECK(vkAllocateCommandBuffers(dev, &ai, &cmd_lm_h));
+        }
+        struct GemvS4PC { uint32_t q, s, xo, yo, M, K, add; float sc; };
+        struct RmsPC    { uint32_t w, N; float eps; uint32_t opw; };
+        struct VecPC    { uint32_t mode, N; float sc; uint32_t pad; };
+        struct AttnPC {
+            uint32_t ph, kv_base, pos, max_slots, nq, nkv, D, rd, flags, qn, kn, qb, kb, vb;
+            float eps, theta, asc;
+            uint32_t n_splits, win_len, write_slot, hot_len, recall_base, recall_len;
+        };
+        VkCommandBuffer orig_cmd = cmd;
+        auto emit_s4 = [&](const VkPipe* sl, const S4Matrix& m) {
+            GemvS4PC pc{(uint32_t)(m.off_q >> 4), (uint32_t)(m.off_s >> 2), 0, 0, (uint32_t)m.M, (uint32_t)m.K, 0, 1.0f};
+            dispatch(sl[m.slab_id & 3], &pc, sizeof(pc), ((uint32_t)m.M + 7u) / 8u);
+        };
+        uint32_t opw = C.one_plus_w_norm ? 1u : 0u;
+        const float post_eps = (C.post_norm_eps > 0.0f) ? C.post_norm_eps : C.rms_norm_eps;
+        uint32_t act_mode = C.use_gelu ? 4u : 0u;
+        uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
+        uint32_t g256_f = s2_use_g256 ? 2u : 0u;
+        VecPC va{1, (uint32_t)H, 1.0f, 0};
+        VecPC vc{1, (uint32_t)H, cold_scale, 0};
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = 0;
+
+        for (int li = 0; li < Lc; ++li) {
+            const auto& L = model.layers[li];
+            uint32_t kh  = (uint32_t)L.gpu_hot_experts;
+            uint32_t kh2 = (li < (int)gpu_s2_k.size()) ? (uint32_t)gpu_s2_k[li] : 0u;
+            int k_tail = I - (int)kh - (int)kh2;
+            int k_tail_prev = (li > 0) ? (I - model.layers[li - 1].gpu_hot_experts - gpu_s2_k[li - 1]) : 0;
+
+            // 1) cmd_attn_h[li]: prev post-MLP finish (or emb copy) -> in_ln -> Q/K/V -> Attn(b_step_dyn) -> W_o -> post-attn norm -> copy(b_xn -> b_rb)
+            cmd = cmd_attn_h[li];
+            ORO_VK_CHECK(vkResetCommandBuffer(cmd, 0));
+            ORO_VK_CHECK(vkBeginCommandBuffer(cmd, &bi));
+            struct PostNormPC { uint32_t w1, w2, N, flags; float eps1, eps2, csc, lsc; };
+            bool in_ln_done = false;
+            if (li == 0) {
+                VkBufferCopy c_emb{0, 0, (VkDeviceSize)H * 4};
+                vkCmdCopyBuffer(cmd, b_io.buf, b_x.buf, 1, &c_emb);
+                barrier();
+            } else {
+                const auto& P = model.layers[li - 1];
+                if (P.has_post_norms) {
+                    if ((H & 3) == 0 && (P.post_ff_ln_off & 3u) == 0u && (L.in_ln_off & 3u) == 0u) {
+                        PostNormPC ppc{P.post_ff_ln_off, L.in_ln_off, (uint32_t)H, opw | (k_tail_prev > 0 ? 2u : 0u),
+                                       post_eps, C.rms_norm_eps, cold_scale, P.layer_scalar};
+                        dispatch(p_post_norm_add_norm, &ppc, sizeof(ppc), 1);
+                        barrier_compute();
+                        in_ln_done = true;
+                    } else {
+                        if (k_tail_prev > 0) {
+                            dispatch(p_add_io_sub, &vc, sizeof(vc), ((uint32_t)H + 255u) / 256u);
+                            barrier_compute();
+                        }
+                        RmsPC rpf{P.post_ff_ln_off, (uint32_t)H, post_eps, opw};
+                        dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);
+                        barrier_compute();
+                        dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
+                        if (P.layer_scalar != 1.0f) {
+                            barrier_compute();
+                            VecPC vls{5u, (uint32_t)H, P.layer_scalar, 0u};
+                            dispatch(p_scale_x, &vls, sizeof(vls), ((uint32_t)H + 255u) / 256u);
+                        }
+                        barrier_compute();
+                    }
+                } else if (k_tail_prev > 0) {
+                    dispatch(p_add_io, &vc, sizeof(vc), ((uint32_t)H + 255u) / 256u);
+                    barrier_compute();
+                }
+            }
+            if (!in_ln_done) {
+                RmsPC r1{L.in_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                dispatch(p_rmsnorm, &r1, sizeof(r1), 1);
+                barrier_compute();
+            }
+
+            if (attn_qo_s3) {
+                struct FwhtPC { uint32_t N, H, s_off, mode; } fwx{(uint32_t)H, 0u, 0u, 0u};
+                dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                barrier_compute();
+                const auto& mq = gpu_s3_wq[li];
+                GemvS4PC pq3{(uint32_t)(mq.off_q >> 4), (uint32_t)(mq.off_sz >> 2), 0u, 0u, (uint32_t)mq.M, (uint32_t)mq.K, a3_g256, 1.0f};
+                dispatch(p_s3_q, &pq3, sizeof(pq3), use_q8_dp4a ? (((uint32_t)mq.M + 7u) / 8u) : (((uint32_t)mq.M + 15u) / 16u));
+                emit_s4(p_sl_k, L.wk);
+                if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
+            } else {
+                emit_s4(p_sl_q, L.wq);
+                emit_s4(p_sl_k, L.wk);
+                if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
+            }
+            barrier_compute();
+
+            uint32_t lhd  = (uint32_t)(L.head_dim > 0 ? L.head_dim : C.head_dim);
+            uint32_t lnkv = (uint32_t)(L.n_kv > 0 ? L.n_kv : C.num_key_value_heads);
+            uint32_t lrd  = (uint32_t)C.layer_rot_dim(li);
+            float l_theta = C.layer_rope_theta(li);
+            float l_asc   = (C.attn_scale_override > 0.0f) ? C.attn_scale_override : (1.0f / std::sqrt((float)lhd));
+            uint32_t win_len = (L.is_sliding && C.sliding_window > 0) ? (uint32_t)C.sliding_window : 0u;
+            uint32_t flags = (L.has_qk_norm ? 1u : 0u) | (C.one_plus_w_norm ? 2u : 0u)
+                           | (L.has_qkv_bias ? 4u : 0u) | (C.has_q_gate ? 8u : 0u)
+                           | (C.has_v_norm ? 16u : 0u) | (L.k_eq_v ? 32u : 0u)
+                           | (C.layer_rope_prop(li) ? 64u : 0u);
+            uint32_t n_splits = (win_len > 0u) ? ns_slide : ns_glob;
+            uint32_t G = (uint32_t)C.num_attention_heads / std::max(1u, lnkv);
+            uint32_t g_chunks = (lhd == 128u) ? ((G + 15u) >> 4u) : ((G + 7u) >> 3u);
+            AttnPC apc{0, kv_layer_base_u32[li], 0xFFFFFFFFu, kv_layer_max_slots[li],
+                       (uint32_t)C.num_attention_heads, lnkv,
+                       lhd, lrd, flags,
+                       L.q_norm_off, L.k_norm_off, L.q_bias_off, L.k_bias_off, L.v_bias_off,
+                       C.rms_norm_eps, l_theta, l_asc, n_splits, win_len,
+                       0u, 0u, kv_vault.hot_limit, 0u};
+            dispatch(p_attn, &apc, sizeof(apc), (uint32_t)C.num_attention_heads + lnkv);
+            barrier_compute();
+            apc.ph = 1;
+            dispatch2d(p_attn, &apc, sizeof(apc), lnkv * g_chunks, n_splits);
+            if (n_splits > 1u) {
+                barrier_compute();
+                apc.ph = 2;
+                dispatch(p_attn, &apc, sizeof(apc), (uint32_t)C.num_attention_heads);
+            }
+            barrier_compute();
+            if (attn_qo_s3) {
+                const auto& mo = gpu_s3_wo[li];
+                struct FwhtPC { uint32_t N, H, s_off, mode; } fwo{(uint32_t)mo.K, 0u, 0u, 0u};
+                dispatch(use_q8_dp4a ? p_fwht128_q8_aout : p_fwht128_aout, &fwo, sizeof(fwo), ((uint32_t)mo.K + 127u) / 128u);
+                barrier_compute();
+                GemvS4PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2), 0u, 0u, (uint32_t)mo.M, (uint32_t)mo.K, a3_g256, 1.0f};
+                dispatch(p_s3_o, &po3, sizeof(po3), use_q8_dp4a ? (((uint32_t)mo.M + 7u) / 8u) : (((uint32_t)mo.M + 15u) / 16u));
+            } else {
+                emit_s4(p_sl_o, L.wo);
+            }
+            barrier_compute();
+            if (L.has_post_norms) {
+                if ((H & 3) == 0 && (L.post_ln_off & 3u) == 0u && (L.pre_ff_ln_off & 3u) == 0u) {
+                    PostNormPC ppc{L.post_ln_off, L.pre_ff_ln_off, (uint32_t)H, opw,
+                                   post_eps, C.rms_norm_eps, 1.0f, 1.0f};
+                    dispatch(p_post_norm_add_norm, &ppc, sizeof(ppc), 1);
+                } else {
+                    RmsPC rpa{L.post_ln_off, (uint32_t)H, post_eps, opw};
+                    dispatch(p_rmsnorm_sub, &rpa, sizeof(rpa), 1);
+                    barrier_compute();
+                    dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
+                    barrier_compute();
+                    RmsPC r2{L.pre_ff_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                    dispatch(p_rmsnorm, &r2, sizeof(r2), 1);
+                }
+            } else {
+                RmsPC r2{L.post_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                dispatch(p_add_rmsnorm, &r2, sizeof(r2), 1);
+            }
+            if (k_tail > 0) {
+                barrier(); // compute -> transfer
+                VkBufferCopy c_xn{0, 0, (VkDeviceSize)H * 4};
+                vkCmdCopyBuffer(cmd, b_xn.buf, b_rb.buf, 1, &c_xn);
+            } else {
+                barrier_compute();
+            }
+            ORO_VK_CHECK(vkEndCommandBuffer(cmd));
+
+            // 2) cmd_mlp_h[li]: Overlapped GPU Tier-1 + Tier-2 MLP (runs in parallel with CPU tail!)
+            cmd = cmd_mlp_h[li];
+            ORO_VK_CHECK(vkResetCommandBuffer(cmd, 0));
+            ORO_VK_CHECK(vkBeginCommandBuffer(cmd, &bi));
+            if (kh > 0u) {
+                if (L.wgate.slab_id == L.wup.slab_id && L.wgate.M == L.wup.M && L.wgate.K == L.wup.K) {
+                    struct GemvGuPC { uint32_t gq, gs, uq, us, M, K, act; float sc; };
+                    GemvGuPC gupc{(uint32_t)(L.wgate.off_q >> 4), (uint32_t)(L.wgate.off_s >> 2),
+                                  (uint32_t)(L.wup.off_q >> 4),   (uint32_t)(L.wup.off_s >> 2),
+                                  (uint32_t)L.wgate.M, (uint32_t)L.wgate.K, act_mode, 1.0f};
+                    dispatch(p_sl_gu[L.wgate.slab_id & 3], &gupc, sizeof(gupc), ((uint32_t)L.wgate.M + 3u) / 4u);
+                } else {
+                    emit_s4(p_sl_g, L.wgate);
+                    emit_s4(p_sl_u, L.wup);
+                    barrier_compute();
+                    VecPC vsw{act_mode, kh, 1.0f, 0};
+                    dispatch(p_swiglu, &vsw, sizeof(vsw), (kh + 255u) / 256u);
+                }
+            }
+            if (kh2 > 0u && (s2_use_fwht || use_q8_dp4a)) {
+                struct FwhtPC { uint32_t N, H, s_off, mode; };
+                FwhtPC fwx{(uint32_t)H, (s2_fold_alpha > 0.0f) ? (uint32_t)H : 0u, (uint32_t)(li * H), s2_use_fwht ? 0u : 1u};
+                dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                if (s2_use_full_fwht && !use_q8_dp4a) {
+                    barrier_compute();
+                    uint32_t nb = (uint32_t)(H >> 7);
+                    FwhtPC fwc{(uint32_t)H, (uint32_t)fwht_full_p((int)nb), nb, 1u};
+                    dispatch(p_fwht128_xn, &fwc, sizeof(fwc), 1u);
+                }
+            }
+            barrier_compute();
+            if (kh > 0u) emit_s4(p_sl_d, L.wdown);
+            if (kh2 > 0u) {
+                const auto& mg = gpu_s2_gate[li];
+                const auto& mu = gpu_s2_up[li];
+                const auto& md = gpu_s2_down[li];
+                uint32_t s3_g256_f = gpu_s3_use_g256 ? 2u : 0u;
+                uint32_t d_add = (kh > 0u) ? 1u : 0u;
+                GemvS4PC pd2{(uint32_t)(md.off_q >> 4), (uint32_t)(md.off_sz >> 2), 0u, 0u, (uint32_t)md.M, (uint32_t)md.K, d_add | (gpu_s2_use_s3_d ? s3_g256_f : g256_f), 1.0f};
+                bool can_fused_gu = ((!gpu_s2_use_s3_gu) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && use_q8_dp4a)) &&
+                                    mg.slab_id == mu.slab_id && (s2_use_fwht || use_q8_dp4a) && p_s2_gu[mg.slab_id].pipe != VK_NULL_HANDLE;
+                if (can_fused_gu) {
+                    struct GemvS2GuPC { uint32_t gq, gs, uq, us, M, K, flags; float sc; };
+                    uint32_t gu_g256 = ((!gpu_s2_use_s3_gu && s2_use_g256) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && gpu_s3_use_g256)) ? 8u : 0u;
+                    GemvS2GuPC gu2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2),
+                                   (uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2),
+                                   (uint32_t)mg.M, (uint32_t)mg.K, act_mode | gu_g256, 1.0f};
+                    dispatch(p_s2_gu[mg.slab_id], &gu2, sizeof(gu2), use_q8_dp4a ? (((uint32_t)mg.M + 3u) / 4u) : (((uint32_t)mg.M + 7u) / 8u));
+                    barrier_compute();
+                    struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, s2_use_fwht ? 0u : 1u};
+                    dispatch(use_q8_dp4a ? p_fwht128_q8_g2h : p_fwht128_g2h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
+                } else {
+                    GemvS4PC pg2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2), 0u, 0u, (uint32_t)mg.M, (uint32_t)mg.K, gpu_s2_use_s3_g ? s3_g256_f : g256_f, 1.0f};
+                    GemvS4PC pu2{(uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2), 0u, 0u, (uint32_t)mu.M, (uint32_t)mu.K, gpu_s2_use_s3_u ? s3_g256_f : g256_f, 1.0f};
+                    uint32_t wg_g = use_q8_dp4a ? (((uint32_t)mg.M + 7u) / 8u) : (((uint32_t)mg.M + 15u) / 16u);
+                    uint32_t wg_u = use_q8_dp4a ? (((uint32_t)mu.M + 7u) / 8u) : (((uint32_t)mu.M + 15u) / 16u);
+                    dispatch(p_s2_g[mg.slab_id], &pg2, sizeof(pg2), wg_g);
+                    dispatch(p_s2_u[mu.slab_id], &pu2, sizeof(pu2), wg_u);
+                    barrier_compute();
+                    if (use_q8_dp4a) {
+                        VecPC vsw2{act_mode, kh2, 1.0f, 0};
+                        dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
+                        barrier_compute();
+                        struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, s2_use_fwht ? 0u : 1u};
+                        dispatch(p_fwht128_q8_h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
+                    } else if (s2_use_fwht) {
+                        struct SwFPC { uint32_t N, act, p0, p1; } sfp{kh2, act_mode, 0u, 0u};
+                        dispatch(p_swiglu_fwht128, &sfp, sizeof(sfp), (kh2 + 127u) / 128u);
+                    } else {
+                        VecPC vsw2{act_mode, kh2, 1.0f, 0};
+                        dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
+                    }
+                }
+                barrier_compute();
+                dispatch(p_s2_d[md.slab_id], &pd2, sizeof(pd2), use_q8_dp4a ? (((uint32_t)md.M + 7u) / 8u) : (((uint32_t)md.M + 15u) / 16u));
+            }
+            if (!L.has_post_norms) {
+                barrier_compute();
+                dispatch(p_add_sub, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
+            }
+            ORO_VK_CHECK(vkEndCommandBuffer(cmd));
+        }
+
+        // 3) cmd_lm_h: last layer post-MLP finish -> final_norm -> copy(b_xn -> b_rb) -> GPU LM Head -> copy(b_lm_out -> b_lm_rb)
+        cmd = cmd_lm_h;
+        ORO_VK_CHECK(vkResetCommandBuffer(cmd, 0));
+        ORO_VK_CHECK(vkBeginCommandBuffer(cmd, &bi));
+        int k_tail_last = I - model.layers[Lc - 1].gpu_hot_experts - gpu_s2_k[Lc - 1];
+        const auto& LastL = model.layers[Lc - 1];
+        struct PostNormPC { uint32_t w1, w2, N, flags; float eps1, eps2, csc, lsc; };
+        bool fin_ln_done = false;
+        if (LastL.has_post_norms) {
+            if ((H & 3) == 0 && (LastL.post_ff_ln_off & 3u) == 0u && (model.final_norm_off & 3u) == 0u) {
+                PostNormPC ppc{LastL.post_ff_ln_off, model.final_norm_off, (uint32_t)H, opw | (k_tail_last > 0 ? 2u : 0u),
+                               post_eps, C.rms_norm_eps, cold_scale, LastL.layer_scalar};
+                dispatch(p_post_norm_add_norm, &ppc, sizeof(ppc), 1);
+                fin_ln_done = true;
+            } else {
+                if (k_tail_last > 0) {
+                    dispatch(p_add_io_sub, &vc, sizeof(vc), ((uint32_t)H + 255u) / 256u);
+                    barrier_compute();
+                }
+                RmsPC rpf{LastL.post_ff_ln_off, (uint32_t)H, post_eps, opw};
+                dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);
+                barrier_compute();
+                dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
+                if (LastL.layer_scalar != 1.0f) {
+                    barrier_compute();
+                    VecPC vls{5u, (uint32_t)H, LastL.layer_scalar, 0u};
+                    dispatch(p_scale_x, &vls, sizeof(vls), ((uint32_t)H + 255u) / 256u);
+                }
+                barrier_compute();
+            }
+        } else if (k_tail_last > 0) {
+            dispatch(p_add_io, &vc, sizeof(vc), ((uint32_t)H + 255u) / 256u);
+            barrier_compute();
+        }
+        if (!fin_ln_done) {
+            RmsPC rf{model.final_norm_off, (uint32_t)H, C.rms_norm_eps, opw};
+            dispatch(p_rmsnorm, &rf, sizeof(rf), 1);
+        }
+        barrier(); // compute -> transfer
+        VkBufferCopy c_out{0, 0, (VkDeviceSize)H * 4};
+        vkCmdCopyBuffer(cmd, b_xn.buf, b_rb.buf, 1, &c_out);
+        if (gpu_lm_active) {
+            if (gpu_lm_is_s2) {
+                if (s2_use_fwht || use_q8_dp4a) {
+                    struct FwhtPC { uint32_t N, H, s_off, mode; };
+                    FwhtPC fwx{(uint32_t)H, 0u, 0u, s2_use_fwht ? 0u : 1u};
+                    dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                    barrier_compute();
+                }
+                GemvS4PC lpc{(uint32_t)(lm_s2_mat.off_q >> 4), (uint32_t)(lm_s2_mat.off_sz >> 2), 0u, 0u, (uint32_t)V, (uint32_t)H, lm_s2_g256 ? 2u : 0u, 1.0f};
+                dispatch(p_lm_s2, &lpc, sizeof(lpc), use_q8_dp4a ? (((uint32_t)V + 7u) / 8u) : (((uint32_t)V + 15u) / 16u));
+            } else {
+                GemvS4PC lpc{(uint32_t)(lm_s4_mat.off_q >> 4), (uint32_t)(lm_s4_mat.off_s >> 2), 0u, 0u, (uint32_t)V, (uint32_t)H, 0u, 1.0f};
+                dispatch(p_lm_s4, &lpc, sizeof(lpc), ((uint32_t)V + 7u) / 8u);
+            }
+            barrier();
+            VkBufferCopy c_lm{0, 0, (VkDeviceSize)V * 4};
+            vkCmdCopyBuffer(cmd, b_lm_out.buf, b_lm_rb.buf, 1, &c_lm);
+        }
+        ORO_VK_CHECK(vkEndCommandBuffer(cmd));
+        cmd = orig_cmd;
+        cached_hyb_ns_slide = ns_slide;
+        cached_hyb_ns_glob  = ns_glob;
     }
 
     int step(int tok_id, int pos, bool skip_lm = false) {
@@ -13,6 +624,164 @@
         if (tok_id < 0 || tok_id >= V) tok_id = 0;
         if (pos == 0) { kv_tok_ids.clear(); kv_vault.reset(); }
         if (pos == (int)kv_tok_ids.size()) kv_tok_ids.push_back(tok_id);
+
+        // Zero-re-record Cached Decode Fast Path (works for 8 GB 3-Tier GPU-First even with KV-Vault armed, AND 16 GB All-GPU!)
+        if (kv_vault.active && !skip_lm && (all_gpu_batch_active || all_s2_zero_tail) && !kv_vault.has_vault_pages()) {
+            kv_vault_flush_if_needed(1u);
+        }
+        if (!skip_lm && (all_gpu_batch_active || all_s2_zero_tail) && !kv_vault.has_vault_pages() && !profile_dense && !collect_heatmap && !in_spec_draft && !probe_prompt_hm) {
+            float* io = (float*)b_io.mapped;
+            const uint16_t* erow = model.embed_bf16.data() + (size_t)tok_id * H;
+            const float esc = C.embed_scale;
+            if ((int)cpu_x.size() < H) cpu_x.resize(H);
+            for (int i = 0; i < H; ++i) cpu_x[i] = bf16_to_f32(erow[i]) * esc;
+            if (C.embed_rms_norm) {
+                double ss = 0.0;
+                for (int i = 0; i < H; ++i) ss += (double)cpu_x[i] * (double)cpu_x[i];
+                float inv = 1.0f / std::sqrt((float)(ss / (double)H) + C.rms_norm_eps);
+                for (int i = 0; i < H; ++i) cpu_x[i] *= inv;
+            }
+            std::memcpy(io, cpu_x.data(), (size_t)H * 4);
+            uint32_t max_sp = MAX_ATTN_SPLITS;
+            if (const char* es = std::getenv("OROCHI_ATTN_SPLITS")) max_sp = (uint32_t)std::max(1, std::min((int)MAX_ATTN_SPLITS, std::atoi(es)));
+            auto pick_splits = [&](uint32_t eff_t) -> uint32_t {
+                if (eff_t >= 16384u) return std::min(128u, max_sp);
+                if (eff_t >= 4096u)  return std::min(64u, max_sp);
+                if (eff_t >= 1024u)  return std::min(32u, max_sp);
+                if (eff_t >= 64u && C.num_key_value_heads <= 4) return std::min(16u, max_sp);
+                if (eff_t >= 256u)   return std::min(16u, max_sp);
+                return 1u;
+            };
+            uint32_t eff_s = (C.sliding_window > 0) ? std::min<uint32_t>((uint32_t)pos + 1u, (uint32_t)C.sliding_window) : ((uint32_t)pos + 1u);
+            uint32_t eff_g = (uint32_t)pos + 1u;
+            uint32_t ns_s = pick_splits(eff_s);
+            uint32_t ns_g = pick_splits(eff_g);
+            if (cached_dec_ns_slide != ns_s || cached_dec_ns_glob != ns_g) {
+                record_cached_decode_cmd(ns_s, ns_g);
+            }
+            uint32_t* sd = (uint32_t*)b_step_dyn.mapped;
+            sd[0] = (uint32_t)pos;
+            sd[1] = (uint32_t)pos;
+            sd[2] = (uint32_t)pos + 1u;
+            sd[3] = 0u;
+
+            auto ts0 = std::chrono::steady_clock::now();
+            submit_and_wait_existing(cmd_decode);
+            auto ts1 = std::chrono::steady_clock::now();
+            if (kv_vault.active) kv_vault.hot_len = (uint32_t)pos + 1u;
+            int tok_out = cpu_lm_sample((const float*)b_rb.mapped, gpu_lm_active ? (const float*)b_lm_rb.mapped : nullptr);
+            if (std::getenv("OROCHI_PROF_STEP")) {
+                static int pc = 0; static double sg = 0, sl = 0;
+                sg += std::chrono::duration<double, std::milli>(ts1 - ts0).count();
+                sl += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ts1).count();
+                if (++pc % 32 == 0) { fprintf(stderr, "\n[STEP PROF /32] gpu=%.2fms | lm_cpu=%.2fms | tot=%.2fms (%.2f tok/s)\n", sg/32, sl/32, (sg+sl)/32, 32000.0/(sg+sl)); sg=sl=0; }
+            }
+            return tok_out;
+        }
+
+        // Zero-re-record Static Per-Layer Hybrid 3-Tier Fast Path (0 per-token Vulkan recording, fused add_io!)
+        bool can_static_hyb = (!skip_lm && !all_gpu_batch_active && !all_s2_zero_tail && gpu_s2_active &&
+                               !C.is_moe && !C.has_deltanet && !kv_vault.has_vault_pages() &&
+                               !collect_heatmap && !in_spec_draft && !probe_prompt_hm &&
+                               dense_cold_k > 0 && !std::getenv("OROCHI_NO_STATIC_HYB"));
+        if (can_static_hyb) {
+            for (int li = 0; li < C.num_hidden_layers; ++li) {
+                const auto& L = model.layers[li];
+                if (!L.mlp_on_gpu || L.gpu_exp_slab != 3) {
+                    can_static_hyb = false; break;
+                }
+            }
+        }
+        if (can_static_hyb) {
+            if (kv_vault.active) kv_vault_flush_if_needed(1u);
+            float* io = (float*)b_io.mapped;
+            float* rb = (float*)b_rb.mapped;
+            const uint16_t* erow = model.embed_bf16.data() + (size_t)tok_id * H;
+            const float esc = C.embed_scale;
+            for (int i = 0; i < H; ++i) io[i] = bf16_to_f32(erow[i]) * esc;
+            if (C.embed_rms_norm) {
+                double ss = 0.0;
+                for (int i = 0; i < H; ++i) ss += (double)io[i] * (double)io[i];
+                float inv = 1.0f / std::sqrt((float)(ss / (double)H) + C.rms_norm_eps);
+                for (int i = 0; i < H; ++i) io[i] *= inv;
+            }
+            uint32_t max_sp = MAX_ATTN_SPLITS;
+            if (const char* es = std::getenv("OROCHI_ATTN_SPLITS")) max_sp = (uint32_t)std::max(1, std::min((int)MAX_ATTN_SPLITS, std::atoi(es)));
+            auto pick_splits = [&](uint32_t eff_t) -> uint32_t {
+                if (eff_t >= 16384u) return std::min(128u, max_sp);
+                if (eff_t >= 4096u)  return std::min(64u, max_sp);
+                if (eff_t >= 1024u)  return std::min(32u, max_sp);
+                if (eff_t >= 64u && C.num_key_value_heads <= 4) return std::min(16u, max_sp);
+                if (eff_t >= 256u)   return std::min(16u, max_sp);
+                return 1u;
+            };
+            uint32_t eff_s = (C.sliding_window > 0) ? std::min<uint32_t>((uint32_t)pos + 1u, (uint32_t)C.sliding_window) : ((uint32_t)pos + 1u);
+            uint32_t eff_g = (uint32_t)pos + 1u;
+            uint32_t ns_s = pick_splits(eff_s);
+            uint32_t ns_g = pick_splits(eff_g);
+            if (cached_hyb_ns_slide != ns_s || cached_hyb_ns_glob != ns_g) {
+                record_cached_hybrid_cmds(ns_s, ns_g);
+            }
+            const uint32_t kv_wslot = kv_vault.active ? kv_vault.hot_len : (uint32_t)pos;
+            const uint32_t kv_hlen  = kv_vault.active ? (kv_vault.hot_len + 1u) : ((uint32_t)pos + 1u);
+            uint32_t* sd = (uint32_t*)b_step_dyn.mapped;
+            sd[0] = (uint32_t)pos;
+            sd[1] = kv_wslot;
+            sd[2] = kv_hlen;
+            sd[3] = 0u;
+
+            for (int li = 0; li < C.num_hidden_layers; ++li) {
+                auto tp0 = std::chrono::steady_clock::now();
+                int k_tail = I - model.layers[li].gpu_hot_experts - gpu_s2_k[li];
+                submit_and_wait_existing(cmd_attn_h[li]);
+                auto tp1 = std::chrono::steady_clock::now();
+                if (k_tail > 0) std::memcpy(cpu_x.data(), rb, (size_t)H * 4);
+                auto tp2 = std::chrono::steady_clock::now();
+
+                VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO}; si.commandBufferCount = 1; si.pCommandBuffers = &cmd_mlp_h[li];
+                ORO_VK_CHECK(vkResetFences(dev, 1, &sync_fence));
+                ORO_VK_CHECK(vkQueueSubmit(queue, 1, &si, sync_fence));
+
+                if (k_tail > 0) run_cpu_dense_s2_exact_1tok(li, cpu_x.data(), cpu_sub.data());
+                auto tp3 = std::chrono::steady_clock::now();
+                ORO_VK_CHECK(vkWaitForFences(dev, 1, &sync_fence, VK_TRUE, UINT64_MAX));
+                auto tp4 = std::chrono::steady_clock::now();
+                if (k_tail > 0) std::memcpy(io, cpu_sub.data(), (size_t)H * 4);
+                auto tp5 = std::chrono::steady_clock::now();
+                if (profile_dense) {
+                    prof_gate_ms  += std::chrono::duration<double, std::milli>(tp1 - tp0).count();
+                    prof_rb_ms    += std::chrono::duration<double, std::milli>(tp2 - tp1).count();
+                    prof_cpu_ms   += std::chrono::duration<double, std::milli>(tp3 - tp2).count();
+                    prof_wait_ms  += std::chrono::duration<double, std::milli>(tp4 - tp3).count();
+                    prof_other_ms += std::chrono::duration<double, std::milli>(tp5 - tp4).count();
+                }
+            }
+            auto tlm0 = std::chrono::steady_clock::now();
+            submit_and_wait_existing(cmd_lm_h);
+            auto tlm1 = std::chrono::steady_clock::now();
+            if (kv_vault.active) kv_vault.hot_len = kv_hlen;
+            int tok_out = cpu_lm_sample((const float*)b_rb.mapped, gpu_lm_active ? (const float*)b_lm_rb.mapped : nullptr);
+            auto tlm2 = std::chrono::steady_clock::now();
+            if (profile_dense) {
+                prof_other_ms += std::chrono::duration<double, std::milli>(tlm2 - tlm0).count();
+                prof_toks++;
+                if (prof_toks % 16 == 0) {
+                    double n = (double)prof_toks;
+                    printf("[OROCHI PROF avg/%d tok] gate+attn=%.1fms | rb_memcpy=%.2fms | cpu_cold=%.1fms | gpu_wait=%.1fms | lm+io=%.2fms | sum=%.1fms (%.2f tok/s)\n",
+                           prof_toks, prof_gate_ms/n, prof_rb_ms/n, prof_cpu_ms/n, prof_wait_ms/n, prof_other_ms/n,
+                           (prof_gate_ms+prof_rb_ms+prof_cpu_ms+prof_wait_ms+prof_other_ms)/n,
+                           1000.0 * n / std::max(1e-3, prof_gate_ms+prof_rb_ms+prof_cpu_ms+prof_wait_ms+prof_other_ms));
+                    fflush(stdout);
+                }
+            }
+            if (std::getenv("OROCHI_PROF_STEP")) {
+                static int pc = 0; static double sg = 0, sl = 0;
+                sg += std::chrono::duration<double, std::milli>(tlm1 - tlm0).count();
+                sl += std::chrono::duration<double, std::milli>(tlm2 - tlm1).count();
+                if (++pc % 32 == 0) { fprintf(stderr, "\n[HYB LM PROF /32] lm_gpu=%.2fms | lm_cpu=%.2fms\n", sg/32, sl/32); sg=sl=0; }
+            }
+            return tok_out;
+        }
 
         if (kv_vault.active) kv_vault_flush_if_needed(1u);
         const uint32_t kv_wslot = kv_vault.active ? kv_vault.hot_len : (uint32_t)pos;
@@ -63,30 +832,42 @@
 
             RmsPC r1{L.in_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
             dispatch(p_rmsnorm, &r1, sizeof(r1), 1);
-            barrier();
+            barrier_compute();
 
             if (L.is_lin) {
                 emit_s4(p_sl_qkv, L.wqkv);
                 emit_s4(p_sl_z,   L.wz);
-                barrier();
+                barrier_compute();
                 struct ConvPC { uint32_t w, st, C; } cpc{
                     L.conv1d_off, (uint32_t)(L.lin_idx * lin_c * C.lin_conv), lin_c
                 };
                 dispatch(p_conv1d, &cpc, sizeof(cpc), (lin_c + 255u) / 256u);
-                barrier();
+                barrier_compute();
                 struct DnPC { uint32_t li, nk, nv, H, al, dt, nw, ia, ib; float eps, qsc; } dpc{
                     (uint32_t)L.lin_idx, (uint32_t)C.lin_nk | (C.deltanet_tiled_v ? 0x80000000u : 0u), (uint32_t)C.lin_nv, (uint32_t)H,
                     L.alog_off, L.dt_bias_off, L.lin_norm_off, L.in_a_off, L.in_b_off,
                     C.rms_norm_eps, 1.0f / std::sqrt((float)C.lin_kd)
                 };
                 dispatch(p_deltanet, &dpc, sizeof(dpc), (uint32_t)C.lin_nv);
-                barrier();
+                barrier_compute();
                 emit_s4(p_sl_o, L.wout);
             } else {
-                emit_s4(p_sl_q, L.wq);
-                emit_s4(p_sl_k, L.wk);
-                if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
-                barrier();
+                uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
+                if (attn_qo_s3) {
+                    emit_s4(p_sl_k, L.wk);
+                    if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
+                    struct FwhtPC { uint32_t N, H, s_off, mode; } fwx{(uint32_t)H, 0u, 0u, 0u};
+                    dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                    barrier_compute();
+                    const auto& mq = gpu_s3_wq[li];
+                    GemvS4PC pq3{(uint32_t)(mq.off_q >> 4), (uint32_t)(mq.off_sz >> 2), 0u, 0u, (uint32_t)mq.M, (uint32_t)mq.K, a3_g256, 1.0f};
+                    dispatch(p_s3_q, &pq3, sizeof(pq3), use_q8_dp4a ? (((uint32_t)mq.M + 7u) / 8u) : (((uint32_t)mq.M + 15u) / 16u));
+                } else {
+                    emit_s4(p_sl_q, L.wq);
+                    emit_s4(p_sl_k, L.wk);
+                    if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
+                }
+                barrier_compute();
                 uint32_t lhd  = (uint32_t)(L.head_dim > 0 ? L.head_dim : C.head_dim);
                 uint32_t lnkv = (uint32_t)(L.n_kv > 0 ? L.n_kv : C.num_key_value_heads);
                 uint32_t lrd  = (uint32_t)C.layer_rot_dim(li);
@@ -100,11 +881,11 @@
                 uint32_t max_sp = MAX_ATTN_SPLITS;
                 if (const char* es = std::getenv("OROCHI_ATTN_SPLITS")) max_sp = (uint32_t)std::max(1, std::min((int)MAX_ATTN_SPLITS, std::atoi(es)));
                 uint32_t eff_t = (win_len > 0u) ? std::min<uint32_t>((uint32_t)pos + 1u, win_len) : ((uint32_t)pos + 1u);
-                uint32_t n_splits = (eff_t >= 16384u) ? std::min(64u, max_sp)
-                                  : ((eff_t >= 4096u) ? std::min(32u, max_sp)
-                                  : ((eff_t >= 256u)  ? std::min(16u, max_sp) : 1u));
+                uint32_t n_splits = (eff_t >= 4096u) ? std::min(64u, max_sp)
+                                  : ((eff_t >= 512u) ? std::min(32u, max_sp)
+                                  : ((eff_t >= 64u)  ? std::min(16u, max_sp) : 1u));
                 uint32_t G = (uint32_t)C.num_attention_heads / std::max(1u, lnkv);
-                uint32_t g_chunks = (G + 7u) >> 3u;
+                uint32_t g_chunks = (lhd == 128u) ? ((G + 15u) >> 4u) : ((G + 7u) >> 3u);
                 AttnPC apc{0, kv_layer_base_u32[li], (uint32_t)pos, kv_layer_max_slots[li],
                            (uint32_t)C.num_attention_heads, lnkv,
                            lhd, lrd, flags,
@@ -122,34 +903,41 @@
                              : ((tot_t >= 256u)  ? std::min(16u, max_sp) : 1u));
                     apc.n_splits = n_splits;
                 } else {
-                    barrier();
+                    barrier_compute();
                 }
                 apc.ph = 1;
                 dispatch2d(p_attn, &apc, sizeof(apc), lnkv * g_chunks, n_splits);
                 if (n_splits > 1u) {
-                    barrier();
+                    barrier_compute();
                     apc.ph = 2;
                     dispatch(p_attn, &apc, sizeof(apc), (uint32_t)C.num_attention_heads);
                 }
-                barrier();
-                emit_s4(p_sl_o, L.wo);
+                barrier_compute();
+                if (attn_qo_s3) {
+                    const auto& mo = gpu_s3_wo[li];
+                    struct FwhtPC { uint32_t N, H, s_off, mode; } fwo{(uint32_t)mo.K, 0u, 0u, 0u};
+                    dispatch(use_q8_dp4a ? p_fwht128_q8_aout : p_fwht128_aout, &fwo, sizeof(fwo), ((uint32_t)mo.K + 127u) / 128u);
+                    barrier_compute();
+                    GemvS4PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2), 0u, 0u, (uint32_t)mo.M, (uint32_t)mo.K, a3_g256, 1.0f};
+                    dispatch(p_s3_o, &po3, sizeof(po3), use_q8_dp4a ? (((uint32_t)mo.M + 7u) / 8u) : (((uint32_t)mo.M + 15u) / 16u));
+                } else {
+                    emit_s4(p_sl_o, L.wo);
+                }
             }
-            barrier();
+            barrier_compute();
             VecPC va{1, (uint32_t)H, 1.0f, 0};
             if (L.has_post_norms) {
                 RmsPC rpa{L.post_ln_off, (uint32_t)H, post_eps, opw};
                 dispatch(p_rmsnorm_sub, &rpa, sizeof(rpa), 1);
-                barrier();
+                barrier_compute();
                 dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
-                barrier();
+                barrier_compute();
                 RmsPC r2{L.pre_ff_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
                 dispatch(p_rmsnorm, &r2, sizeof(r2), 1);
                 barrier();
             } else {
-                dispatch(p_add_sub, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
-                barrier();
                 RmsPC r2{L.post_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
-                dispatch(p_rmsnorm, &r2, sizeof(r2), 1);
+                dispatch(p_add_rmsnorm, &r2, sizeof(r2), 1);
                 barrier();
             }
 
@@ -309,51 +1097,82 @@
                     auto tp2 = std::chrono::steady_clock::now();
 
                     if (k_tail > 0) begin_cmd();
-                    // Tier 1: GPU 4-bit S4 Hot -> b_sub
-                    emit_s4(p_sl_g, L.wgate);
-                    emit_s4(p_sl_u, L.wup);
-                    barrier();
-                    VecPC vsw{act_mode, kh, 1.0f, 0};
-                    dispatch(p_swiglu, &vsw, sizeof(vsw), (kh + 255u) / 256u);
-                    barrier();
-                    emit_s4(p_sl_d, L.wdown);
-                    // Tier 2: GPU 2-bit OLS Warm/Cold (432 GB/s GDDR6!) -> adds directly into b_sub!
-                    if (gpu_s2_active && gpu_s2_k[li] > 0) {
-                        uint32_t kh2 = (uint32_t)gpu_s2_k[li];
+                    // Tier 1 + Tier 2 Overlapped GPU-First MLP (works cleanly with KV-Vault on 8 GB GPUs!)
+                    uint32_t kh2 = (gpu_s2_active && li < (int)gpu_s2_k.size()) ? (uint32_t)gpu_s2_k[li] : 0u;
+                    if (kh > 0u) {
+                        if (L.wgate.slab_id == L.wup.slab_id && L.wgate.M == L.wup.M && L.wgate.K == L.wup.K) {
+                            struct GemvGuPC { uint32_t gq, gs, uq, us, M, K, act; float sc; };
+                            GemvGuPC gupc{(uint32_t)(L.wgate.off_q >> 4), (uint32_t)(L.wgate.off_s >> 2),
+                                          (uint32_t)(L.wup.off_q >> 4),   (uint32_t)(L.wup.off_s >> 2),
+                                          (uint32_t)L.wgate.M, (uint32_t)L.wgate.K, act_mode, 1.0f};
+                            dispatch(p_sl_gu[L.wgate.slab_id & 3], &gupc, sizeof(gupc), ((uint32_t)L.wgate.M + 3u) / 4u);
+                        } else {
+                            emit_s4(p_sl_g, L.wgate);
+                            emit_s4(p_sl_u, L.wup);
+                            barrier_compute();
+                            VecPC vsw{act_mode, kh, 1.0f, 0};
+                            dispatch(p_swiglu, &vsw, sizeof(vsw), (kh + 255u) / 256u);
+                        }
+                    }
+                    if (kh2 > 0u && (s2_use_fwht || use_q8_dp4a)) {
+                        struct FwhtPC { uint32_t N, H, s_off, mode; };
+                        FwhtPC fwx{(uint32_t)H, (s2_fold_alpha > 0.0f) ? (uint32_t)H : 0u, (uint32_t)(li * H), s2_use_fwht ? 0u : 1u};
+                        dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                        if (s2_use_full_fwht && !use_q8_dp4a) {
+                            barrier_compute();
+                            uint32_t nb = (uint32_t)(H >> 7);
+                            FwhtPC fwc{(uint32_t)H, (uint32_t)fwht_full_p((int)nb), nb, 1u};
+                            dispatch(p_fwht128_xn, &fwc, sizeof(fwc), 1u);
+                        }
+                    }
+                    barrier_compute();
+                    if (kh > 0u) emit_s4(p_sl_d, L.wdown);
+                    if (kh2 > 0u) {
                         const auto& mg = gpu_s2_gate[li];
                         const auto& mu = gpu_s2_up[li];
                         const auto& md = gpu_s2_down[li];
-                        GemvS4PC pg2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2), 0u, 0u, (uint32_t)mg.M, (uint32_t)mg.K, 0u, 1.0f};
-                        GemvS4PC pu2{(uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2), 0u, 0u, (uint32_t)mu.M, (uint32_t)mu.K, 0u, 1.0f};
-                        GemvS4PC pd2{(uint32_t)(md.off_q >> 4), (uint32_t)(md.off_sz >> 2), 0u, 0u, (uint32_t)md.M, (uint32_t)md.K, 1u, 1.0f};
-                        barrier();
-                        if (s2_use_fwht) {
-                            struct FwhtPC { uint32_t N, H, s_off, mode; };
-                            FwhtPC fwx{(uint32_t)H, (s2_fold_alpha > 0.0f) ? (uint32_t)H : 0u, (uint32_t)(li * H), 0u};
-                            dispatch(p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
-                            barrier();
-                            if (s2_use_full_fwht) {
-                                uint32_t nb = (uint32_t)(H >> 7);
-                                FwhtPC fwc{(uint32_t)H, (uint32_t)fwht_full_p((int)nb), nb, 1u};
-                                dispatch(p_fwht128_xn, &fwc, sizeof(fwc), 1u);
-                                barrier();
+                        uint32_t g256_f = s2_use_g256 ? 2u : 0u;
+                        uint32_t s3_g256_f = gpu_s3_use_g256 ? 2u : 0u;
+                        uint32_t d_add  = (kh > 0u) ? 1u : 0u;
+                        GemvS4PC pd2{(uint32_t)(md.off_q >> 4), (uint32_t)(md.off_sz >> 2), 0u, 0u, (uint32_t)md.M, (uint32_t)md.K, d_add | (gpu_s2_use_s3_d ? s3_g256_f : g256_f), 1.0f};
+                        bool can_fused_gu = ((!gpu_s2_use_s3_gu) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && use_q8_dp4a)) &&
+                                            mg.slab_id == mu.slab_id && (s2_use_fwht || use_q8_dp4a) && p_s2_gu[mg.slab_id].pipe != VK_NULL_HANDLE;
+                        if (can_fused_gu) {
+                            struct GemvS2GuPC { uint32_t gq, gs, uq, us, M, K, flags; float sc; };
+                            uint32_t gu_g256 = ((!gpu_s2_use_s3_gu && s2_use_g256) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && gpu_s3_use_g256)) ? 8u : 0u;
+                            GemvS2GuPC gu2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2),
+                                           (uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2),
+                                           (uint32_t)mg.M, (uint32_t)mg.K, act_mode | gu_g256, 1.0f};
+                            dispatch(p_s2_gu[mg.slab_id], &gu2, sizeof(gu2), use_q8_dp4a ? (((uint32_t)mg.M + 3u) / 4u) : (((uint32_t)mg.M + 7u) / 8u));
+                            barrier_compute();
+                            struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, s2_use_fwht ? 0u : 1u};
+                            dispatch(use_q8_dp4a ? p_fwht128_q8_g2h : p_fwht128_g2h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
+                        } else {
+                            GemvS4PC pg2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2), 0u, 0u, (uint32_t)mg.M, (uint32_t)mg.K, gpu_s2_use_s3_g ? s3_g256_f : g256_f, 1.0f};
+                            GemvS4PC pu2{(uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2), 0u, 0u, (uint32_t)mu.M, (uint32_t)mu.K, gpu_s2_use_s3_u ? s3_g256_f : g256_f, 1.0f};
+                            uint32_t wg_g = use_q8_dp4a ? (((uint32_t)mg.M + 7u) / 8u) : (((uint32_t)mg.M + 15u) / 16u);
+                            uint32_t wg_u = use_q8_dp4a ? (((uint32_t)mu.M + 7u) / 8u) : (((uint32_t)mu.M + 15u) / 16u);
+                            dispatch(p_s2_g[mg.slab_id], &pg2, sizeof(pg2), wg_g);
+                            dispatch(p_s2_u[mu.slab_id], &pu2, sizeof(pu2), wg_u);
+                            barrier_compute();
+                            if (use_q8_dp4a) {
+                                VecPC vsw2{act_mode, kh2, 1.0f, 0};
+                                dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
+                                barrier_compute();
+                                struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, s2_use_fwht ? 0u : 1u};
+                                dispatch(p_fwht128_q8_h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
+                            } else if (s2_use_fwht) {
+                                struct SwFPC { uint32_t N, act, p0, p1; } sfp{kh2, act_mode, 0u, 0u};
+                                dispatch(p_swiglu_fwht128, &sfp, sizeof(sfp), (kh2 + 127u) / 128u);
+                            } else {
+                                VecPC vsw2{act_mode, kh2, 1.0f, 0};
+                                dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
                             }
                         }
-                        dispatch(p_s2_g, &pg2, sizeof(pg2), ((uint32_t)mg.M + 15u) / 16u);
-                        dispatch(p_s2_u, &pu2, sizeof(pu2), ((uint32_t)mu.M + 15u) / 16u);
-                        barrier();
-                        VecPC vsw2{act_mode, kh2, 1.0f, 0};
-                        dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
-                        barrier();
-                        if (s2_use_fwht) {
-                            struct FwhtPC { uint32_t N, H, s_off, mode; };
-                            FwhtPC fwh{kh2, 0u, 0u, 0u};
-                            dispatch(p_fwht128_h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
-                            barrier();
-                        }
-                        dispatch(p_s2_d, &pd2, sizeof(pd2), ((uint32_t)md.M + 15u) / 16u);
+                        barrier_compute();
+                        dispatch(p_s2_d[md.slab_id], &pd2, sizeof(pd2), use_q8_dp4a ? (((uint32_t)md.M + 7u) / 8u) : (((uint32_t)md.M + 15u) / 16u));
                     }
-                    barrier();
+                    barrier_compute();
                     if (!L.has_post_norms) {
                         dispatch(p_add_sub, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
                         if (k_tail <= 0) { barrier(); continue; }
@@ -712,8 +1531,19 @@
         VkBufferCopy c_out{0, 0, (VkDeviceSize)H * 4};
         vkCmdCopyBuffer(cmd, b_xn.buf, b_rb.buf, 1, &c_out);
         if (gpu_lm_active) {
-            GemvS4PC lpc{(uint32_t)(lm_s4_mat.off_q >> 4), (uint32_t)(lm_s4_mat.off_s >> 2), 0u, 0u, (uint32_t)V, (uint32_t)H, 0u, 1.0f};
-            dispatch(p_lm_s4, &lpc, sizeof(lpc), ((uint32_t)V + 7u) / 8u);
+            if (gpu_lm_is_s2) {
+                if (s2_use_fwht || use_q8_dp4a) {
+                    struct FwhtPC { uint32_t N, H, s_off, mode; };
+                    FwhtPC fwx{(uint32_t)H, 0u, 0u, s2_use_fwht ? 0u : 1u};
+                    dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                    barrier_compute();
+                }
+                GemvS4PC lpc{(uint32_t)(lm_s2_mat.off_q >> 4), (uint32_t)(lm_s2_mat.off_sz >> 2), 0u, 0u, (uint32_t)V, (uint32_t)H, lm_s2_g256 ? 2u : 0u, 1.0f};
+                dispatch(p_lm_s2, &lpc, sizeof(lpc), use_q8_dp4a ? (((uint32_t)V + 7u) / 8u) : (((uint32_t)V + 15u) / 16u));
+            } else {
+                GemvS4PC lpc{(uint32_t)(lm_s4_mat.off_q >> 4), (uint32_t)(lm_s4_mat.off_s >> 2), 0u, 0u, (uint32_t)V, (uint32_t)H, 0u, 1.0f};
+                dispatch(p_lm_s4, &lpc, sizeof(lpc), ((uint32_t)V + 7u) / 8u);
+            }
             barrier();
             VkBufferCopy c_lm{0, 0, (VkDeviceSize)V * 4};
             vkCmdCopyBuffer(cmd, b_lm_out.buf, b_lm_rb.buf, 1, &c_lm);

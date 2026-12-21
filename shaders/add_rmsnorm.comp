@@ -1,0 +1,42 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// OROCHI Pure Vulkan 1.2 — 128-bit Coalesced vec4 Fused Residual Add + RMSNorm
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) buffer          BufX   { vec4 x[]; };
+layout(std430, binding = 1) readonly buffer BufSub { vec4 sub[]; };
+layout(std430, binding = 2) readonly buffer Misc   { vec4 w[]; };
+layout(std430, binding = 3) writeonly buffer OutY  { vec4 y[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_f32;
+    uint N;
+    float eps;
+    uint one_plus_w;
+} pc;
+
+shared float s_sg[8];
+
+void main() {
+    uint tid   = gl_LocalInvocationID.x;
+    uint n4    = pc.N >> 2u;
+    uint base4 = gl_WorkGroupID.x * n4;
+    uint woff4 = pc.w_off_f32 >> 2u;
+    float ss = 0.0;
+    for (uint i = tid; i < n4; i += 256u) {
+        vec4 v = x[base4 + i] + sub[base4 + i];
+        x[base4 + i] = v;
+        ss += dot(v, v);
+    }
+    float sg = subgroupAdd(ss);
+    if (gl_SubgroupInvocationID == 0u) s_sg[gl_SubgroupID] = sg;
+    barrier();
+    float tot = 0.0;
+    for (uint i = 0u; i < 8u; ++i) tot += s_sg[i];
+    float inv = inversesqrt(tot / float(pc.N) + pc.eps);
+    for (uint i = tid; i < n4; i += 256u) {
+        vec4 wt = w[woff4 + i];
+        y[base4 + i] = x[base4 + i] * inv * (pc.one_plus_w != 0u ? (vec4(1.0) + wt) : wt);
+    }
+}

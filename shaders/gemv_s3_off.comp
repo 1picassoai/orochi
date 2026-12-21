@@ -36,48 +36,34 @@ float dot16_s2(uint w, vec4 x0, vec4 x1, vec4 x2, vec4 x3) {
     const uint MAGIC = 0x64006400u;
     const vec2 BIAS  = vec2(1024.0);
     vec2 a0 = unpackHalf2x16(( w         & 0x00030003u) | MAGIC) - BIAS;
-    vec2 a1 = unpackHalf2x16(((w >>  2u) & 0x00030003u) | MAGIC) - BIAS;
-    vec2 a2 = unpackHalf2x16(((w >>  4u) & 0x00030003u) | MAGIC) - BIAS;
-    vec2 a3 = unpackHalf2x16(((w >>  6u) & 0x00030003u) | MAGIC) - BIAS;
-    vec2 a4 = unpackHalf2x16(((w >>  8u) & 0x00030003u) | MAGIC) - BIAS;
-    vec2 a5 = unpackHalf2x16(((w >> 10u) & 0x00030003u) | MAGIC) - BIAS;
-    vec2 a6 = unpackHalf2x16(((w >> 12u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a1 = unpackHalf2x16(((w >>  8u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a2 = unpackHalf2x16(((w >>  2u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a3 = unpackHalf2x16(((w >> 10u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a4 = unpackHalf2x16(((w >>  4u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a5 = unpackHalf2x16(((w >> 12u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a6 = unpackHalf2x16(((w >>  6u) & 0x00030003u) | MAGIC) - BIAS;
     vec2 a7 = unpackHalf2x16(((w >> 14u) & 0x00030003u) | MAGIC) - BIAS;
-    return dot(a0, x0.xy) + dot(a1, x0.zw) + dot(a2, x1.xy) + dot(a3, x1.zw)
-         + dot(a4, x2.xy) + dot(a5, x2.zw) + dot(a6, x3.xy) + dot(a7, x3.zw);
+    return fma(a0.x, x0.x, fma(a1.x, x0.y, fma(a0.y, x0.z, fma(a1.y, x0.w,
+           fma(a2.x, x1.x, fma(a3.x, x1.y, fma(a2.y, x1.z, fma(a3.y, x1.w,
+           fma(a4.x, x2.x, fma(a5.x, x2.y, fma(a4.y, x2.z, fma(a5.y, x2.w,
+           fma(a6.x, x3.x, fma(a7.x, x3.y, fma(a6.y, x3.z, a7.y * x3.w)))))))))))))));
 }
 
 float dot16_b1(uint h, vec4 x0, vec4 x1, vec4 x2, vec4 x3) {
     const uint MAGIC = 0x64006400u;
     const vec2 BIAS  = vec2(1024.0);
-    vec2 a0 = unpackHalf2x16(( h        & 0x00010001u) | MAGIC) - BIAS;
-    vec2 a1 = unpackHalf2x16(((h >> 1u) & 0x00010001u) | MAGIC) - BIAS;
-    vec2 a2 = unpackHalf2x16(((h >> 2u) & 0x00010001u) | MAGIC) - BIAS;
-    vec2 a3 = unpackHalf2x16(((h >> 3u) & 0x00010001u) | MAGIC) - BIAS;
-    vec2 a4 = unpackHalf2x16(((h >> 4u) & 0x00010001u) | MAGIC) - BIAS;
-    vec2 a5 = unpackHalf2x16(((h >> 5u) & 0x00010001u) | MAGIC) - BIAS;
-    vec2 a6 = unpackHalf2x16(((h >> 6u) & 0x00010001u) | MAGIC) - BIAS;
-    vec2 a7 = unpackHalf2x16(((h >> 7u) & 0x00010001u) | MAGIC) - BIAS;
-    return dot(a0, x0.xy) + dot(a1, x0.zw) + dot(a2, x1.xy) + dot(a3, x1.zw)
-         + dot(a4, x2.xy) + dot(a5, x2.zw) + dot(a6, x3.xy) + dot(a7, x3.zw);
-}
-
-float eval64_s3(uint qbase, uint sbase, uint g, uint half_sel,
-                vec4 x0, vec4 x1, vec4 x2, vec4 x3, vec4 x4, vec4 x5, vec4 x6, vec4 x7,
-                vec4 x8, vec4 x9, vec4 x10, vec4 x11, vec4 x12, vec4 x13, vec4 x14, vec4 x15,
-                float sx) {
-    uint grp = g >> 1u; // 128-group index
-    uint u4_grp = qbase + grp * 3u;
-    uvec4 qlo = w_u4[u4_grp + half_sel];
-    uvec4 qhi = w_u4[u4_grp + 2u];
-    uint h0 = (half_sel == 0u) ? qhi.x : qhi.z;
-    uint h1 = (half_sel == 0u) ? qhi.y : qhi.w;
-    float dlo = dot16_s2(qlo.x, x0, x1, x2, x3)   + dot16_s2(qlo.y, x4, x5, x6, x7)
-              + dot16_s2(qlo.z, x8, x9, x10, x11) + dot16_s2(qlo.w, x12, x13, x14, x15);
-    float dhi = dot16_b1(h0,       x0, x1, x2, x3)   + dot16_b1(h0 >> 8u, x4, x5, x6, x7)
-              + dot16_b1(h1,       x8, x9, x10, x11) + dot16_b1(h1 >> 8u, x12, x13, x14, x15);
-    vec2 sz = unpackHalf2x16(w_sz[sbase + grp]);
-    return fma(fma(4.0, dhi, dlo), sz.x, sz.y * sx);
+    vec2 a0 = unpackHalf2x16(( h         & 0x00010001u) | MAGIC) - BIAS;
+    vec2 a1 = unpackHalf2x16(((h >>  8u) & 0x00010001u) | MAGIC) - BIAS;
+    vec2 a2 = unpackHalf2x16(((h >>  1u) & 0x00010001u) | MAGIC) - BIAS;
+    vec2 a3 = unpackHalf2x16(((h >>  9u) & 0x00010001u) | MAGIC) - BIAS;
+    vec2 a4 = unpackHalf2x16(((h >>  2u) & 0x00010001u) | MAGIC) - BIAS;
+    vec2 a5 = unpackHalf2x16(((h >> 10u) & 0x00010001u) | MAGIC) - BIAS;
+    vec2 a6 = unpackHalf2x16(((h >>  3u) & 0x00010001u) | MAGIC) - BIAS;
+    vec2 a7 = unpackHalf2x16(((h >> 11u) & 0x00010001u) | MAGIC) - BIAS;
+    return fma(a0.x, x0.x, fma(a1.x, x0.y, fma(a0.y, x0.z, fma(a1.y, x0.w,
+           fma(a2.x, x1.x, fma(a3.x, x1.y, fma(a2.y, x1.z, fma(a3.y, x1.w,
+           fma(a4.x, x2.x, fma(a5.x, x2.y, fma(a4.y, x2.z, fma(a5.y, x2.w,
+           fma(a6.x, x3.x, fma(a7.x, x3.y, fma(a6.y, x3.z, a7.y * x3.w)))))))))))))));
 }
 
 void main() {
@@ -89,9 +75,10 @@ void main() {
     uint row2 = row0 + 2u;
     uint row3 = row0 + 3u;
 
-    uint num_64 = pc.K >> 6u;       // K / 64 (each lane handles 64 weights)
-    uint num_sz = pc.K >> 7u;       // K / 128
-    uint row_u4 = num_sz * 3u;      // 3 uvec4 per 128 weights
+    uint num_64  = pc.K >> 6u;       // K / 64 (each lane handles 64 weights)
+    bool is_g256 = (pc.add_mode & 2u) != 0u;
+    uint num_sz  = is_g256 ? (pc.K >> 8u) : (pc.K >> 7u);
+    uint row_u4  = (pc.K >> 7u) * 3u; // 3 uvec4 per 128 weights
     uint qb0 = pc.q_off_u4  + row0 * row_u4;
     uint sb0 = pc.s_off_u32 + row0 * num_sz;
     uint qb1 = qb0 + row_u4; uint sb1 = sb0 + num_sz;
@@ -113,24 +100,71 @@ void main() {
         uint g = g0 + lane;
         if (g < num_64) {
             uint lb = lane << 4u;
-            vec4 x0  = sh_x[lb +  0u]; vec4 x1  = sh_x[lb +  1u];
-            vec4 x2  = sh_x[lb +  2u]; vec4 x3  = sh_x[lb +  3u];
-            vec4 x4  = sh_x[lb +  4u]; vec4 x5  = sh_x[lb +  5u];
-            vec4 x6  = sh_x[lb +  6u]; vec4 x7  = sh_x[lb +  7u];
-            vec4 x8  = sh_x[lb +  8u]; vec4 x9  = sh_x[lb +  9u];
-            vec4 x10 = sh_x[lb + 10u]; vec4 x11 = sh_x[lb + 11u];
-            vec4 x12 = sh_x[lb + 12u]; vec4 x13 = sh_x[lb + 13u];
-            vec4 x14 = sh_x[lb + 14u]; vec4 x15 = sh_x[lb + 15u];
-
-            vec4 s4 = (x0 + x1) + (x2 + x3) + (x4 + x5) + (x6 + x7)
-                    + (x8 + x9) + (x10 + x11) + (x12 + x13) + (x14 + x15);
-            float sx = (s4.x + s4.y) + (s4.z + s4.w);
+            uint grp = g >> 1u;
             uint half_sel = g & 1u;
+            uint uoff = grp * 3u;
+            uint s_idx = is_g256 ? (g >> 2u) : grp;
 
-            if (v0) acc0 += eval64_s3(qb0, sb0, g, half_sel, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, sx);
-            if (v1) acc1 += eval64_s3(qb1, sb1, g, half_sel, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, sx);
-            if (v2) acc2 += eval64_s3(qb2, sb2, g, half_sel, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, sx);
-            if (v3) acc3 += eval64_s3(qb3, sb3, g, half_sel, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, sx);
+            // Issue all 4 rows' low-2b + high-1b + scale loads upfront (4x Memory-Level Parallelism!)
+            uvec4 ql0 = v0 ? w_u4[qb0 + uoff + half_sel] : uvec4(0u);
+            uvec4 qh0 = v0 ? w_u4[qb0 + uoff + 2u]       : uvec4(0u);
+            uvec4 ql1 = v1 ? w_u4[qb1 + uoff + half_sel] : uvec4(0u);
+            uvec4 qh1 = v1 ? w_u4[qb1 + uoff + 2u]       : uvec4(0u);
+            uvec4 ql2 = v2 ? w_u4[qb2 + uoff + half_sel] : uvec4(0u);
+            uvec4 qh2 = v2 ? w_u4[qb2 + uoff + 2u]       : uvec4(0u);
+            uvec4 ql3 = v3 ? w_u4[qb3 + uoff + half_sel] : uvec4(0u);
+            uvec4 qh3 = v3 ? w_u4[qb3 + uoff + 2u]       : uvec4(0u);
+            uint sw0 = v0 ? w_sz[sb0 + s_idx] : 0u;
+            uint sw1 = v1 ? w_sz[sb1 + s_idx] : 0u;
+            uint sw2 = v2 ? w_sz[sb2 + s_idx] : 0u;
+            uint sw3 = v3 ? w_sz[sb3 + s_idx] : 0u;
+
+            uint h0a = (half_sel == 0u) ? qh0.x : qh0.z, h0b = (half_sel == 0u) ? qh0.y : qh0.w;
+            uint h1a = (half_sel == 0u) ? qh1.x : qh1.z, h1b = (half_sel == 0u) ? qh1.y : qh1.w;
+            uint h2a = (half_sel == 0u) ? qh2.x : qh2.z, h2b = (half_sel == 0u) ? qh2.y : qh2.w;
+            uint h3a = (half_sel == 0u) ? qh3.x : qh3.z, h3b = (half_sel == 0u) ? qh3.y : qh3.w;
+
+            float dl0 = 0.0, dh0 = 0.0, dl1 = 0.0, dh1 = 0.0, dl2 = 0.0, dh2 = 0.0, dl3 = 0.0, dh3 = 0.0;
+            vec4 s4 = vec4(0.0);
+
+            {
+                vec4 x0 = sh_x[lb + 0u], x1 = sh_x[lb + 1u], x2 = sh_x[lb + 2u], x3 = sh_x[lb + 3u];
+                s4 += (x0 + x1) + (x2 + x3);
+                if (v0) { dl0 += dot16_s2(ql0.x, x0, x1, x2, x3); dh0 += dot16_b1(h0a, x0, x1, x2, x3); }
+                if (v1) { dl1 += dot16_s2(ql1.x, x0, x1, x2, x3); dh1 += dot16_b1(h1a, x0, x1, x2, x3); }
+                if (v2) { dl2 += dot16_s2(ql2.x, x0, x1, x2, x3); dh2 += dot16_b1(h2a, x0, x1, x2, x3); }
+                if (v3) { dl3 += dot16_s2(ql3.x, x0, x1, x2, x3); dh3 += dot16_b1(h3a, x0, x1, x2, x3); }
+            }
+            {
+                vec4 x0 = sh_x[lb + 4u], x1 = sh_x[lb + 5u], x2 = sh_x[lb + 6u], x3 = sh_x[lb + 7u];
+                s4 += (x0 + x1) + (x2 + x3);
+                if (v0) { dl0 += dot16_s2(ql0.y, x0, x1, x2, x3); dh0 += dot16_b1(h0a >> 4u, x0, x1, x2, x3); }
+                if (v1) { dl1 += dot16_s2(ql1.y, x0, x1, x2, x3); dh1 += dot16_b1(h1a >> 4u, x0, x1, x2, x3); }
+                if (v2) { dl2 += dot16_s2(ql2.y, x0, x1, x2, x3); dh2 += dot16_b1(h2a >> 4u, x0, x1, x2, x3); }
+                if (v3) { dl3 += dot16_s2(ql3.y, x0, x1, x2, x3); dh3 += dot16_b1(h3a >> 4u, x0, x1, x2, x3); }
+            }
+            {
+                vec4 x0 = sh_x[lb + 8u], x1 = sh_x[lb + 9u], x2 = sh_x[lb + 10u], x3 = sh_x[lb + 11u];
+                s4 += (x0 + x1) + (x2 + x3);
+                if (v0) { dl0 += dot16_s2(ql0.z, x0, x1, x2, x3); dh0 += dot16_b1(h0b, x0, x1, x2, x3); }
+                if (v1) { dl1 += dot16_s2(ql1.z, x0, x1, x2, x3); dh1 += dot16_b1(h1b, x0, x1, x2, x3); }
+                if (v2) { dl2 += dot16_s2(ql2.z, x0, x1, x2, x3); dh2 += dot16_b1(h2b, x0, x1, x2, x3); }
+                if (v3) { dl3 += dot16_s2(ql3.z, x0, x1, x2, x3); dh3 += dot16_b1(h3b, x0, x1, x2, x3); }
+            }
+            {
+                vec4 x0 = sh_x[lb + 12u], x1 = sh_x[lb + 13u], x2 = sh_x[lb + 14u], x3 = sh_x[lb + 15u];
+                s4 += (x0 + x1) + (x2 + x3);
+                if (v0) { dl0 += dot16_s2(ql0.w, x0, x1, x2, x3); dh0 += dot16_b1(h0b >> 4u, x0, x1, x2, x3); }
+                if (v1) { dl1 += dot16_s2(ql1.w, x0, x1, x2, x3); dh1 += dot16_b1(h1b >> 4u, x0, x1, x2, x3); }
+                if (v2) { dl2 += dot16_s2(ql2.w, x0, x1, x2, x3); dh2 += dot16_b1(h2b >> 4u, x0, x1, x2, x3); }
+                if (v3) { dl3 += dot16_s2(ql3.w, x0, x1, x2, x3); dh3 += dot16_b1(h3b >> 4u, x0, x1, x2, x3); }
+            }
+
+            float sx = (s4.x + s4.y) + (s4.z + s4.w);
+            if (v0) { vec2 sz = unpackHalf2x16(sw0); acc0 += fma(fma(4.0, dh0, dl0), sz.x, sz.y * sx); }
+            if (v1) { vec2 sz = unpackHalf2x16(sw1); acc1 += fma(fma(4.0, dh1, dl1), sz.x, sz.y * sx); }
+            if (v2) { vec2 sz = unpackHalf2x16(sw2); acc2 += fma(fma(4.0, dh2, dl2), sz.x, sz.y * sx); }
+            if (v3) { vec2 sz = unpackHalf2x16(sw3); acc3 += fma(fma(4.0, dh3, dl3), sz.x, sz.y * sx); }
         }
         barrier();
     }
@@ -140,9 +174,10 @@ void main() {
     acc2 = subgroupAdd(acc2);
     acc3 = subgroupAdd(acc3);
     if (lane == 0u) {
-        if (v0) { if (pc.add_mode != 0u) y_out[pc.y_off_f32 + row0] += acc0 * pc.scale_out; else y_out[pc.y_off_f32 + row0] = acc0 * pc.scale_out; }
-        if (v1) { if (pc.add_mode != 0u) y_out[pc.y_off_f32 + row1] += acc1 * pc.scale_out; else y_out[pc.y_off_f32 + row1] = acc1 * pc.scale_out; }
-        if (v2) { if (pc.add_mode != 0u) y_out[pc.y_off_f32 + row2] += acc2 * pc.scale_out; else y_out[pc.y_off_f32 + row2] = acc2 * pc.scale_out; }
-        if (v3) { if (pc.add_mode != 0u) y_out[pc.y_off_f32 + row3] += acc3 * pc.scale_out; else y_out[pc.y_off_f32 + row3] = acc3 * pc.scale_out; }
+        bool do_add = (pc.add_mode & 1u) != 0u;
+        if (v0) { if (do_add) y_out[pc.y_off_f32 + row0] += acc0 * pc.scale_out; else y_out[pc.y_off_f32 + row0] = acc0 * pc.scale_out; }
+        if (v1) { if (do_add) y_out[pc.y_off_f32 + row1] += acc1 * pc.scale_out; else y_out[pc.y_off_f32 + row1] = acc1 * pc.scale_out; }
+        if (v2) { if (do_add) y_out[pc.y_off_f32 + row2] += acc2 * pc.scale_out; else y_out[pc.y_off_f32 + row2] = acc2 * pc.scale_out; }
+        if (v3) { if (do_add) y_out[pc.y_off_f32 + row3] += acc3 * pc.scale_out; else y_out[pc.y_off_f32 + row3] = acc3 * pc.scale_out; }
     }
 }

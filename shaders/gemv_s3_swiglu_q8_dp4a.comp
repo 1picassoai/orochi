@@ -1,0 +1,115 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_EXT_integer_dot_product : require
+
+// OROCHI Pure Vulkan 1.2 — Zero-SMEM, Zero-Barrier Pre-Quantized Q8_1 DP4A Fused 3-bit Gate+Up+SwiGLU (g128/g256)
+// 4 warps x (1 gate + 1 up row) = 4 output rows/WG (half register pressure -> 2x SM occupancy!)
+// Even/odd lanes share 16B high-bit uvec4 + scale via subgroupShuffleXor (50% fewer hi/scale loads!)
+// Dispatch: ((M + 3) / 4, 1, 1) x (32, 4, 1)
+layout(local_size_x = 32, local_size_y = 4) in;
+
+layout(std430, binding = 0) readonly buffer SlabU4  { uvec4 w_u4[]; };
+layout(std430, binding = 1) readonly buffer SlabSZ  { uint  w_sz[]; };
+layout(std430, binding = 2) readonly buffer InQ8    { uvec4 x_q4[]; };
+layout(std430, binding = 3) writeonly buffer OutH   { float h_out[]; };
+
+layout(push_constant) uniform PC {
+    uint gq_off_u4;
+    uint gs_off_u32;
+    uint uq_off_u4;
+    uint us_off_u32;
+    uint M;
+    uint K;
+    uint flags;     // bits 0..2: act_mode, bit 3 (8u): is_g256
+    float scale_out;
+} pc;
+
+int dot16_s3_dp4a(uint w, uint h, ivec4 qx) {
+    int dlo = dotPacked4x8EXT(int( w        & 0x03030303u), qx.x)
+            + dotPacked4x8EXT(int((w >> 2u) & 0x03030303u), qx.y)
+            + dotPacked4x8EXT(int((w >> 4u) & 0x03030303u), qx.z)
+            + dotPacked4x8EXT(int((w >> 6u) & 0x03030303u), qx.w);
+    int dhi = dotPacked4x8EXT(int( h        & 0x01010101u), qx.x)
+            + dotPacked4x8EXT(int((h >> 1u) & 0x01010101u), qx.y)
+            + dotPacked4x8EXT(int((h >> 2u) & 0x01010101u), qx.z)
+            + dotPacked4x8EXT(int((h >> 3u) & 0x01010101u), qx.w);
+    return dlo + (dhi << 2);
+}
+
+float apply_act(float g, uint act_mode) {
+    if (act_mode == 4u) {
+        if (g > 10.0) return g;
+        if (g < -10.0) return 0.0;
+        float u = 0.7978845608028654 * (g + 0.044715 * g * g * g);
+        return 0.5 * g * (1.0 + tanh(u));
+    }
+    return g / (1.0 + exp(-g));
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint row0 = gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y;
+    if (row0 >= pc.M) return;
+
+    uint num_64  = pc.K >> 6u; // always even (K multiple of 128)
+    bool is_g256 = (pc.flags & 8u) != 0u;
+    uint num_sz  = is_g256 ? (pc.K >> 8u) : (pc.K >> 7u);
+    uint row_u4  = (pc.K >> 7u) * 3u;
+
+    uint gqb0 = pc.gq_off_u4  + row0 * row_u4;
+    uint gsb0 = pc.gs_off_u32 + row0 * num_sz;
+    uint uqb0 = pc.uq_off_u4  + row0 * row_u4;
+    uint usb0 = pc.us_off_u32 + row0 * num_sz;
+
+    float g0 = 0.0, u0 = 0.0;
+    uint half_sel = lane & 1u;
+
+    for (uint g = lane; g < num_64; g += 32u) {
+        uint grp   = g >> 1u;
+        uint uoff  = grp * 3u;
+        uint s_idx = is_g256 ? (g >> 2u) : grp;
+        uint xb    = g * 5u;
+
+        uvec4 gl0 = w_u4[gqb0 + uoff + half_sel];
+        uvec4 ul0 = w_u4[uqb0 + uoff + half_sel];
+        uvec4 gh0 = (half_sel == 0u) ? w_u4[gqb0 + uoff + 2u] : uvec4(0u);
+        uvec4 uh0 = (half_sel == 0u) ? w_u4[uqb0 + uoff + 2u] : uvec4(0u);
+        uint swg0 = (half_sel == 0u) ? w_sz[gsb0 + s_idx]     : 0u;
+        uint swu0 = (half_sel == 0u) ? w_sz[usb0 + s_idx]     : 0u;
+
+        uint sg_z = subgroupShuffleXor(gh0.z, 1u);
+        uint sg_w = subgroupShuffleXor(gh0.w, 1u);
+        uint su_z = subgroupShuffleXor(uh0.z, 1u);
+        uint su_w = subgroupShuffleXor(uh0.w, 1u);
+        uint s_sg = subgroupShuffleXor(swg0, 1u);
+        uint s_su = subgroupShuffleXor(swu0, 1u);
+
+        uint gha = (half_sel == 0u) ? gh0.x : sg_z;
+        uint ghb = (half_sel == 0u) ? gh0.y : sg_w;
+        uint uha = (half_sel == 0u) ? uh0.x : su_z;
+        uint uhb = (half_sel == 0u) ? uh0.y : su_w;
+        swg0 = (half_sel == 0u) ? swg0 : s_sg;
+        swu0 = (half_sel == 0u) ? swu0 : s_su;
+
+        ivec4 qx0 = ivec4(x_q4[xb + 0u]);
+        ivec4 qx1 = ivec4(x_q4[xb + 1u]);
+        ivec4 qx2 = ivec4(x_q4[xb + 2u]);
+        ivec4 qx3 = ivec4(x_q4[xb + 3u]);
+        uvec4 meta = x_q4[xb + 4u];
+        float xs = uintBitsToFloat(meta.x);
+        float sx = uintBitsToFloat(meta.y);
+
+        int dg0 = dot16_s3_dp4a(gl0.x, gha, qx0) + dot16_s3_dp4a(gl0.y, gha >> 4u, qx1)
+                + dot16_s3_dp4a(gl0.z, ghb, qx2) + dot16_s3_dp4a(gl0.w, ghb >> 4u, qx3);
+        int du0 = dot16_s3_dp4a(ul0.x, uha, qx0) + dot16_s3_dp4a(ul0.y, uha >> 4u, qx1)
+                + dot16_s3_dp4a(ul0.z, uhb, qx2) + dot16_s3_dp4a(ul0.w, uhb >> 4u, qx3);
+        vec2 szg = unpackHalf2x16(swg0); g0 += fma(float(dg0) * xs, szg.x, szg.y * sx);
+        vec2 szu = unpackHalf2x16(swu0); u0 += fma(float(du0) * xs, szu.x, szu.y * sx);
+    }
+
+    uint act_mode = pc.flags & 7u;
+    g0 = subgroupAdd(g0);
+    u0 = subgroupAdd(u0);
+    if (lane == 0u) h_out[row0] = apply_act(g0, act_mode) * u0 * pc.scale_out;
+}

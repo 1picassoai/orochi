@@ -66,39 +66,55 @@ static inline void quant_x_s4(const float* x, int K, int8_t* xq, float* xs, floa
     }
 }
 
-// 100% lane-exact group-128 activation quantizer matching 128-weight S4 scale blocks (2.3x fewer AVX-512 FP32 ops!)
+// 100% lane-exact group-128 activation quantizer matching 128-weight S4/S2 scale blocks (AVX2 vectorized!)
 static inline void quant_x_s4_g128(const float* x, int K, int8_t* xq, float* xs, float* xbias, float* xs128) {
+    const __m256 sign_mask = _mm256_set1_ps(-0.0f);
+    const __m256i vmin = _mm256_set1_epi32(-127);
+    const __m256i vmax = _mm256_set1_epi32(127);
     int nb128 = K >> 7;
     for (int b = 0; b < nb128; ++b) {
         const float* xb = x + (b << 7);
-        float amax = 0.0f;
-        for (int i = 0; i < 128; ++i) { float a = std::fabs(xb[i]); if (a > amax) amax = a; }
+        __m256 mx0 = _mm256_setzero_ps(), mx1 = _mm256_setzero_ps();
+        for (int i = 0; i < 128; i += 16) {
+            mx0 = _mm256_max_ps(mx0, _mm256_andnot_ps(sign_mask, _mm256_loadu_ps(xb + i)));
+            mx1 = _mm256_max_ps(mx1, _mm256_andnot_ps(sign_mask, _mm256_loadu_ps(xb + i + 8)));
+        }
+        __m256 mx = _mm256_max_ps(mx0, mx1);
+        __m128 hi = _mm256_extractf128_ps(mx, 1);
+        __m128 m4 = _mm_max_ps(_mm256_castps256_ps128(mx), hi);
+        m4 = _mm_max_ps(m4, _mm_movehl_ps(m4, m4));
+        m4 = _mm_max_ss(m4, _mm_shuffle_ps(m4, m4, 1));
+        float amax = _mm_cvtss_f32(m4);
         float s = (amax > 1e-12f) ? (amax / 127.0f) : 0.0f;
         float inv = (s > 0.0f) ? (1.0f / s) : 0.0f;
+        __m256 vinv = _mm256_set1_ps(inv);
         xs128[b] = s;
         for (int sub = 0; sub < 4; ++sub) {
             int g = (b << 2) + sub;
             const float* xg = x + (g << 5);
             xs[g] = s;
-            int sum_q = 0;
-            auto qf = [&](float v) -> int8_t {
-                int q = (int)std::lrintf(v * inv);
-                if (q > 127) q = 127; else if (q < -127) q = -127;
-                sum_q += q;
-                return (int8_t)q;
-            };
             int8_t* dst = xq + (g << 5);
+            __m256i vsum = _mm256_setzero_si256();
+            alignas(32) int32_t qv[8];
             for (int u = 0; u < 4; ++u) {
-                dst[     u * 4 + 0] = qf(xg[u * 8 + 0]);
-                dst[     u * 4 + 1] = qf(xg[u * 8 + 4]);
-                dst[     u * 4 + 2] = qf(xg[u * 8 + 1]);
-                dst[     u * 4 + 3] = qf(xg[u * 8 + 5]);
-                dst[16 + u * 4 + 0] = qf(xg[u * 8 + 2]);
-                dst[16 + u * 4 + 1] = qf(xg[u * 8 + 6]);
-                dst[16 + u * 4 + 2] = qf(xg[u * 8 + 3]);
-                dst[16 + u * 4 + 3] = qf(xg[u * 8 + 7]);
+                __m256i qi = _mm256_cvtps_epi32(_mm256_round_ps(_mm256_mul_ps(_mm256_loadu_ps(xg + u * 8), vinv),
+                                                                _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
+                qi = _mm256_max_epi32(vmin, _mm256_min_epi32(vmax, qi));
+                vsum = _mm256_add_epi32(vsum, qi);
+                _mm256_store_si256((__m256i*)qv, qi);
+                dst[     u * 4 + 0] = (int8_t)qv[0];
+                dst[     u * 4 + 1] = (int8_t)qv[4];
+                dst[     u * 4 + 2] = (int8_t)qv[1];
+                dst[     u * 4 + 3] = (int8_t)qv[5];
+                dst[16 + u * 4 + 0] = (int8_t)qv[2];
+                dst[16 + u * 4 + 1] = (int8_t)qv[6];
+                dst[16 + u * 4 + 2] = (int8_t)qv[3];
+                dst[16 + u * 4 + 3] = (int8_t)qv[7];
             }
-            xbias[g] = -8.0f * (float)sum_q * s;
+            __m128i s4 = _mm_add_epi32(_mm256_castsi256_si128(vsum), _mm256_extracti128_si256(vsum, 1));
+            s4 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, 0x4E));
+            s4 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, 0xB1));
+            xbias[g] = -8.0f * (float)_mm_cvtsi128_si32(s4) * s;
         }
     }
 }

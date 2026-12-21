@@ -229,24 +229,33 @@
         int k_cold = I - model.layers[li].gpu_hot_experts - (gpu_s2_active ? gpu_s2_k[li] : 0);
         if (k_cold <= 0) { std::memset(out_sub, 0, (size_t)H * 4); return; }
 
-        const float* x_use = xn_in;
-        if (s2_use_fwht || (!s2_inv_s.empty() && s2_fold_alpha > 0.0f)) {
-            if (!s2_inv_s.empty() && s2_fold_alpha > 0.0f) {
-                const float* si = s2_inv_s.data() + (size_t)li * H;
-                for (int c = 0; c < H; ++c) cpu_x_rot[c] = xn_in[c] * si[c];
-            } else {
-                std::memcpy(cpu_x_rot.data(), xn_in, (size_t)H * 4);
+        const bool  up_s4     = cpu_s2_up_s4;
+        const bool  par_pre   = (!s2_use_full_fwht && !up_s4 && (H & 127) == 0);
+        const bool  use_fold  = (!s2_inv_s.empty() && s2_fold_alpha > 0.0f);
+        const float* fold_si  = use_fold ? (s2_inv_s.data() + (size_t)li * H) : nullptr;
+        if (!par_pre) {
+            const float* x_use = xn_in;
+            if (s2_use_fwht || use_fold) {
+                if (use_fold) {
+                    for (int c = 0; c < H; ++c) cpu_x_rot[c] = xn_in[c] * fold_si[c];
+                } else {
+                    std::memcpy(cpu_x_rot.data(), xn_in, (size_t)H * 4);
+                }
+                if (s2_use_full_fwht) fwht_full_vec(cpu_x_rot.data(), H);
+                else if (s2_use_fwht) fwht128_vec(cpu_x_rot.data(), H);
+                x_use = cpu_x_rot.data();
             }
-            if (s2_use_full_fwht) fwht_full_vec(cpu_x_rot.data(), H);
-            else if (s2_use_fwht) fwht128_vec(cpu_x_rot.data(), H);
-            x_use = cpu_x_rot.data();
+            quant_x_s4_g128(x_use, H, cpu_xq_b[0].data(), cpu_xs_b[0].data(), cpu_xbias_b[0].data(), cpu_xs128_b[0].data());
+            pack_xq_512(cpu_xq_b[0].data(), cpu_xs_b[0].data(), cpu_xbias_b[0].data(), H,
+                        cpu_xq512_b[0].data(), cpu_xs512_b[0].data(), cpu_xb128_b[0].data());
+            if (up_s4) quant_x_s4(xn_in, H, cpu_xq.data(), cpu_xs.data(), cpu_xbias.data());
         }
-        quant_x_s4_g128(x_use, H, cpu_xq_b[0].data(), cpu_xs_b[0].data(), cpu_xbias_b[0].data(), cpu_xs128_b[0].data());
-        pack_xq_512(cpu_xq_b[0].data(), cpu_xs_b[0].data(), cpu_xbias_b[0].data(), H,
-                    cpu_xq512_b[0].data(), cpu_xs512_b[0].data(), cpu_xb128_b[0].data());
-        const int8_t* xq0 = cpu_xq512_b[0].data();
-        const float*  xs0 = cpu_xs128_b[0].data();
-        const float*  xb0 = cpu_xb128_b[0].data();
+        int8_t* xq0_mut = cpu_xq512_b[0].data();
+        float*  xs0_mut = cpu_xs128_b[0].data();
+        float*  xb0_mut = cpu_xb128_b[0].data();
+        const int8_t* xq0 = xq0_mut;
+        const float*  xs0 = xs0_mut;
+        const float*  xb0 = xb0_mut;
         const int8_t* xqp[1] = { xq0 };
         const float*  xsp[1] = { xs0 };
         const float*  xbp[1] = { xb0 };
@@ -260,11 +269,9 @@
         const float silu_thr  = s2_1tok_silu_thr;
         const float rel_thr   = s2_1tok_rel_thr;
         const bool  abs_mode  = s2_silu_thr_explicit;
-        const bool  up_s4     = cpu_s2_up_s4;
         const uint8_t* s4_base = up_s4 ? (model.cpu_slab.data() + dual_cold_layer_off[li] + (size_t)(gpu_s2_active ? gpu_s2_k[li] : 0) * cold_neuron_stride) : nullptr;
         const size_t s4_nstr   = cold_neuron_stride;
         const size_t s4_o_uq   = cold_off_uq, s4_o_us = cold_off_us;
-        if (up_s4) quant_x_s4(xn_in, H, cpu_xq.data(), cpu_xs.data(), cpu_xbias.data());
         const int8_t*  s4_xq = cpu_xq.data();
         const float*   s4_xs = cpu_xs.data();
         const float*   s4_xb = cpu_xbias.data();
@@ -274,33 +281,95 @@
             return mlp_act_f32(x, use_gelu);
         };
 
+        const int nb128 = H >> 7;
+        const bool par_post = ((H & 127) == 0);
+        static int prof_cpu_on = -1;
+        if (prof_cpu_on < 0) prof_cpu_on = std::getenv("OROCHI_PROF_CPU") ? std::atoi(std::getenv("OROCHI_PROF_CPU")) : 0;
+        static double pc_pre = 0, pc_p1 = 0, pc_up = 0, pc_ax = 0, pc_post = 0;
+        static uint64_t pc_act = 0, pc_tot = 0, pc_calls = 0;
+        double t0_pre = 0, t0_p1 = 0, t0_p2 = 0, t0_post = 0, t0_end = 0;
+        double t0_ax_sum = 0;
+        uint64_t loc_act_cnt = 0;
+        // Shared layer-wide Pass-1 activations + dynamic Pass-2 work-stealing counter (eliminates straggler imbalance!)
+        float sg_stack[16384];
+        std::vector<float> sg_heap_all;
+        float* sg_all = (k_cold <= 16384) ? sg_stack : (sg_heap_all.resize(k_cold), sg_heap_all.data());
+        float tl_sum_abs[128] = {0.0f};
+        alignas(64) std::atomic<int> bar_cnt{0}, bar_gen{0};
+        alignas(64) std::atomic<int> next_p2{0};
+
         pool.run([&](int tid, int nt) {
-            float* lo[1] = { tl_out[tid].data() };
-            std::memset(lo[0], 0, (size_t)H * 4);
+            auto spin_bar = [&]() {
+                if (nt <= 1) return;
+                int g = bar_gen.load(std::memory_order_acquire);
+                if (bar_cnt.fetch_add(1, std::memory_order_acq_rel) == nt - 1) {
+                    bar_cnt.store(0, std::memory_order_relaxed);
+                    bar_gen.store(g + 1, std::memory_order_release);
+                } else {
+                    while (bar_gen.load(std::memory_order_acquire) == g) _mm_pause();
+                }
+            };
+
+            // Phase 1: Parallel fused FWHT-128 + Q8_1 quant + pack_xq_512 (16x parallel, 100% L1D-hot!)
+            if (prof_cpu_on && tid == 0) t0_pre = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (par_pre) {
+                int b0 = (tid * nb128) / nt, b1 = ((tid + 1) * nb128) / nt;
+                alignas(32) float blk[128];
+                alignas(32) int8_t lxq[128];
+                float lxs[4], lxb[4];
+                for (int b = b0; b < b1; ++b) {
+                    const float* src = xn_in + (b << 7);
+                    if (use_fold) {
+                        const float* si = fold_si + (b << 7);
+                        for (int c = 0; c < 128; ++c) blk[c] = src[c] * si[c];
+                    } else {
+                        std::memcpy(blk, src, 128 * sizeof(float));
+                    }
+                    if (s2_use_fwht) fwht128_block(blk);
+                    quant_x_s4_g128(blk, 128, lxq, lxs, lxb, &xs0_mut[b]);
+                    pack_xq_512(lxq, lxs, lxb, 128, xq0_mut + (b << 7), cpu_xs512_b[0].data() + (b << 5), &xb0_mut[b]);
+                }
+                spin_bar();
+            }
+            if (prof_cpu_on && tid == 0) t0_p1 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+
+            // Phase 2 (Pass 1): Pure sequential 4-row W_gate stream (100% HW prefetcher, halves xq512 L1 loads!)
             int j0 = (tid * k_cold) / nt, j1 = ((tid + 1) * k_cold) / nt;
-            int n_loc = j1 - j0;
-            if (n_loc <= 0) return;
-            // Pass 1: Pure sequential W_gate stream (100% HW prefetcher, 0 UpDown TLB thrashing!)
-            float sg_loc_buf[4096];
-            std::vector<float> sg_heap;
-            float* sg_arr = (n_loc <= 4096) ? sg_loc_buf : (sg_heap.resize(n_loc), sg_heap.data());
             float sum_abs = 0.0f;
             int j = j0;
+            for (; j + 4 <= j1; j += 4) {
+                const uint8_t* gp0 = g_only + (size_t)j * g_str;
+                const uint8_t* gp1 = gp0 + g_str;
+                const uint8_t* gp2 = gp1 + g_str;
+                const uint8_t* gp3 = gp2 + g_str;
+                if (j + 8 <= j1) {
+                    const uint8_t* pf = gp0 + 4 * g_str;
+                    _mm_prefetch((const char*)(pf),             _MM_HINT_T0);
+                    _mm_prefetch((const char*)(pf + g_str),     _MM_HINT_T0);
+                    _mm_prefetch((const char*)(pf + 2 * g_str), _MM_HINT_T0);
+                    _mm_prefetch((const char*)(pf + 3 * g_str), _MM_HINT_T0);
+                }
+                float gv0, gv1, gv2, gv3;
+                s2_quad_dot_dispatch(gp0, (const uint16_t*)(gp0 + rqb2),
+                                     gp1, (const uint16_t*)(gp1 + rqb2),
+                                     gp2, (const uint16_t*)(gp2 + rqb2),
+                                     gp3, (const uint16_t*)(gp3 + rqb2),
+                                     xq0, xs0, xb0, H, gv0, gv1, gv2, gv3);
+                float s0 = fast_silu(gv0), s1 = fast_silu(gv1), s2 = fast_silu(gv2), s3 = fast_silu(gv3);
+                sg_all[j + 0] = s0; sg_all[j + 1] = s1; sg_all[j + 2] = s2; sg_all[j + 3] = s3;
+                sum_abs += std::fabs(s0) + std::fabs(s1) + std::fabs(s2) + std::fabs(s3);
+            }
             for (; j + 2 <= j1; j += 2) {
                 const uint8_t* gp0 = g_only + (size_t)j * g_str;
                 const uint8_t* gp1 = gp0 + g_str;
-                if (j + 4 < j1) {
-                    _mm_prefetch((const char*)(g_only + (size_t)(j + 2) * g_str), _MM_HINT_T0);
-                    _mm_prefetch((const char*)(g_only + (size_t)(j + 3) * g_str), _MM_HINT_T0);
-                }
                 float gv0, gv1;
                 s2_dual_dot_dispatch(gp0, (const uint16_t*)(gp0 + rqb2),
                                      gp1, (const uint16_t*)(gp1 + rqb2),
                                      xq0, xs0, xb0, H, gv0, gv1);
                 float s0 = fast_silu(gv0);
                 float s1 = fast_silu(gv1);
-                sg_arr[j - j0]     = s0;
-                sg_arr[j - j0 + 1] = s1;
+                sg_all[j + 0] = s0;
+                sg_all[j + 1] = s1;
                 sum_abs += std::fabs(s0) + std::fabs(s1);
             }
             for (; j < j1; ++j) {
@@ -308,50 +377,168 @@
                 float gv = 0.0f;
                 s2_single_dot_batch_dispatch(gp, (const uint16_t*)(gp + rqb2), xqp, xsp, xbp, 1, H, &gv);
                 float s0 = fast_silu(gv);
-                sg_arr[j - j0] = s0;
+                sg_all[j] = s0;
                 sum_abs += std::fabs(s0);
             }
-            // Scale-invariant per-layer threshold: adapts identically whether layer scale is 0.2 or 300.0!
-            float mean_abs = sum_abs / (float)n_loc;
+            if (tid < 128) tl_sum_abs[tid] = sum_abs;
+            float* lo[1] = { tl_out[tid].data() };
+            std::memset(lo[0], 0, (size_t)H * 4);
+            spin_bar();
+            if (prof_cpu_on && tid == 0) t0_p2 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+
+            // Exact global layer-wide mean_abs (even cleaner than per-thread mean_abs!)
+            float tot_abs = 0.0f;
+            int n_sum = std::min(nt, 128);
+            for (int t = 0; t < n_sum; ++t) tot_abs += tl_sum_abs[t];
+            float mean_abs = tot_abs / (float)k_cold;
             float eff_thr  = abs_mode ? silu_thr : (rel_thr * mean_abs);
             float hv_floor = abs_mode ? 0.025f : (0.04f * mean_abs * mean_abs);
 
-            // Pass 2: Evaluate W_up (4-bit S4 when up_s4, else 2-bit) + W_down (2-bit FWHT-128) on active neurons!
-            S2ActRec act_buf[16];
+            // Phase 3 (Pass 2): Dynamic 32-neuron work-stealing + persistent quad-AVX2 queue + immediate 4-row L2-hot AXPY flush!
+            S2ActRec act_buf[8];
             int act_cnt = 0;
-            for (int k = 0; k < n_loc; ++k) {
-                float sg = sg_arr[k];
-                if (std::fabs(sg) < eff_thr) continue;
-                int jj = j0 + k;
-                const uint8_t* udp = ud_sl + (size_t)jj * ud_str;
-                float uv = 0.0f;
-                if (up_s4) {
-                    const uint8_t* np4 = s4_base + (size_t)jj * s4_nstr;
-                    uv = s4_row_dot_avx2_i8((const uint32_t*)(np4 + s4_o_uq), (const uint16_t*)(np4 + s4_o_us), s4_xq, s4_xs, s4_xb, H);
-                } else {
-                    s2_single_dot_batch_dispatch(udp, (const uint16_t*)(udp + rqb2), xqp, xsp, xbp, 1, H, &uv);
-                }
-                float hv = sg * uv;
+            auto push_act = [&](const uint8_t* udp, float hv) {
                 if (std::fabs(hv) >= hv_floor) {
+                    if (prof_cpu_on && tid == 0) loc_act_cnt++;
                     const uint8_t* dp = udp + ud_off_d;
                     S2ActRec& rec = act_buf[act_cnt];
                     rec.rq = dp; rec.rsz = (const uint16_t*)(dp + rqb2);
                     rec.hv[0] = hv; rec.act_idx[0] = 0; rec.na = 1;
-                    if (++act_cnt == 16) {
-                        s2_axpy_flush_l1_dispatch(act_buf, act_cnt, H, lo);
+                    if (++act_cnt == 4) {
+                        double ta = (prof_cpu_on && tid == 0) ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() : 0;
+                        s2_axpy_flush_l1_dispatch(act_buf, act_cnt, H, lo, true);
+                        if (prof_cpu_on && tid == 0) t0_ax_sum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() - ta;
                         act_cnt = 0;
                     }
                 }
+            };
+            int act_jj[256];
+            float act_sg[256];
+            int n_pend = 0;
+            auto drain_quads = [&](bool flush_tail) {
+                if (up_s4) {
+                    for (int m = 0; m < n_pend; ++m) {
+                        int jj = act_jj[m];
+                        const uint8_t* udp = ud_sl + (size_t)jj * ud_str;
+                        const uint8_t* np4 = s4_base + (size_t)jj * s4_nstr;
+                        float uv = s4_row_dot_avx2_i8((const uint32_t*)(np4 + s4_o_uq), (const uint16_t*)(np4 + s4_o_us), s4_xq, s4_xs, s4_xb, H);
+                        push_act(udp, act_sg[m] * uv);
+                    }
+                    n_pend = 0;
+                    return;
+                }
+                int m = 0;
+                for (; m + 4 <= n_pend; m += 4) {
+                    const uint8_t* u0 = ud_sl + (size_t)act_jj[m + 0] * ud_str;
+                    const uint8_t* u1 = ud_sl + (size_t)act_jj[m + 1] * ud_str;
+                    const uint8_t* u2 = ud_sl + (size_t)act_jj[m + 2] * ud_str;
+                    const uint8_t* u3 = ud_sl + (size_t)act_jj[m + 3] * ud_str;
+                    if (m + 8 <= n_pend) {
+                        _mm_prefetch((const char*)(ud_sl + (size_t)act_jj[m + 4] * ud_str), _MM_HINT_T0);
+                        _mm_prefetch((const char*)(ud_sl + (size_t)act_jj[m + 5] * ud_str), _MM_HINT_T0);
+                        _mm_prefetch((const char*)(ud_sl + (size_t)act_jj[m + 6] * ud_str), _MM_HINT_T0);
+                        _mm_prefetch((const char*)(ud_sl + (size_t)act_jj[m + 7] * ud_str), _MM_HINT_T0);
+                    }
+                    float uv0, uv1, uv2, uv3;
+                    s2_quad_dot_dispatch(u0, (const uint16_t*)(u0 + rqb2),
+                                         u1, (const uint16_t*)(u1 + rqb2),
+                                         u2, (const uint16_t*)(u2 + rqb2),
+                                         u3, (const uint16_t*)(u3 + rqb2),
+                                         xq0, xs0, xb0, H, uv0, uv1, uv2, uv3);
+                    push_act(u0, act_sg[m + 0] * uv0);
+                    push_act(u1, act_sg[m + 1] * uv1);
+                    push_act(u2, act_sg[m + 2] * uv2);
+                    push_act(u3, act_sg[m + 3] * uv3);
+                }
+                int rem = n_pend - m;
+                if (flush_tail) {
+                    for (; m < n_pend; ++m) {
+                        const uint8_t* udp = ud_sl + (size_t)act_jj[m] * ud_str;
+                        float uv = 0.0f;
+                        s2_single_dot_batch_dispatch(udp, (const uint16_t*)(udp + rqb2), xqp, xsp, xbp, 1, H, &uv);
+                        push_act(udp, act_sg[m] * uv);
+                    }
+                    n_pend = 0;
+                } else {
+                    for (int r = 0; r < rem; ++r) { act_jj[r] = act_jj[m + r]; act_sg[r] = act_sg[m + r]; }
+                    n_pend = rem;
+                }
+            };
+            const int CHUNK_P2 = 32;
+            while (true) {
+                int c0 = next_p2.fetch_add(CHUNK_P2, std::memory_order_relaxed);
+                if (c0 >= k_cold) break;
+                int c1 = std::min(k_cold, c0 + CHUNK_P2);
+                for (int k = c0; k < c1; ++k) {
+                    float sg = sg_all[k];
+                    if (std::fabs(sg) >= eff_thr) {
+                        act_jj[n_pend] = k;
+                        act_sg[n_pend] = sg;
+                        if (++n_pend == 256) drain_quads(false);
+                    }
+                }
+                if (n_pend >= 16) drain_quads(false);
             }
-            if (act_cnt > 0) s2_axpy_flush_l1_dispatch(act_buf, act_cnt, H, lo);
+            if (n_pend > 0) drain_quads(true);
+            if (act_cnt > 0) {
+                double ta = (prof_cpu_on && tid == 0) ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() : 0;
+                s2_axpy_flush_l1_dispatch(act_buf, act_cnt, H, lo, true);
+                if (prof_cpu_on && tid == 0) t0_ax_sum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() - ta;
+            }
+
+            // Phase 4: Parallel cross-CCX reduction + L1D-hot inverse FWHT-128 directly into out_sub!
+            if (par_post) {
+                spin_bar();
+                if (prof_cpu_on && tid == 0) t0_post = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                int b0 = (tid * nb128) / nt, b1 = ((tid + 1) * nb128) / nt;
+                for (int b = b0; b < b1; ++b) {
+                    int off = b << 7;
+                    float* dst = out_sub + off;
+                    const float* p0 = tl_out[0].data() + off;
+                    for (int i = 0; i < 128; i += 32) {
+                        __m256 a0 = _mm256_loadu_ps(p0 + i +  0);
+                        __m256 a1 = _mm256_loadu_ps(p0 + i +  8);
+                        __m256 a2 = _mm256_loadu_ps(p0 + i + 16);
+                        __m256 a3 = _mm256_loadu_ps(p0 + i + 24);
+                        for (int t = 1; t < nt; ++t) {
+                            const float* pt = tl_out[t].data() + off + i;
+                            a0 = _mm256_add_ps(a0, _mm256_loadu_ps(pt +  0));
+                            a1 = _mm256_add_ps(a1, _mm256_loadu_ps(pt +  8));
+                            a2 = _mm256_add_ps(a2, _mm256_loadu_ps(pt + 16));
+                            a3 = _mm256_add_ps(a3, _mm256_loadu_ps(pt + 24));
+                        }
+                        _mm256_storeu_ps(dst + i +  0, a0);
+                        _mm256_storeu_ps(dst + i +  8, a1);
+                        _mm256_storeu_ps(dst + i + 16, a2);
+                        _mm256_storeu_ps(dst + i + 24, a3);
+                    }
+                    if (s2_use_fwht) fwht128_block(dst);
+                }
+                if (prof_cpu_on && tid == 0) t0_end = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            }
         });
-        int nt = pool.n_threads;
-        if (runtime_has_avx512f()) { reduce_tl_out_avx512(tl_out, nt, H, out_sub); }
-        else {
-            const float* lo0 = tl_out[0].data();
-            for (int i = 0; i < H; ++i) { float a = lo0[i]; for (int t = 1; t < nt; ++t) a += tl_out[t][i]; out_sub[i] = a; }
+        if (prof_cpu_on) {
+            pc_pre  += (t0_p1 - t0_pre);
+            pc_p1   += (t0_p2 - t0_p1);
+            pc_up   += (t0_post - t0_p2 - t0_ax_sum);
+            pc_ax   += t0_ax_sum;
+            pc_post += (t0_end - t0_post);
+            pc_act  += loc_act_cnt * (uint64_t)pool.n_threads;
+            pc_tot  += (uint64_t)k_cold;
+            pc_calls++;
+            if (pc_calls % (52ULL * 32ULL) == 0) {
+                double d = 32.0;
+                fprintf(stderr, "\n[CPU COLD PROF /32 tok] pre=%.2fms | p1_gate=%.2fms | p2_up=%.2fms | p2_axpy=%.2fms | post=%.2fms | sum=%.2fms | act=%.1f%%\n",
+                        pc_pre/d, pc_p1/d, pc_up/d, pc_ax/d, pc_post/d, (pc_pre+pc_p1+pc_up+pc_ax+pc_post)/d, 100.0*(double)pc_act/(double)pc_tot);
+                pc_pre = pc_p1 = pc_up = pc_ax = pc_post = 0; pc_act = pc_tot = 0;
+            }
         }
-        if (s2_use_fwht) fwht128_vec(out_sub, H);
+        if (!par_post) {
+            int nt = pool.n_threads;
+            if (runtime_has_avx512f()) { reduce_tl_out_avx512(tl_out, nt, H, out_sub); }
+            else { reduce_tl_out_avx2(tl_out, nt, H, out_sub); }
+            if (s2_use_fwht) fwht128_vec(out_sub, H);
+        }
 
         // One-shot diagnostic (OROCHI_DIAG_X=1): compare exact 4-bit S4 vs 2-bit S2 on REAL runtime xn_in!
         static int diag_x_env = -1;

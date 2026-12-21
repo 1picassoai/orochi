@@ -1,0 +1,155 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// OROCHI Pure Vulkan 1.2 — Fused 2-bit Asymmetric OLS Gate + Up + SwiGLU/GeGLU GEMV (g128 / g256)
+// 4 warps/WG x (2 gate rows + 2 up rows = 4 rows/warp = 8 output rows/WG):
+// - Halves b_xn_rot global/SMEM reads (reads sh_x ONCE for both Gate and Up!)
+// - Eliminates b_gate & b_up global VRAM writes/reads + eliminates 52 dispatches & 52 barriers/tok!
+// - 4x upfront uvec4 + scale loads + quartered SMEM reads (16 live floats -> high occupancy, 0 spills!)
+// Dispatch: ((M + 7) / 8, 1, 1) x (32, 4, 1)
+layout(local_size_x = 32, local_size_y = 4) in;
+
+layout(std430, binding = 0) readonly buffer SlabU4  { uvec4 w_u4[]; };
+layout(std430, binding = 1) readonly buffer SlabSZ  { uint  w_sz[]; };
+layout(std430, binding = 2) readonly buffer InX     { vec4  x_v4[]; };
+layout(std430, binding = 3) writeonly buffer OutH   { float h_out[]; };
+
+layout(push_constant) uniform PC {
+    uint gq_off_u4;   // gate byte_offset_qs / 16
+    uint gs_off_u32;  // gate byte_offset_sz / 4
+    uint uq_off_u4;   // up   byte_offset_qs / 16
+    uint us_off_u32;  // up   byte_offset_sz / 4
+    uint M;           // kh2
+    uint K;           // H (multiple of 128 or 256)
+    uint flags;       // bits 0..2: act_mode (0=SiLU, 4=GeLU_tanh); bit 3 (8u): is_g256
+    float scale_out;
+} pc;
+
+shared vec4 sh_x[512];
+
+float dot16_s2(uint w, vec4 x0, vec4 x1, vec4 x2, vec4 x3) {
+    const uint MAGIC = 0x64006400u;
+    const vec2 BIAS  = vec2(1024.0);
+    vec2 a0 = unpackHalf2x16(( w         & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a1 = unpackHalf2x16(((w >>  8u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a2 = unpackHalf2x16(((w >>  2u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a3 = unpackHalf2x16(((w >> 10u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a4 = unpackHalf2x16(((w >>  4u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a5 = unpackHalf2x16(((w >> 12u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a6 = unpackHalf2x16(((w >>  6u) & 0x00030003u) | MAGIC) - BIAS;
+    vec2 a7 = unpackHalf2x16(((w >> 14u) & 0x00030003u) | MAGIC) - BIAS;
+    return fma(a0.x, x0.x, fma(a1.x, x0.y, fma(a0.y, x0.z, fma(a1.y, x0.w,
+           fma(a2.x, x1.x, fma(a3.x, x1.y, fma(a2.y, x1.z, fma(a3.y, x1.w,
+           fma(a4.x, x2.x, fma(a5.x, x2.y, fma(a4.y, x2.z, fma(a5.y, x2.w,
+           fma(a6.x, x3.x, fma(a7.x, x3.y, fma(a6.y, x3.z, a7.y * x3.w)))))))))))))));
+}
+
+float apply_act(float g, uint act_mode) {
+    if (act_mode == 4u) {
+        if (g > 10.0) return g;
+        if (g < -10.0) return 0.0;
+        float u = 0.7978845608028654 * (g + 0.044715 * g * g * g);
+        return 0.5 * g * (1.0 + tanh(u));
+    }
+    return g / (1.0 + exp(-g));
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint wid  = gl_LocalInvocationID.y;
+    uint tid  = wid * 32u + lane;
+    uint row0 = (gl_WorkGroupID.x * 4u + wid) * 2u;
+    uint row1 = row0 + 1u;
+
+    uint num_u4  = pc.K >> 6;
+    bool is_g256 = (pc.flags & 8u) != 0u;
+    uint num_sz  = is_g256 ? (pc.K >> 8) : (pc.K >> 7);
+
+    uint gqb0 = pc.gq_off_u4  + row0 * num_u4;
+    uint gsb0 = pc.gs_off_u32 + row0 * num_sz;
+    uint gqb1 = gqb0 + num_u4; uint gsb1 = gsb0 + num_sz;
+
+    uint uqb0 = pc.uq_off_u4  + row0 * num_u4;
+    uint usb0 = pc.us_off_u32 + row0 * num_sz;
+    uint uqb1 = uqb0 + num_u4; uint usb1 = usb0 + num_sz;
+
+    float g0 = 0.0, g1 = 0.0, u0 = 0.0, u1 = 0.0;
+    bool v0 = (row0 < pc.M), v1 = (row1 < pc.M);
+
+    for (uint grp0 = 0u; grp0 < num_u4; grp0 += 32u) {
+        uint x_base = grp0 << 4;
+        uint rem_v4 = min(512u, (num_u4 - grp0) << 4);
+        if (tid        < rem_v4) sh_x[tid]        = x_v4[x_base + tid];
+        if (tid + 128u < rem_v4) sh_x[tid + 128u] = x_v4[x_base + tid + 128u];
+        if (tid + 256u < rem_v4) sh_x[tid + 256u] = x_v4[x_base + tid + 256u];
+        if (tid + 384u < rem_v4) sh_x[tid + 384u] = x_v4[x_base + tid + 384u];
+        barrier();
+
+        uint g = grp0 + lane;
+        if (g < num_u4) {
+            uint lb = lane << 4;
+            uint s_idx = is_g256 ? (g >> 2u) : (g >> 1u);
+
+            uvec4 qg0 = v0 ? w_u4[gqb0 + g] : uvec4(0u);
+            uvec4 qg1 = v1 ? w_u4[gqb1 + g] : uvec4(0u);
+            uvec4 qu0 = v0 ? w_u4[uqb0 + g] : uvec4(0u);
+            uvec4 qu1 = v1 ? w_u4[uqb1 + g] : uvec4(0u);
+            uint swg0 = v0 ? w_sz[gsb0 + s_idx] : 0u;
+            uint swg1 = v1 ? w_sz[gsb1 + s_idx] : 0u;
+            uint swu0 = v0 ? w_sz[usb0 + s_idx] : 0u;
+            uint swu1 = v1 ? w_sz[usb1 + s_idx] : 0u;
+
+            float dg0 = 0.0, dg1 = 0.0, du0 = 0.0, du1 = 0.0;
+            vec4 s4 = vec4(0.0);
+
+            {
+                vec4 x0 = sh_x[lb + 0u], x1 = sh_x[lb + 1u], x2 = sh_x[lb + 2u], x3 = sh_x[lb + 3u];
+                s4 += (x0 + x1) + (x2 + x3);
+                if (v0) { dg0 += dot16_s2(qg0.x, x0, x1, x2, x3); du0 += dot16_s2(qu0.x, x0, x1, x2, x3); }
+                if (v1) { dg1 += dot16_s2(qg1.x, x0, x1, x2, x3); du1 += dot16_s2(qu1.x, x0, x1, x2, x3); }
+            }
+            {
+                vec4 x0 = sh_x[lb + 4u], x1 = sh_x[lb + 5u], x2 = sh_x[lb + 6u], x3 = sh_x[lb + 7u];
+                s4 += (x0 + x1) + (x2 + x3);
+                if (v0) { dg0 += dot16_s2(qg0.y, x0, x1, x2, x3); du0 += dot16_s2(qu0.y, x0, x1, x2, x3); }
+                if (v1) { dg1 += dot16_s2(qg1.y, x0, x1, x2, x3); du1 += dot16_s2(qu1.y, x0, x1, x2, x3); }
+            }
+            {
+                vec4 x0 = sh_x[lb + 8u], x1 = sh_x[lb + 9u], x2 = sh_x[lb + 10u], x3 = sh_x[lb + 11u];
+                s4 += (x0 + x1) + (x2 + x3);
+                if (v0) { dg0 += dot16_s2(qg0.z, x0, x1, x2, x3); du0 += dot16_s2(qu0.z, x0, x1, x2, x3); }
+                if (v1) { dg1 += dot16_s2(qg1.z, x0, x1, x2, x3); du1 += dot16_s2(qu1.z, x0, x1, x2, x3); }
+            }
+            {
+                vec4 x0 = sh_x[lb + 12u], x1 = sh_x[lb + 13u], x2 = sh_x[lb + 14u], x3 = sh_x[lb + 15u];
+                s4 += (x0 + x1) + (x2 + x3);
+                if (v0) { dg0 += dot16_s2(qg0.w, x0, x1, x2, x3); du0 += dot16_s2(qu0.w, x0, x1, x2, x3); }
+                if (v1) { dg1 += dot16_s2(qg1.w, x0, x1, x2, x3); du1 += dot16_s2(qu1.w, x0, x1, x2, x3); }
+            }
+
+            float sx = (s4.x + s4.y) + (s4.z + s4.w);
+
+            if (v0) {
+                vec2 szg = unpackHalf2x16(swg0); g0 += fma(dg0, szg.x, szg.y * sx);
+                vec2 szu = unpackHalf2x16(swu0); u0 += fma(du0, szu.x, szu.y * sx);
+            }
+            if (v1) {
+                vec2 szg = unpackHalf2x16(swg1); g1 += fma(dg1, szg.x, szg.y * sx);
+                vec2 szu = unpackHalf2x16(swu1); u1 += fma(du1, szu.x, szu.y * sx);
+            }
+        }
+        barrier();
+    }
+
+    uint act_mode = pc.flags & 7u;
+    if (v0) {
+        g0 = subgroupAdd(g0);
+        u0 = subgroupAdd(u0);
+        if (lane == 0u) h_out[row0] = apply_act(g0, act_mode) * u0 * pc.scale_out;
+    }
+    if (v1) {
+        g1 = subgroupAdd(g1);
+        u1 = subgroupAdd(u1);
+        if (lane == 0u) h_out[row1] = apply_act(g1, act_mode) * u1 * pc.scale_out;
+    }
+}

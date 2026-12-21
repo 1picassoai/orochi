@@ -1,5 +1,6 @@
 # Build artifacts & compiled binaries
 build/
+release-*/
 *.o
 *.so
 *.dylib
@@ -12,6 +13,7 @@ build/
 # Local model weights & JIT caches
 *.gguf
 *.safetensors
+*.orokv
 *.slab
 *.host_slab
 *.cache

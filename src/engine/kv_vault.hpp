@@ -117,7 +117,7 @@ public:
 
         flush_chunk = std::max<uint32_t>(page_size * 16u, std::min<uint32_t>(1024u, (hot_limit - sink_len) / 3u));
         flush_chunk = (flush_chunk / page_size) * page_size;
-        hot_cap = hot_limit + recall_top_k * page_size + 16u;
+        hot_cap = hot_limit + recall_top_k * page_size + 64u;
         if (max_ctx > 0 && (uint32_t)max_ctx <= hot_limit) {
             hot_cap = (uint32_t)max_ctx;
         }

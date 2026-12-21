@@ -1,62 +1,53 @@
-<div align="center">
-  <p>
-    <strong>English</strong> &middot;
-    <a href="./README_zh.md">中文</a> &middot;
-    <a href="./README_ja.md">日本語</a>
-  </p>
+# OROCHI 大蛇 — Run 30B Dense & 35B MoE LLMs on a Single 8 GB GPU
 
-  <a href="https://orochi.juvina.ai">
-    <img src="./assets/orochi-icon.png" alt="OROCHI" width="104" height="104" />
-  </a>
+> **One pure C++17 + Vulkan 1.2 binary (~2.3 MB). Zero CUDA. Zero Python. Zero speculative-decoding tricks.** Point OROCHI at your existing `.gguf` and run 30B dense models at **27–29 tok/s** inside **7.53 / 8.00 GiB VRAM**.
 
-  <h1>OROCHI &nbsp;大蛇</h1>
-
-  <p><strong>Run Meta Muse-Glimmer-1.5 (30B) and Qwen3.5-35B on a single 8 GB GPU.</strong><br />
-  Single &lt;1 MB open-source C++17 + Vulkan 1.2 binary for Windows &amp; Linux &middot; Zero CUDA &middot; Zero Python.</p>
-
-  <p>
-    <a href="https://github.com/1picassoai/orochi/releases/latest"><img src="https://img.shields.io/badge/Download%20v0.2.3-Windows%20%26%20Linux-FF6B00?style=for-the-badge&amp;labelColor=1B1916" alt="Download v0.2.3" /></a>
-    <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/github/downloads/1picassoai/orochi/total?style=for-the-badge&amp;color=215440&amp;labelColor=1B1916&amp;label=Downloads" alt="Total Release Downloads" /></a>
-    <a href="https://github.com/1picassoai/orochi/stargazers"><img src="https://img.shields.io/github/stars/1picassoai/orochi?style=for-the-badge&amp;color=FF6B00&amp;labelColor=1B1916&amp;label=Stars" alt="GitHub Stars" /></a>
-    <a href="https://orochi.juvina.ai"><img src="https://img.shields.io/badge/Configure%20%26%20Launch-Interactive%20Builder-215440?style=for-the-badge&amp;labelColor=1B1916" alt="Configure & Launch" /></a>
-  </p>
-</div>
+[![License](https://img.shields.io/badge/License-Apache%202.0-215440.svg)](./LICENSE)
+[![Release](https://img.shields.io/badge/Release-v0.3.0-FF6B00.svg)](https://github.com/1picassoai/orochi/releases/tag/v0.3.0)
+[![Wiki](https://img.shields.io/badge/Engineering%20Deep%20Dive-GitHub%20Wiki-1B1916.svg)](https://github.com/1picassoai/orochi/wiki/Running-30B-Dense-Models-in-8GB-VRAM-at-27-toks-in-Pure-Vulkan-1.2)
+[![Stars](https://img.shields.io/github/stars/1picassoai/orochi?style=flat&color=FF6B00)](https://github.com/1picassoai/orochi/stargazers)
 
 ---
 
-## Install & Run in 30 Seconds
+## Choose Your Platform (`v0.3.0`)
 
-**Windows (PowerShell):**
-```powershell
-irm https://orochi.juvina.ai/install.ps1 | iex
-orochi run ./Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --ctx 262144 --port 8080
-```
+| Platform | Hardware | Verified 8 GB Headline *(plain decode, 0% SD)* | Direct Download | Deep Dive |
+| :--- | :--- | :--- | :--- | :--- |
+| **Linux (`x86_64`)** | 8 GB+ Vulkan 1.2 GPU (NVIDIA / AMD) | **Muse-Glimmer-1.5 30B** (`15.7 GB` GGUF) on 8 GB RTX 3070: **27–29 tok/s**, **7.53 / 8.00 GiB VRAM**, **32K VRAM KV** *(262K w/ KV-Vault)* | [`orochi-v0.3.0-linux-x86_64`](https://github.com/1picassoai/orochi/releases/download/v0.3.0/orochi-v0.3.0-linux-x86_64) *(~2.3 MB)* | [How 30B Fits in 8 GB →](https://github.com/1picassoai/orochi/wiki/Running-30B-Dense-Models-in-8GB-VRAM-at-27-toks-in-Pure-Vulkan-1.2) |
+| **Windows (`x64`)** | 8 GB+ Vulkan 1.2 GPU (Zero CUDA Toolkit) | **Qwen3.5-35B-A3B** (MoE GGUF) on 8 GB RTX 3070: **38.1 tok/s**, **262K KV-Vault**, **0% Python** | [`orochi-v0.3.0-windows-x86_64.exe`](https://github.com/1picassoai/orochi/releases/download/v0.3.0/orochi-v0.3.0-windows-x86_64.exe) *(~3.3 MB)* | [Wiki Home →](https://github.com/1picassoai/orochi/wiki) |
+
+---
+
+## Run in 30 Seconds
 
 **Linux (`x86_64`):**
 ```bash
-curl -fsSL https://orochi.juvina.ai/install.sh | sh
-orochi run ./Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --ctx 262144 --port 8080
+chmod +x orochi-v0.3.0-linux-x86_64
+./orochi-v0.3.0-linux-x86_64 run ./Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --port 8080
 ```
 
-Point `orochi run` at any local `.gguf` (Meta `Muse-Glimmer-1.5-30B`, `Qwen3.5-35B-A3B`, etc.) or Hugging Face repo — opens a local Web Chat UI and OpenAI-compatible API at `http://127.0.0.1:8080/v1` for **Cline, Cursor, Aider & Open WebUI**.
+**Windows (PowerShell):**
+```powershell
+.\orochi-v0.3.0-windows-x86_64.exe run .\Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --port 8080
+```
+
+Opens the built-in **Web Chat UI** (`http://127.0.0.1:8080`) plus **OpenAI (`/v1/*`)** and **Ollama (`/api/*`)** compatible APIs for **Cline, Cursor, Aider & Open WebUI**.
 
 ---
 
-## Live-Verified Speed (Single Consumer GPUs)
+## Verified Benchmarks (Single 8 GB RTX 3070 · Pure Vulkan 1.2)
 
-| Model | GPU | Speed | Context (KV-Vault) |
-| :--- | :--- | :---: | :---: |
-| **Meta `Muse-Glimmer-1.5-30B`** *(Apache-2.0 · `.gguf`)* | **8 GB RTX 3070** | **19.1 tok/s** | **262K** *(38 MB hot VRAM)* |
-| **`Qwen3.5-35B-A3B`** *(MoE · `.gguf`)* | **8 GB RTX 3070** | **38.1 tok/s** | **262K** *(25 MB hot VRAM)* |
-| **`Qwen3.8-27B`** *(Dense)* | **8 GB RTX 3070** | **16.8 tok/s** | **100K+** |
-| **`Gemma-4-31B-it`** *(Dense)* | **16 GB RTX A4000** | **18.4 tok/s** | **32K** *(96.3% HumanEval)* |
+| Model | Active VRAM (`nvidia-smi`) | Plain Decode | Context | Quality / Notes |
+| :--- | :---: | :---: | :---: | :--- |
+| **Meta `Muse-Glimmer-1.5-30B`** *(Dense · Q4_K GGUF)* | **7.53 / 8.00 GiB** (`7775 MiB`) | **27.0–29.1 tok/s** *(26.6 tok/s @ 8.8K multi-turn)* | **32K VRAM** *(262K KV-Vault)* | **100% 3.125-bit GPU weights** (`W_q, W_o, W_gate, W_up, W_down`) + L2-hot 4-row AVX2 tail · `7.0–7.5 / 8` multi-file TS+Jest |
+| **`Qwen3.5-35B-A3B`** *(MoE · Q4_K GGUF)* | **7.4 / 8.00 GiB** | **38.1 tok/s** | **262K KV-Vault** | 0% CUDA, 0% Python, 0 Vulkan VUID errors |
+| **`Qwen3.8-27B`** *(Dense)* | **7.5 / 8.00 GiB** | **16.8 tok/s** | **100K+** | Full Dense Dual-Brain |
 
-Full interactive command builder, models catalog & raw 164-task CSV ledgers → **[orochi.juvina.ai](https://orochi.juvina.ai)**
+> **Full Technical Breakdown (Read the Math):** [Running 30B Dense Models in 8 GB VRAM at 27 tok/s in Pure Vulkan 1.2 (GitHub Wiki)](https://github.com/1picassoai/orochi/wiki/Running-30B-Dense-Models-in-8GB-VRAM-at-27-toks-in-Pure-Vulkan-1.2)
 
 ---
 
-<details>
-<summary><strong>Build from Source (10 seconds · g++ &amp; Vulkan 1.2)</strong></summary>
+## Build From Source (`g++` + Vulkan 1.2 · ~10 seconds)
 
 ```bash
 git clone https://github.com/1picassoai/orochi.git
@@ -65,31 +56,13 @@ make -j$(nproc)
 ./build/orochi probe
 ```
 
-</details>
-
-<details>
-<summary><strong>Connect Cline, Cursor, Aider &amp; Open WebUI</strong></summary>
-
-| Tool | Settings |
-| :--- | :--- |
-| **Cline / Roo Code** | OpenAI Compatible · Base URL: `http://127.0.0.1:8080/v1` · Key: `orochi` · Model: `orochi` |
-| **Aider** | `OPENAI_API_BASE=http://127.0.0.1:8080/v1 OPENAI_API_KEY=orochi aider --model openai/orochi` |
-| **Open WebUI / Cursor** | Base URL: `http://127.0.0.1:8080/v1` · Model: `orochi` |
-
-</details>
-
-<details>
-<summary><strong>Autonomous DEV ↔ QA Coding Studio &amp; Architecture</strong></summary>
-
-- **DEV ↔ QA Studio:** `python3 examples/agent-loop/orochi_studio.py --orochi-url http://127.0.0.1:8080 --port 8081`
-- **Source & Shaders:** Pure C++17 engine in [`src/`](./src/) + 20 GLSL Vulkan 1.2 compute shaders in [`shaders/`](./shaders/)
-- **Security & Checksums:** [SECURITY.md](./SECURITY.md)
-
-</details>
+- **OpenAI / Coding Agents:** Point Cline, Roo Code, Cursor, or Aider at `http://127.0.0.1:8080/v1` (any API key).
+- **Ollama Drop-In:** Supports `/api/tags`, `/api/chat`, `/api/generate`, and zero-leak live model hot-switching (`/api/switch`).
+- **Source & Shaders:** Pure C++17 in [`src/`](./src/) + 30+ GLSL Vulkan 1.2 compute shaders in [`shaders/`](./shaders/).
+- **Translations:** [中文](./README_zh.md) · [日本語](./README_ja.md) · [Security](./SECURITY.md)
 
 ---
 
 ## License
 
-- **Open Source:** [GNU AGPL-3.0](./LICENSE) — free for indie developers, researchers, and open-source projects.
-- **Enterprise / Commercial:** [COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md) — for closed-source embedding, OEM bundling, or commercial SaaS.
+Licensed under the **[Apache License, Version 2.0](./LICENSE)**.

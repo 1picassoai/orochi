@@ -1,0 +1,61 @@
+#version 450
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+// OROCHI Pure Vulkan 1.2 — Fused SwiGLU/GeGLU + FWHT-128 Rotation (eliminates 52 dispatches + 52 barriers on 8 GB GPUs!)
+// Reads b_gate[i] & b_up[i], computes act(gate)*up, applies normalized FWHT-128 in registers/SMEM, writes b_h[i].
+layout(local_size_x = 128) in;
+
+layout(std430, binding = 0) readonly buffer InGate { float g_in[]; };
+layout(std430, binding = 1) readonly buffer InUp   { float u_in[]; };
+layout(std430, binding = 2) writeonly buffer OutH  { float h_out[]; };
+
+layout(push_constant) uniform PC {
+    uint N;
+    uint act_mode; // 0 = SiLU, 4 = GeLU_tanh
+    uint pad0;
+    uint pad1;
+} pc;
+
+shared float s[128];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint idx = gl_WorkGroupID.x * 128u + tid;
+    float v = 0.0;
+    if (idx < pc.N) {
+        float g = g_in[idx];
+        float u = u_in[idx];
+        if (pc.act_mode == 4u) {
+            float gelu;
+            if (g > 10.0) gelu = g;
+            else if (g < -10.0) gelu = 0.0;
+            else {
+                float t = 0.7978845608028654 * (g + 0.044715 * g * g * g);
+                gelu = 0.5 * g * (1.0 + tanh(t));
+            }
+            v = gelu * u;
+        } else {
+            v = (g / (1.0 + exp(-g))) * u;
+        }
+    }
+    // Fast register subgroup butterfly for strides 1, 2, 4, 8, 16 (ZERO barriers!)
+    for (uint stride = 1u; stride <= 16u; stride <<= 1u) {
+        float p = subgroupShuffleXor(v, stride);
+        v = ((tid & stride) == 0u) ? (v + p) : (p - v);
+    }
+    // Only 2 SMEM barriers for strides 32 and 64 (down from 14 barriers in old fwht128_vec.comp!)
+    s[tid] = v;
+    barrier();
+    {
+        float p = s[tid ^ 32u];
+        v = ((tid & 32u) == 0u) ? (v + p) : (p - v);
+    }
+    barrier();
+    s[tid] = v;
+    barrier();
+    {
+        float p = s[tid ^ 64u];
+        v = ((tid & 64u) == 0u) ? (v + p) : (p - v);
+    }
+    if (idx < pc.N) h_out[idx] = v * 0.08838834764831845; // 1 / sqrt(128)
+}

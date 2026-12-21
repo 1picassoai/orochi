@@ -1,0 +1,170 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_EXT_integer_dot_product : require
+
+// OROCHI Pure Vulkan 1.2 — Hardware DP4A 3.25-bpw Asymmetric 3-bit OLS GEMV (g128 step+zero)
+// - Quantizes sh_x ONCE per 64-weight chunk to Q8_1 via packSnorm4x8 (2.3 KB SMEM!)
+// - Byte-interleaved lo2 + hi1 layout: 8 hardware dotPacked4x8EXT per 16 weights -> saturates 400+ GB/s GDDR6!
+// Dispatch: ((M + 15) / 16, 1, 1) x (32, 4, 1)
+layout(local_size_x = 32, local_size_y = 4) in;
+
+layout(std430, binding = 0) readonly buffer SlabU4  { uvec4 w_u4[]; };
+layout(std430, binding = 1) readonly buffer SlabSZ  { uint  w_sz[]; };
+layout(std430, binding = 2) readonly buffer InX     { vec4  x_v4[]; };
+layout(std430, binding = 3) buffer          OutY    { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint q_off_u4;   // byte_offset_qs / 16
+    uint s_off_u32;  // byte_offset_sz / 4 (1 uint32 = fp16 step + fp16 zero per 128 weights)
+    uint x_off_v4;   // float_offset / 4
+    uint y_off_f32;  // float offset in y_out
+    uint M;
+    uint K;          // multiple of 128
+    uint add_mode;   // 0 = store, 1 = add
+    float scale_out;
+} pc;
+
+shared int   sh_qx[512];
+shared float sh_xs[32];
+shared float sh_sx[32];
+
+int dot16_s3_dp4a(uint w, uint h, int qx0, int qx1, int qx2, int qx3) {
+    int dlo = dotPacked4x8EXT(int( w        & 0x03030303u), qx0)
+            + dotPacked4x8EXT(int((w >> 2u) & 0x03030303u), qx1)
+            + dotPacked4x8EXT(int((w >> 4u) & 0x03030303u), qx2)
+            + dotPacked4x8EXT(int((w >> 6u) & 0x03030303u), qx3);
+    int dhi = dotPacked4x8EXT(int( h        & 0x01010101u), qx0)
+            + dotPacked4x8EXT(int((h >> 1u) & 0x01010101u), qx1)
+            + dotPacked4x8EXT(int((h >> 2u) & 0x01010101u), qx2)
+            + dotPacked4x8EXT(int((h >> 3u) & 0x01010101u), qx3);
+    return dlo + (dhi << 2);
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint wid  = gl_LocalInvocationID.y;
+    uint tid  = wid * 32u + lane;
+    uint row0 = (gl_WorkGroupID.x * 4u + wid) * 4u;
+    uint row1 = row0 + 1u;
+    uint row2 = row0 + 2u;
+    uint row3 = row0 + 3u;
+
+    uint num_64  = pc.K >> 6u;
+    bool is_g256 = (pc.add_mode & 2u) != 0u;
+    uint num_sz  = is_g256 ? (pc.K >> 8u) : (pc.K >> 7u);
+    uint row_u4  = (pc.K >> 7u) * 3u;
+    uint qb0 = pc.q_off_u4  + row0 * row_u4;
+    uint sb0 = pc.s_off_u32 + row0 * num_sz;
+    uint qb1 = qb0 + row_u4; uint sb1 = sb0 + num_sz;
+    uint qb2 = qb1 + row_u4; uint sb2 = sb1 + num_sz;
+    uint qb3 = qb2 + row_u4; uint sb3 = sb2 + num_sz;
+
+    float acc0 = 0.0, acc1 = 0.0, acc2 = 0.0, acc3 = 0.0;
+    bool v0 = (row0 < pc.M), v1 = (row1 < pc.M), v2 = (row2 < pc.M), v3 = (row3 < pc.M);
+
+    uint chunk = tid >> 2u;
+    uint sub   = tid & 3u;
+
+    for (uint g0 = 0u; g0 < num_64; g0 += 32u) {
+        bool in_k = (g0 + chunk) < num_64;
+        uint xb = pc.x_off_v4 + ((g0 + chunk) << 4u) + (sub << 2u);
+        vec4 x0 = in_k ? x_v4[xb + 0u] : vec4(0.0);
+        vec4 x1 = in_k ? x_v4[xb + 1u] : vec4(0.0);
+        vec4 x2 = in_k ? x_v4[xb + 2u] : vec4(0.0);
+        vec4 x3 = in_k ? x_v4[xb + 3u] : vec4(0.0);
+
+        vec4 av = max(max(abs(x0), abs(x1)), max(abs(x2), abs(x3)));
+        float mx = max(max(av.x, av.y), max(av.z, av.w));
+        mx = max(mx, subgroupShuffleXor(mx, 1u));
+        mx = max(mx, subgroupShuffleXor(mx, 2u));
+
+        vec4 sv = (x0 + x1) + (x2 + x3);
+        float sm = (sv.x + sv.y) + (sv.z + sv.w);
+        sm += subgroupShuffleXor(sm, 1u);
+        sm += subgroupShuffleXor(sm, 2u);
+
+        float inv_mx = (mx > 1e-12) ? (1.0 / mx) : 0.0;
+        uint qb_sh = (chunk << 4u) + (sub << 2u);
+        sh_qx[qb_sh + 0u] = int(packSnorm4x8(x0 * inv_mx));
+        sh_qx[qb_sh + 1u] = int(packSnorm4x8(x1 * inv_mx));
+        sh_qx[qb_sh + 2u] = int(packSnorm4x8(x2 * inv_mx));
+        sh_qx[qb_sh + 3u] = int(packSnorm4x8(x3 * inv_mx));
+        if (sub == 0u) {
+            sh_xs[chunk] = mx * (1.0 / 127.0);
+            sh_sx[chunk] = sm;
+        }
+        barrier();
+
+        uint g = g0 + lane;
+        if (g < num_64) {
+            uint lb = lane << 4u;
+            uint grp = g >> 1u;
+            uint half_sel = g & 1u;
+            uint uoff = grp * 3u;
+            uint s_idx = is_g256 ? (g >> 2u) : grp;
+
+            uvec4 ql0 = v0 ? w_u4[qb0 + uoff + half_sel] : uvec4(0u);
+            uvec4 qh0 = v0 ? w_u4[qb0 + uoff + 2u]       : uvec4(0u);
+            uvec4 ql1 = v1 ? w_u4[qb1 + uoff + half_sel] : uvec4(0u);
+            uvec4 qh1 = v1 ? w_u4[qb1 + uoff + 2u]       : uvec4(0u);
+            uvec4 ql2 = v2 ? w_u4[qb2 + uoff + half_sel] : uvec4(0u);
+            uvec4 qh2 = v2 ? w_u4[qb2 + uoff + 2u]       : uvec4(0u);
+            uvec4 ql3 = v3 ? w_u4[qb3 + uoff + half_sel] : uvec4(0u);
+            uvec4 qh3 = v3 ? w_u4[qb3 + uoff + 2u]       : uvec4(0u);
+            uint sw0 = v0 ? w_sz[sb0 + s_idx] : 0u;
+            uint sw1 = v1 ? w_sz[sb1 + s_idx] : 0u;
+            uint sw2 = v2 ? w_sz[sb2 + s_idx] : 0u;
+            uint sw3 = v3 ? w_sz[sb3 + s_idx] : 0u;
+
+            uint h0a = (half_sel == 0u) ? qh0.x : qh0.z, h0b = (half_sel == 0u) ? qh0.y : qh0.w;
+            uint h1a = (half_sel == 0u) ? qh1.x : qh1.z, h1b = (half_sel == 0u) ? qh1.y : qh1.w;
+            uint h2a = (half_sel == 0u) ? qh2.x : qh2.z, h2b = (half_sel == 0u) ? qh2.y : qh2.w;
+            uint h3a = (half_sel == 0u) ? qh3.x : qh3.z, h3b = (half_sel == 0u) ? qh3.y : qh3.w;
+
+            int id0 = 0, id1 = 0, id2 = 0, id3 = 0;
+            {
+                int qx0 = sh_qx[lb + 0u], qx1 = sh_qx[lb + 1u], qx2 = sh_qx[lb + 2u], qx3 = sh_qx[lb + 3u];
+                if (v0) id0 += dot16_s3_dp4a(ql0.x, h0a, qx0, qx1, qx2, qx3);
+                if (v1) id1 += dot16_s3_dp4a(ql1.x, h1a, qx0, qx1, qx2, qx3);
+                if (v2) id2 += dot16_s3_dp4a(ql2.x, h2a, qx0, qx1, qx2, qx3);
+                if (v3) id3 += dot16_s3_dp4a(ql3.x, h3a, qx0, qx1, qx2, qx3);
+            }
+            {
+                int qx0 = sh_qx[lb + 4u], qx1 = sh_qx[lb + 5u], qx2 = sh_qx[lb + 6u], qx3 = sh_qx[lb + 7u];
+                if (v0) id0 += dot16_s3_dp4a(ql0.y, h0a >> 4u, qx0, qx1, qx2, qx3);
+                if (v1) id1 += dot16_s3_dp4a(ql1.y, h1a >> 4u, qx0, qx1, qx2, qx3);
+                if (v2) id2 += dot16_s3_dp4a(ql2.y, h2a >> 4u, qx0, qx1, qx2, qx3);
+                if (v3) id3 += dot16_s3_dp4a(ql3.y, h3a >> 4u, qx0, qx1, qx2, qx3);
+            }
+            {
+                int qx0 = sh_qx[lb + 8u], qx1 = sh_qx[lb + 9u], qx2 = sh_qx[lb + 10u], qx3 = sh_qx[lb + 11u];
+                if (v0) id0 += dot16_s3_dp4a(ql0.z, h0b, qx0, qx1, qx2, qx3);
+                if (v1) id1 += dot16_s3_dp4a(ql1.z, h1b, qx0, qx1, qx2, qx3);
+                if (v2) id2 += dot16_s3_dp4a(ql2.z, h2b, qx0, qx1, qx2, qx3);
+                if (v3) id3 += dot16_s3_dp4a(ql3.z, h3b, qx0, qx1, qx2, qx3);
+            }
+            {
+                int qx0 = sh_qx[lb + 12u], qx1 = sh_qx[lb + 13u], qx2 = sh_qx[lb + 14u], qx3 = sh_qx[lb + 15u];
+                if (v0) id0 += dot16_s3_dp4a(ql0.w, h0b >> 4u, qx0, qx1, qx2, qx3);
+                if (v1) id1 += dot16_s3_dp4a(ql1.w, h1b >> 4u, qx0, qx1, qx2, qx3);
+                if (v2) id2 += dot16_s3_dp4a(ql2.w, h2b >> 4u, qx0, qx1, qx2, qx3);
+                if (v3) id3 += dot16_s3_dp4a(ql3.w, h3b >> 4u, qx0, qx1, qx2, qx3);
+            }
+
+            float xs = sh_xs[lane];
+            float sx = sh_sx[lane];
+            if (v0) { vec2 sz = unpackHalf2x16(sw0); acc0 += fma(float(id0) * xs, sz.x, sz.y * sx); }
+            if (v1) { vec2 sz = unpackHalf2x16(sw1); acc1 += fma(float(id1) * xs, sz.x, sz.y * sx); }
+            if (v2) { vec2 sz = unpackHalf2x16(sw2); acc2 += fma(float(id2) * xs, sz.x, sz.y * sx); }
+            if (v3) { vec2 sz = unpackHalf2x16(sw3); acc3 += fma(float(id3) * xs, sz.x, sz.y * sx); }
+        }
+        barrier();
+    }
+
+    bool do_add = (pc.add_mode & 1u) != 0u;
+    if (v0) { acc0 = subgroupAdd(acc0) * pc.scale_out; if (lane == 0u) { if (do_add) y_out[pc.y_off_f32 + row0] += acc0; else y_out[pc.y_off_f32 + row0] = acc0; } }
+    if (v1) { acc1 = subgroupAdd(acc1) * pc.scale_out; if (lane == 0u) { if (do_add) y_out[pc.y_off_f32 + row1] += acc1; else y_out[pc.y_off_f32 + row1] = acc1; } }
+    if (v2) { acc2 = subgroupAdd(acc2) * pc.scale_out; if (lane == 0u) { if (do_add) y_out[pc.y_off_f32 + row2] += acc2; else y_out[pc.y_off_f32 + row2] = acc2; } }
+    if (v3) { acc3 = subgroupAdd(acc3) * pc.scale_out; if (lane == 0u) { if (do_add) y_out[pc.y_off_f32 + row3] += acc3; else y_out[pc.y_off_f32 + row3] = acc3; } }
+}

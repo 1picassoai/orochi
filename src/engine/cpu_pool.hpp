@@ -24,6 +24,7 @@ struct CpuPool {
     std::condition_variable cv;
 
     void init(int nt) {
+        if (!workers.empty()) return;
         n_threads = std::max(1, nt);
         stop.store(false);
         for (int t = 1; t < n_threads; ++t) {

@@ -642,6 +642,101 @@
         out1 = hsum256(acc1) + bs1;
     }
 
+    // 4-row unrolled ZERO-SPILL AVX2 2-bit asymmetric OLS dot product:
+    // - Packs bs0..bs3 into 1 XMM (__m128) + loads xs/xbv on demand -> <=11 live YMMs (0 stack spills on 16-YMM AVX2!)
+    // - Converts all 4 rows' (step, zero) FP16 pairs with 1 single _mm256_cvtph_ps instead of 8 scalar _cvtsh_ss!
+    static inline void s2_quad_dot_avx2(const uint8_t* __restrict__ wq0, const uint16_t* __restrict__ wsz0,
+                                        const uint8_t* __restrict__ wq1, const uint16_t* __restrict__ wsz1,
+                                        const uint8_t* __restrict__ wq2, const uint16_t* __restrict__ wsz2,
+                                        const uint8_t* __restrict__ wq3, const uint16_t* __restrict__ wsz3,
+                                        const int8_t* __restrict__ xq512, const float* __restrict__ xs128,
+                                        const float* __restrict__ xb128, int K,
+                                        float& out0, float& out1, float& out2, float& out3) {
+        const __m256i m03    = _mm256_set1_epi8(0x03);
+        const __m256i ones16 = _mm256_set1_epi16(1);
+        __m256 acc0 = _mm256_setzero_ps(), acc1 = _mm256_setzero_ps();
+        __m256 acc2 = _mm256_setzero_ps(), acc3 = _mm256_setzero_ps();
+        __m128 bs4  = _mm_setzero_ps();
+        int nb128 = K >> 7;
+        for (int b = 0; b < nb128; ++b) {
+            if (b + 4 < nb128) {
+                size_t pf = (size_t)(b + 4) << 5;
+                _mm_prefetch((const char*)(wq0 + pf), _MM_HINT_T0);
+                _mm_prefetch((const char*)(wq1 + pf), _MM_HINT_T0);
+                _mm_prefetch((const char*)(wq2 + pf), _MM_HINT_T0);
+                _mm_prefetch((const char*)(wq3 + pf), _MM_HINT_T0);
+            }
+            const int8_t* xb = xq512 + (b << 7);
+            __m256i x0 = _mm256_loadu_si256((const __m256i*)(xb +  0));
+            __m256i x1 = _mm256_loadu_si256((const __m256i*)(xb + 32));
+            __m256i x2 = _mm256_loadu_si256((const __m256i*)(xb + 64));
+            __m256i x3 = _mm256_loadu_si256((const __m256i*)(xb + 96));
+
+            // Pack all 4 rows' (step, zero) uint32 FP16 pairs into 1 __m128i -> 1 single _mm256_cvtph_ps!
+            uint32_t sz0, sz1, sz2, sz3;
+            std::memcpy(&sz0, wsz0 + b * 2, 4);
+            std::memcpy(&sz1, wsz1 + b * 2, 4);
+            std::memcpy(&sz2, wsz2 + b * 2, 4);
+            std::memcpy(&sz3, wsz3 + b * 2, 4);
+            __m256 szf = _mm256_cvtph_ps(_mm_set_epi32((int)sz3, (int)sz2, (int)sz1, (int)sz0));
+            // De-interleave [s0,z0,s1,z1, s2,z2,s3,z3] -> steps=[s0,s1,s2,s3], zeros=[z0,z1,z2,z3]
+            __m128 lo4 = _mm256_castps256_ps128(szf);
+            __m128 hi4 = _mm256_extractf128_ps(szf, 1);
+            __m128 st4 = _mm_mul_ps(_mm_shuffle_ps(lo4, hi4, _MM_SHUFFLE(2, 0, 2, 0)), _mm_set1_ps(xs128[b]));
+            __m128 zr4 = _mm_shuffle_ps(lo4, hi4, _MM_SHUFFLE(3, 1, 3, 1));
+            bs4 = _mm_fmadd_ps(zr4, _mm_set1_ps(-0.125f * xb128[b]), bs4);
+
+            size_t off = (size_t)b << 5;
+            auto do_row = [&](const uint8_t* wq, __m256& acc, __m256 vsc) {
+                __m256i p = _mm256_loadu_si256((const __m256i*)(wq + off));
+                __m256i s = _mm256_add_epi16(
+                    _mm256_add_epi16(_mm256_maddubs_epi16(_mm256_and_si256(p, m03), x0),
+                                     _mm256_maddubs_epi16(_mm256_and_si256(_mm256_srli_epi16(p, 2), m03), x1)),
+                    _mm256_add_epi16(_mm256_maddubs_epi16(_mm256_and_si256(_mm256_srli_epi16(p, 4), m03), x2),
+                                     _mm256_maddubs_epi16(_mm256_and_si256(_mm256_srli_epi16(p, 6), m03), x3)));
+                __m256i d = _mm256_madd_epi16(s, ones16);
+                acc = _mm256_fmadd_ps(_mm256_cvtepi32_ps(d), vsc, acc);
+            };
+            do_row(wq0, acc0, _mm256_broadcastss_ps(st4));
+            do_row(wq1, acc1, _mm256_broadcastss_ps(_mm_permute_ps(st4, 0x55)));
+            do_row(wq2, acc2, _mm256_broadcastss_ps(_mm_permute_ps(st4, 0xAA)));
+            do_row(wq3, acc3, _mm256_broadcastss_ps(_mm_permute_ps(st4, 0xFF)));
+        }
+        alignas(16) float bsa[4];
+        _mm_store_ps(bsa, bs4);
+        out0 = hsum256(acc0) + bsa[0];
+        out1 = hsum256(acc1) + bsa[1];
+        out2 = hsum256(acc2) + bsa[2];
+        out3 = hsum256(acc3) + bsa[3];
+    }
+
+    static inline void reduce_tl_out_avx2(const std::vector<std::vector<float>>& tl, int nt, int H, float* __restrict__ out) {
+        const float* p0 = tl[0].data();
+        int i = 0;
+        for (; i + 32 <= H; i += 32) {
+            __m256 a0 = _mm256_loadu_ps(p0 + i +  0);
+            __m256 a1 = _mm256_loadu_ps(p0 + i +  8);
+            __m256 a2 = _mm256_loadu_ps(p0 + i + 16);
+            __m256 a3 = _mm256_loadu_ps(p0 + i + 24);
+            for (int t = 1; t < nt; ++t) {
+                const float* pt = tl[t].data() + i;
+                a0 = _mm256_add_ps(a0, _mm256_loadu_ps(pt +  0));
+                a1 = _mm256_add_ps(a1, _mm256_loadu_ps(pt +  8));
+                a2 = _mm256_add_ps(a2, _mm256_loadu_ps(pt + 16));
+                a3 = _mm256_add_ps(a3, _mm256_loadu_ps(pt + 24));
+            }
+            _mm256_storeu_ps(out + i +  0, a0);
+            _mm256_storeu_ps(out + i +  8, a1);
+            _mm256_storeu_ps(out + i + 16, a2);
+            _mm256_storeu_ps(out + i + 24, a3);
+        }
+        for (; i < H; ++i) {
+            float a = p0[i];
+            for (int t = 1; t < nt; ++t) a += tl[t][i];
+            out[i] = a;
+        }
+    }
+
     static inline void s2_single_dot_batch_avx2(const uint8_t* __restrict__ wq, const uint16_t* __restrict__ wsz,
                                                 const int8_t* const* __restrict__ xq512_b, const float* const* __restrict__ xs128_b,
                                                 const float* const* __restrict__ xb128_b, int B, int K, float* __restrict__ out_v) {
@@ -721,15 +816,18 @@
     static inline void s2_single_dot_batch_avx512(const uint8_t* wq, const uint16_t* wsz,
                                                   const int8_t* const* xq512_b, const float* const* xs128_b,
                                                   const float* const* xb128_b, int B, int K, float* out_v) {
-        switch (B) {
-            case 1: s2_single_dot_batch_avx512_t<1>(wq, wsz, xq512_b, xs128_b, xb128_b, K, out_v); break;
-            case 2: s2_single_dot_batch_avx512_t<2>(wq, wsz, xq512_b, xs128_b, xb128_b, K, out_v); break;
-            case 3: s2_single_dot_batch_avx512_t<3>(wq, wsz, xq512_b, xs128_b, xb128_b, K, out_v); break;
-            case 4: s2_single_dot_batch_avx512_t<4>(wq, wsz, xq512_b, xs128_b, xb128_b, K, out_v); break;
-            case 5: s2_single_dot_batch_avx512_t<5>(wq, wsz, xq512_b, xs128_b, xb128_b, K, out_v); break;
-            case 6: s2_single_dot_batch_avx512_t<6>(wq, wsz, xq512_b, xs128_b, xb128_b, K, out_v); break;
-            case 7: s2_single_dot_batch_avx512_t<7>(wq, wsz, xq512_b, xs128_b, xb128_b, K, out_v); break;
-            default: s2_single_dot_batch_avx512_t<8>(wq, wsz, xq512_b, xs128_b, xb128_b, K, out_v); break;
+        for (int off = 0; off < B; off += 8) {
+            int bc = std::min(8, B - off);
+            switch (bc) {
+                case 1: s2_single_dot_batch_avx512_t<1>(wq, wsz, xq512_b + off, xs128_b + off, xb128_b + off, K, out_v + off); break;
+                case 2: s2_single_dot_batch_avx512_t<2>(wq, wsz, xq512_b + off, xs128_b + off, xb128_b + off, K, out_v + off); break;
+                case 3: s2_single_dot_batch_avx512_t<3>(wq, wsz, xq512_b + off, xs128_b + off, xb128_b + off, K, out_v + off); break;
+                case 4: s2_single_dot_batch_avx512_t<4>(wq, wsz, xq512_b + off, xs128_b + off, xb128_b + off, K, out_v + off); break;
+                case 5: s2_single_dot_batch_avx512_t<5>(wq, wsz, xq512_b + off, xs128_b + off, xb128_b + off, K, out_v + off); break;
+                case 6: s2_single_dot_batch_avx512_t<6>(wq, wsz, xq512_b + off, xs128_b + off, xb128_b + off, K, out_v + off); break;
+                case 7: s2_single_dot_batch_avx512_t<7>(wq, wsz, xq512_b + off, xs128_b + off, xb128_b + off, K, out_v + off); break;
+                default: s2_single_dot_batch_avx512_t<8>(wq, wsz, xq512_b + off, xs128_b + off, xb128_b + off, K, out_v + off); break;
+            }
         }
     }
 
@@ -782,7 +880,131 @@
         }
     }
 
-    static inline void s2_axpy_flush_l1_avx2(const S2ActRec* __restrict__ recs, int n, int H, float* const* __restrict__ dst_b) {
+    // Ultra-fast 4-row L2-hot sequential AVX2 2-bit W_down AXPY into L1D-hot lo[H]:
+    // - Processes 4 rows simultaneously straight off s2_quad_dot_avx2 while W_down (same 4KB page!) is L2-hot!
+    // - Only 4 active pages (0 DTLB thrashing), loads each p32 ONCE across all 4 bit-planes, 1x _mm256_cvtph_ps, 4x fewer d0 load/stores!
+    static inline void s2_quad_axpy_1tok_avx2(const S2ActRec* __restrict__ recs, int n, int H, float* __restrict__ d0) {
+        const __m256i m03 = _mm256_set1_epi8(0x03);
+        int nb128 = H >> 7;
+        int r0 = 0;
+        for (; r0 + 4 <= n; r0 += 4) {
+            const uint8_t*  rq0 = recs[r0 + 0].rq,  *rq1 = recs[r0 + 1].rq,  *rq2 = recs[r0 + 2].rq,  *rq3 = recs[r0 + 3].rq;
+            const uint16_t* rs0 = recs[r0 + 0].rsz, *rs1 = recs[r0 + 1].rsz, *rs2 = recs[r0 + 2].rsz, *rs3 = recs[r0 + 3].rsz;
+            const __m128 vhv = _mm_set_ps(recs[r0 + 3].hv[0], recs[r0 + 2].hv[0], recs[r0 + 1].hv[0], recs[r0 + 0].hv[0]);
+            for (int b = 0; b < nb128; ++b) {
+                if (b + 4 < nb128) {
+                    size_t pf = (size_t)(b + 4) << 5;
+                    _mm_prefetch((const char*)(rq0 + pf), _MM_HINT_T0);
+                    _mm_prefetch((const char*)(rq1 + pf), _MM_HINT_T0);
+                    _mm_prefetch((const char*)(rq2 + pf), _MM_HINT_T0);
+                    _mm_prefetch((const char*)(rq3 + pf), _MM_HINT_T0);
+                }
+                uint32_t sz0, sz1, sz2, sz3;
+                std::memcpy(&sz0, rs0 + b * 2, 4);
+                std::memcpy(&sz1, rs1 + b * 2, 4);
+                std::memcpy(&sz2, rs2 + b * 2, 4);
+                std::memcpy(&sz3, rs3 + b * 2, 4);
+                __m256 szf = _mm256_cvtph_ps(_mm_set_epi32((int)sz3, (int)sz2, (int)sz1, (int)sz0));
+                __m128 lo4 = _mm256_castps256_ps128(szf);
+                __m128 hi4 = _mm256_extractf128_ps(szf, 1);
+                __m128 st4 = _mm_mul_ps(_mm_shuffle_ps(lo4, hi4, _MM_SHUFFLE(2, 0, 2, 0)), vhv);
+                __m128 zr4 = _mm_mul_ps(_mm_shuffle_ps(lo4, hi4, _MM_SHUFFLE(3, 1, 3, 1)), vhv);
+                __m128 zs  = _mm_add_ps(zr4, _mm_movehl_ps(zr4, zr4));
+                zs = _mm_add_ss(zs, _mm_shuffle_ps(zs, zs, 1));
+                __m256 vz  = _mm256_broadcastss_ps(zs);
+
+                size_t boff = (size_t)b << 5;
+                __m256i p0 = _mm256_loadu_si256((const __m256i*)(rq0 + boff));
+                __m256i p1 = _mm256_loadu_si256((const __m256i*)(rq1 + boff));
+                __m256i p2 = _mm256_loadu_si256((const __m256i*)(rq2 + boff));
+                __m256i p3 = _mm256_loadu_si256((const __m256i*)(rq3 + boff));
+                __m256 vs0 = _mm256_broadcastss_ps(st4);
+                __m256 vs1 = _mm256_broadcastss_ps(_mm_permute_ps(st4, 0x55));
+                __m256 vs2 = _mm256_broadcastss_ps(_mm_permute_ps(st4, 0xAA));
+                __m256 vs3 = _mm256_broadcastss_ps(_mm_permute_ps(st4, 0xFF));
+
+                float* db = d0 + ((size_t)b << 7);
+                auto acc_plane = [&](__m256i q, __m256 vsh, __m256& a0, __m256& a1, __m256& a2, __m256& a3) {
+                    __m128i lo = _mm256_castsi256_si128(q);
+                    __m128i hi = _mm256_extracti128_si256(q, 1);
+                    a0 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(lo)), vsh, a0);
+                    a1 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_srli_si128(lo, 8))), vsh, a1);
+                    a2 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(hi)), vsh, a2);
+                    a3 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_srli_si128(hi, 8))), vsh, a3);
+                };
+                // Plane 0 (bits 0..1)
+                {
+                    float* dp = db + 0;
+                    __m256 a0 = _mm256_add_ps(_mm256_loadu_ps(dp +  0), vz), a1 = _mm256_add_ps(_mm256_loadu_ps(dp +  8), vz);
+                    __m256 a2 = _mm256_add_ps(_mm256_loadu_ps(dp + 16), vz), a3 = _mm256_add_ps(_mm256_loadu_ps(dp + 24), vz);
+                    acc_plane(_mm256_and_si256(p0, m03), vs0, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(p1, m03), vs1, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(p2, m03), vs2, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(p3, m03), vs3, a0, a1, a2, a3);
+                    _mm256_storeu_ps(dp + 0, a0); _mm256_storeu_ps(dp + 8, a1); _mm256_storeu_ps(dp + 16, a2); _mm256_storeu_ps(dp + 24, a3);
+                }
+                // Plane 1 (bits 2..3)
+                {
+                    float* dp = db + 32;
+                    __m256 a0 = _mm256_add_ps(_mm256_loadu_ps(dp +  0), vz), a1 = _mm256_add_ps(_mm256_loadu_ps(dp +  8), vz);
+                    __m256 a2 = _mm256_add_ps(_mm256_loadu_ps(dp + 16), vz), a3 = _mm256_add_ps(_mm256_loadu_ps(dp + 24), vz);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p0, 2), m03), vs0, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p1, 2), m03), vs1, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p2, 2), m03), vs2, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p3, 2), m03), vs3, a0, a1, a2, a3);
+                    _mm256_storeu_ps(dp + 0, a0); _mm256_storeu_ps(dp + 8, a1); _mm256_storeu_ps(dp + 16, a2); _mm256_storeu_ps(dp + 24, a3);
+                }
+                // Plane 2 (bits 4..5)
+                {
+                    float* dp = db + 64;
+                    __m256 a0 = _mm256_add_ps(_mm256_loadu_ps(dp +  0), vz), a1 = _mm256_add_ps(_mm256_loadu_ps(dp +  8), vz);
+                    __m256 a2 = _mm256_add_ps(_mm256_loadu_ps(dp + 16), vz), a3 = _mm256_add_ps(_mm256_loadu_ps(dp + 24), vz);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p0, 4), m03), vs0, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p1, 4), m03), vs1, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p2, 4), m03), vs2, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p3, 4), m03), vs3, a0, a1, a2, a3);
+                    _mm256_storeu_ps(dp + 0, a0); _mm256_storeu_ps(dp + 8, a1); _mm256_storeu_ps(dp + 16, a2); _mm256_storeu_ps(dp + 24, a3);
+                }
+                // Plane 3 (bits 6..7)
+                {
+                    float* dp = db + 96;
+                    __m256 a0 = _mm256_add_ps(_mm256_loadu_ps(dp +  0), vz), a1 = _mm256_add_ps(_mm256_loadu_ps(dp +  8), vz);
+                    __m256 a2 = _mm256_add_ps(_mm256_loadu_ps(dp + 16), vz), a3 = _mm256_add_ps(_mm256_loadu_ps(dp + 24), vz);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p0, 6), m03), vs0, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p1, 6), m03), vs1, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p2, 6), m03), vs2, a0, a1, a2, a3);
+                    acc_plane(_mm256_and_si256(_mm256_srli_epi16(p3, 6), m03), vs3, a0, a1, a2, a3);
+                    _mm256_storeu_ps(dp + 0, a0); _mm256_storeu_ps(dp + 8, a1); _mm256_storeu_ps(dp + 16, a2); _mm256_storeu_ps(dp + 24, a3);
+                }
+            }
+        }
+        for (int r = r0; r < n; ++r) {
+            const uint8_t* rq = recs[r].rq;
+            const uint16_t* rsz = recs[r].rsz;
+            float hv = recs[r].hv[0];
+            for (int b = 0; b < nb128; ++b) {
+                if (b + 4 < nb128) _mm_prefetch((const char*)(rq + ((size_t)(b + 4) << 5)), _MM_HINT_T0);
+                __m256i p32 = _mm256_loadu_si256((const __m256i*)(rq + ((size_t)b << 5)));
+                __m256 vsh = _mm256_set1_ps(fp16_to_f32(rsz[b * 2 + 0]) * hv);
+                __m256 vzh = _mm256_set1_ps(fp16_to_f32(rsz[b * 2 + 1]) * hv);
+                float* db = d0 + ((size_t)b << 7);
+                auto do_p = [&](__m256i q, float* dp) {
+                    __m128i lo = _mm256_castsi256_si128(q), hi = _mm256_extracti128_si256(q, 1);
+                    _mm256_storeu_ps(dp +  0, _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(lo)), vsh, _mm256_add_ps(_mm256_loadu_ps(dp +  0), vzh)));
+                    _mm256_storeu_ps(dp +  8, _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_srli_si128(lo, 8))), vsh, _mm256_add_ps(_mm256_loadu_ps(dp +  8), vzh)));
+                    _mm256_storeu_ps(dp + 16, _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(hi)), vsh, _mm256_add_ps(_mm256_loadu_ps(dp + 16), vzh)));
+                    _mm256_storeu_ps(dp + 24, _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_srli_si128(hi, 8))), vsh, _mm256_add_ps(_mm256_loadu_ps(dp + 24), vzh)));
+                };
+                do_p(_mm256_and_si256(p32, m03), db +  0);
+                do_p(_mm256_and_si256(_mm256_srli_epi16(p32, 2), m03), db + 32);
+                do_p(_mm256_and_si256(_mm256_srli_epi16(p32, 4), m03), db + 64);
+                do_p(_mm256_and_si256(_mm256_srli_epi16(p32, 6), m03), db + 96);
+            }
+        }
+    }
+
+    static inline void s2_axpy_flush_l1_avx2(const S2ActRec* __restrict__ recs, int n, int H, float* const* __restrict__ dst_b, bool single_tok = false) {
+        if (single_tok) { s2_quad_axpy_1tok_avx2(recs, n, H, dst_b[0]); return; }
         const __m256i m03 = _mm256_set1_epi8(0x03);
         int nb128 = H >> 7;
         auto unpack32 = [](const __m256i q32, __m256 vstep, __m256 vzero, __m256 w[4]) {
@@ -795,56 +1017,6 @@
         };
         for (int bt = 0; bt < nb128; bt += 4) {
             int bend = std::min(nb128, bt + 4);
-            // Fast path when all recs are single-token decode (act_idx[0] == 0, na == 1):
-            // fuse vstep*vh and hoist vzero*vh into 1 scalar sum_z per 128-block -> ~2x fewer vector FMAs!
-            bool all_1tok = true;
-            for (int r = 0; r < n; ++r) if (recs[r].na != 1 || recs[r].act_idx[0] != 0) { all_1tok = false; break; }
-            if (all_1tok) {
-                float* d0 = dst_b[0];
-                for (int b = bt; b < bend; ++b) {
-                    size_t off = (size_t)b * 128ULL;
-                    float* d = d0 + off;
-                    __m256 a0 = _mm256_loadu_ps(d +   0), a1 = _mm256_loadu_ps(d +   8);
-                    __m256 a2 = _mm256_loadu_ps(d +  16), a3 = _mm256_loadu_ps(d +  24);
-                    __m256 a4 = _mm256_loadu_ps(d +  32), a5 = _mm256_loadu_ps(d +  40);
-                    __m256 a6 = _mm256_loadu_ps(d +  48), a7 = _mm256_loadu_ps(d +  56);
-                    __m256 a8 = _mm256_loadu_ps(d +  64), a9 = _mm256_loadu_ps(d +  72);
-                    __m256 aa = _mm256_loadu_ps(d +  80), ab = _mm256_loadu_ps(d +  88);
-                    __m256 ac = _mm256_loadu_ps(d +  96), ad = _mm256_loadu_ps(d + 104);
-                    __m256 ae = _mm256_loadu_ps(d + 112), af = _mm256_loadu_ps(d + 120);
-                    float sum_z = 0.0f;
-                    for (int r = 0; r < n; ++r) {
-                        const uint8_t* rq = recs[r].rq;
-                        const uint16_t* rsz = recs[r].rsz;
-                        float hv = recs[r].hv[0];
-                        __m256 vsh = _mm256_set1_ps(fp16_to_f32(rsz[b * 2 + 0]) * hv);
-                        sum_z = fmaf(fp16_to_f32(rsz[b * 2 + 1]), hv, sum_z);
-                        __m256i p32 = _mm256_loadu_si256((const __m256i*)(rq + ((size_t)b << 5)));
-                        auto acc32 = [&](__m256i q32, __m256& y0, __m256& y1, __m256& y2, __m256& y3) {
-                            __m128i lo = _mm256_castsi256_si128(q32);
-                            __m128i hi = _mm256_extracti128_si256(q32, 1);
-                            y0 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(lo)), vsh, y0);
-                            y1 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_srli_si128(lo, 8))), vsh, y1);
-                            y2 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(hi)), vsh, y2);
-                            y3 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_srli_si128(hi, 8))), vsh, y3);
-                        };
-                        acc32(_mm256_and_si256(p32, m03), a0, a1, a2, a3);
-                        acc32(_mm256_and_si256(_mm256_srli_epi16(p32, 2), m03), a4, a5, a6, a7);
-                        acc32(_mm256_and_si256(_mm256_srli_epi16(p32, 4), m03), a8, a9, aa, ab);
-                        acc32(_mm256_and_si256(_mm256_srli_epi16(p32, 6), m03), ac, ad, ae, af);
-                    }
-                    __m256 vz = _mm256_set1_ps(sum_z);
-                    _mm256_storeu_ps(d +   0, _mm256_add_ps(a0, vz)); _mm256_storeu_ps(d +   8, _mm256_add_ps(a1, vz));
-                    _mm256_storeu_ps(d +  16, _mm256_add_ps(a2, vz)); _mm256_storeu_ps(d +  24, _mm256_add_ps(a3, vz));
-                    _mm256_storeu_ps(d +  32, _mm256_add_ps(a4, vz)); _mm256_storeu_ps(d +  40, _mm256_add_ps(a5, vz));
-                    _mm256_storeu_ps(d +  48, _mm256_add_ps(a6, vz)); _mm256_storeu_ps(d +  56, _mm256_add_ps(a7, vz));
-                    _mm256_storeu_ps(d +  64, _mm256_add_ps(a8, vz)); _mm256_storeu_ps(d +  72, _mm256_add_ps(a9, vz));
-                    _mm256_storeu_ps(d +  80, _mm256_add_ps(aa, vz)); _mm256_storeu_ps(d +  88, _mm256_add_ps(ab, vz));
-                    _mm256_storeu_ps(d +  96, _mm256_add_ps(ac, vz)); _mm256_storeu_ps(d + 104, _mm256_add_ps(ad, vz));
-                    _mm256_storeu_ps(d + 112, _mm256_add_ps(ae, vz)); _mm256_storeu_ps(d + 120, _mm256_add_ps(af, vz));
-                }
-                continue;
-            }
             for (int r = 0; r < n; ++r) {
                 const uint8_t* rq = recs[r].rq;
                 const uint16_t* rsz = recs[r].rsz;
@@ -871,6 +1043,20 @@
         }
     }
 
+    static inline void s2_quad_dot_dispatch(const uint8_t* wq0, const uint16_t* wsz0,
+                                            const uint8_t* wq1, const uint16_t* wsz1,
+                                            const uint8_t* wq2, const uint16_t* wsz2,
+                                            const uint8_t* wq3, const uint16_t* wsz3,
+                                            const int8_t* xq512, const float* xs128, const float* xb128,
+                                            int K, float& out0, float& out1, float& out2, float& out3) {
+        if (runtime_has_avx512vnni()) {
+            s2_dual_dot_avx512(wq0, wsz0, wq1, wsz1, xq512, xs128, xb128, K, out0, out1);
+            s2_dual_dot_avx512(wq2, wsz2, wq3, wsz3, xq512, xs128, xb128, K, out2, out3);
+        } else {
+            s2_quad_dot_avx2(wq0, wsz0, wq1, wsz1, wq2, wsz2, wq3, wsz3, xq512, xs128, xb128, K, out0, out1, out2, out3);
+        }
+    }
+
     static inline void s2_dual_dot_dispatch(const uint8_t* wq0, const uint16_t* wsz0,
                                             const uint8_t* wq1, const uint16_t* wsz1,
                                             const int8_t* xq512, const float* xs128, const float* xb128,
@@ -886,9 +1072,9 @@
         else s2_single_dot_batch_avx2(wq, wsz, xq512_b, xs128_b, xb128_b, B, K, out_v);
     }
 
-    static inline void s2_axpy_flush_l1_dispatch(const S2ActRec* recs, int n, int H, float* const* dst_b) {
+    static inline void s2_axpy_flush_l1_dispatch(const S2ActRec* recs, int n, int H, float* const* dst_b, bool single_tok = false) {
         if (runtime_has_avx512f()) s2_axpy_flush_l1_avx512(recs, n, H, dst_b);
-        else s2_axpy_flush_l1_avx2(recs, n, H, dst_b);
+        else s2_axpy_flush_l1_avx2(recs, n, H, dst_b, single_tok);
     }
 
     // Build 100% lossless separated Cold Slabs: cold_gu_vnni = [W_gate ONLY] (1.84 GiB linear!) + cold_wdown_vnni = [W_up | W_down_T] (3.68 GiB, skipped on dead gate!)

@@ -51,25 +51,53 @@
             });
             sc_buf = lm_scores.data();
         }
-        const int K_RERANK = in_spec_draft ? 128 : ((V > 200000) ? 2048 : 512);
-        const int K_LOC = in_spec_draft ? 32 : ((V > 200000) ? 256 : 96);
+        const bool from_gpu_lm = (precomputed_scores != nullptr);
+        const int K_RERANK = in_spec_draft ? 128 : (from_gpu_lm ? (gpu_lm_is_s2 ? 128 : 48) : ((V > 200000) ? 2048 : 512));
+        const int K_LOC = in_spec_draft ? 32 : (from_gpu_lm ? (gpu_lm_is_s2 ? 48 : 16) : ((V > 200000) ? 256 : 96));
         std::vector<std::vector<std::pair<float, int>>> tl_top(pool.n_threads);
         pool.run([&](int tid, int nt) {
             auto& lt = tl_top[tid]; lt.reserve(K_LOC + 1);
             float mv = -1e30f;
+            __m256 vmv = _mm256_set1_ps(mv);
             const int BLK = 256;
             for (int vb = tid * BLK; vb < V; vb += nt * BLK) {
                 int ve = std::min(V, vb + BLK);
-                for (int v = vb; v < ve; ++v) {
+                int v = vb;
+                if ((int)lt.size() == K_LOC) {
+                    for (; v + 8 <= ve; v += 8) {
+                        __m256 sv = _mm256_loadu_ps(sc_buf + v);
+                        int mask = _mm256_movemask_ps(_mm256_cmp_ps(sv, vmv, _CMP_GT_OQ));
+                        if (!mask) continue;
+                        while (mask) {
+                            int bit = __builtin_ctz(mask);
+                            mask &= mask - 1;
+                            int idx = v + bit;
+                            float sc = sc_buf[idx];
+                            if (sc > mv) {
+                                std::pop_heap(lt.begin(), lt.end(), std::greater<>());
+                                lt.back() = {sc, idx};
+                                std::push_heap(lt.begin(), lt.end(), std::greater<>());
+                                mv = lt.front().first;
+                                vmv = _mm256_set1_ps(mv);
+                            }
+                        }
+                    }
+                }
+                for (; v < ve; ++v) {
                     float sc = sc_buf[v];
                     if ((int)lt.size() < K_LOC) {
                         lt.push_back({sc, v});
-                        if ((int)lt.size() == K_LOC) { std::make_heap(lt.begin(), lt.end(), std::greater<>()); mv = lt.front().first; }
+                        if ((int)lt.size() == K_LOC) {
+                            std::make_heap(lt.begin(), lt.end(), std::greater<>());
+                            mv = lt.front().first;
+                            vmv = _mm256_set1_ps(mv);
+                        }
                     } else if (sc > mv) {
                         std::pop_heap(lt.begin(), lt.end(), std::greater<>());
                         lt.back() = {sc, v};
                         std::push_heap(lt.begin(), lt.end(), std::greater<>());
                         mv = lt.front().first;
+                        vmv = _mm256_set1_ps(mv);
                     }
                 }
             }
@@ -80,17 +108,19 @@
             std::nth_element(top.begin(), top.begin() + K_RERANK, top.end(), [](const auto& a, const auto& b){ return a.first > b.first; });
             top.resize(K_RERANK);
         }
-        // Unconditionally include model-agnostic core syntax/ASCII/whitespace & EOS tokens in exact BF16 rerank (<0.15ms!)
+        // Unconditionally include EOS tokens (and core syntax/ASCII when on CPU Stage-1) in exact BF16 rerank
         {
             auto ensure_pin = [&](int vid) {
                 if (vid < 0 || vid >= V) return;
                 for (const auto& pr : top) if (pr.second == vid) return;
                 top.push_back({sc_buf[vid], vid});
             };
-            if (!lm_pinned_ids.empty()) {
-                for (int vid : lm_pinned_ids) ensure_pin(vid);
-            } else {
-                for (int v = 0; v < std::min(256, V); ++v) ensure_pin(v);
+            if (!from_gpu_lm) {
+                if (!lm_pinned_ids.empty()) {
+                    for (int vid : lm_pinned_ids) ensure_pin(vid);
+                } else {
+                    for (int v = 0; v < std::min(256, V); ++v) ensure_pin(v);
+                }
             }
             for (int eid : C.eos_token_ids) ensure_pin(eid);
         }
@@ -98,6 +128,7 @@
         std::vector<float> exact_sc(top.size());
         pool.run([&](int tid, int nt) {
             for (size_t i = tid; i < top.size(); i += nt) {
+                if (i + nt < top.size()) _mm_prefetch((const char*)(lmp + (size_t)top[i + nt].second * H), _MM_HINT_T0);
                 const uint16_t* row = lmp + (size_t)top[i].second * H;
                 if (runtime_has_avx512f()) {
                     exact_sc[i] = bf16_dot_avx512(row, x, H);
@@ -148,21 +179,27 @@
                 }
             }
             // Strict Periodic Runaway Loop Guard ONLY:
-            // ONLY fires when the EXACT same 12..128-token span repeats >=3 times BACK-TO-BACK with identical period!
-            if (n_rec >= 40) {
-                for (int P = 12; P <= 128; ++P) {
-                    if ((size_t)(3 * P) > n_rec) break;
+            // Fires on 4x back-to-back exact 3..7-token stutters OR 3x back-to-back 8..128-token loops!
+            if (n_rec >= 12) {
+                for (int P = 3; P <= 128; ++P) {
+                    int reps = (P < 8) ? 4 : 3;
+                    if ((size_t)(reps * P) > n_rec) continue;
                     int eq = 0;
                     for (int k = 0; k < P; ++k) {
                         int t0 = recent_toks[n_rec - 1 - k];
-                        if (recent_toks[n_rec - 1 - k - P] == t0 && recent_toks[n_rec - 1 - k - 2 * P] == t0) eq++;
+                        bool all_eq = true;
+                        for (int r = 1; r < reps; ++r) {
+                            if (recent_toks[n_rec - 1 - k - r * P] != t0) { all_eq = false; break; }
+                        }
+                        if (all_eq) eq++;
                     }
-                    // Allow up to ~4% differing tokens per period (e.g. incrementing digits/timestamps!)
-                    int tol = std::max(2, P / 24);
+                    // Strict exact match for P<12; at most 1 differing token for P>=12 (never fires on normal unit test boilerplate!)
+                    int tol = (P < 12) ? 0 : 1;
                     if (eq >= P - tol) {
                         int ban_t = recent_toks[n_rec - P];
+                        int ban_t2 = recent_toks[n_rec - 2 * P];
                         for (size_t i = 0; i < top.size(); ++i) {
-                            if (top[i].second == ban_t) { exact_sc[i] -= 45.0f; break; }
+                            if (top[i].second == ban_t || top[i].second == ban_t2) { exact_sc[i] -= 45.0f; }
                         }
                         break;
                     }

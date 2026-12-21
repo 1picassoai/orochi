@@ -32,14 +32,14 @@ void unpack16_s2(uint w, float step_v, float zero_v, out vec4 w0, out vec4 w1, o
     const vec2 BIAS  = vec2(1024.0);
     vec2 sv = vec2(step_v);
     vec2 zv = vec2(zero_v);
-    w0.xy = fma(unpackHalf2x16(( w         & 0x00030003u) | MAGIC) - BIAS, sv, zv);
-    w0.zw = fma(unpackHalf2x16(((w >>  2u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
-    w1.xy = fma(unpackHalf2x16(((w >>  4u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
-    w1.zw = fma(unpackHalf2x16(((w >>  6u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
-    w2.xy = fma(unpackHalf2x16(((w >>  8u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
-    w2.zw = fma(unpackHalf2x16(((w >> 10u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
-    w3.xy = fma(unpackHalf2x16(((w >> 12u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
-    w3.zw = fma(unpackHalf2x16(((w >> 14u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w0.xz = fma(unpackHalf2x16(( w         & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w0.yw = fma(unpackHalf2x16(((w >>  8u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w1.xz = fma(unpackHalf2x16(((w >>  2u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w1.yw = fma(unpackHalf2x16(((w >> 10u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w2.xz = fma(unpackHalf2x16(((w >>  4u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w2.yw = fma(unpackHalf2x16(((w >> 12u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w3.xz = fma(unpackHalf2x16(((w >>  6u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
+    w3.yw = fma(unpackHalf2x16(((w >> 14u) & 0x00030003u) | MAGIC) - BIAS, sv, zv);
 }
 
 void main() {
@@ -55,7 +55,8 @@ void main() {
 
     uint num_u4 = pc.K >> 6; // K / 64 (each uvec4 = 64 2-bit weights = 16 vec4 of x)
     uint num_v4 = pc.K >> 2;
-    uint num_sz = pc.K >> 7; // K / 128
+    bool is_g256 = (pc.add_mode & 2u) != 0u;
+    uint num_sz = is_g256 ? (pc.K >> 8) : (pc.K >> 7); // K / 256 or K / 128
     uint qb     = pc.q_off_u4  + row * num_u4;
     uint sb     = pc.s_off_u32 + row * num_sz;
 
@@ -75,7 +76,7 @@ void main() {
         vec2 sz = vec2(0.0);
         if (active_r && g < num_u4) {
             q  = w_u4[qb + g];
-            sz = unpackHalf2x16(w_sz[sb + (g >> 1u)]);
+            sz = unpackHalf2x16(w_sz[sb + (is_g256 ? (g >> 2u) : (g >> 1u))]);
         }
 
         // Half 0 (q.x, q.y -> vec4 offsets 0..7 within each uvec4)
@@ -141,7 +142,7 @@ void main() {
             if (sub_k == 0u) { \
                 uint yo = (b0 + IDX) * pc.y_str_f32 + row; \
                 float res = v * pc.scale_out; \
-                if (pc.add_mode != 0u) y_out[yo] += res; else y_out[yo] = res; \
+                if ((pc.add_mode & 1u) != 0u) y_out[yo] += res; else y_out[yo] = res; \
             } \
         }
 

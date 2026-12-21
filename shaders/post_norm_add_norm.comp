@@ -1,0 +1,77 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// OROCHI Pure Vulkan 1.2 — 128-bit Coalesced vec4 Fused Post-Norm + Residual Add + Next RMSNorm
+// Replaces up to 5 dispatches + 4 barriers (add_io_sub + rmsnorm_sub + add_xn + scale_x + rmsnorm) with 1 single dispatch!
+// Dispatch: (1, 1, 1) x (256, 1, 1)
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) buffer          BufX   { vec4 x[];   };
+layout(std430, binding = 1) buffer          BufSub { vec4 sub[]; };
+layout(std430, binding = 2) readonly buffer BufIO  { vec4 io[];  };
+layout(std430, binding = 3) readonly buffer Misc   { vec4 w[];   };
+layout(std430, binding = 4) writeonly buffer OutY  { vec4 y[];   };
+
+layout(push_constant) uniform PC {
+    uint w1_off_f32;    // post_ln_off or post_ff_ln_off (multiple of 4)
+    uint w2_off_f32;    // pre_ff_ln_off or next in_ln_off or final_norm_off (multiple of 4)
+    uint N;             // hidden_size (multiple of 4)
+    uint flags;         // bit 0: one_plus_w, bit 1: add_io_to_sub
+    float eps1;         // post_eps
+    float eps2;         // rms_norm_eps
+    float cold_scale;   // scale for io when add_io_to_sub is set
+    float layer_scalar; // optional residual multiplier (1.0 = no-op)
+} pc;
+
+shared float s_sg[8];
+
+void main() {
+    uint tid  = gl_LocalInvocationID.x;
+    if (tid < 8u) s_sg[tid] = 0.0;
+    barrier();
+    uint n4   = pc.N >> 2u;
+    uint w1_4 = pc.w1_off_f32 >> 2u;
+    uint w2_4 = pc.w2_off_f32 >> 2u;
+    bool opw  = (pc.flags & 1u) != 0u;
+    bool aio  = (pc.flags & 2u) != 0u;
+
+    // Pass 1: Optionally fold CPU cold tail into sub, accumulate sum(sub^2)
+    float ss1 = 0.0;
+    for (uint i = tid; i < n4; i += 256u) {
+        vec4 s = sub[i];
+        if (aio) {
+            s = fma(vec4(pc.cold_scale), io[i], s);
+            sub[i] = s;
+        }
+        ss1 += dot(s, s);
+    }
+    float sg1 = subgroupAdd(ss1);
+    if (gl_SubgroupInvocationID == 0u) s_sg[gl_SubgroupID] = sg1;
+    barrier();
+    float tot1 = 0.0;
+    for (uint i = 0u; i < 8u; ++i) tot1 += s_sg[i];
+    float inv1 = inversesqrt(tot1 / float(pc.N) + pc.eps1);
+
+    // Pass 2: Residual add x += RMSNorm(sub, w1) (with optional layer_scalar), accumulate sum(x^2)
+    float ss2 = 0.0;
+    for (uint i = tid; i < n4; i += 256u) {
+        vec4 wt1 = w[w1_4 + i];
+        vec4 s   = sub[i] * inv1 * (opw ? (vec4(1.0) + wt1) : wt1);
+        vec4 xv  = (x[i] + s) * pc.layer_scalar;
+        x[i] = xv;
+        ss2 += dot(xv, xv);
+    }
+    float sg2 = subgroupAdd(ss2);
+    barrier();
+    if (gl_SubgroupInvocationID == 0u) s_sg[gl_SubgroupID] = sg2;
+    barrier();
+    float tot2 = 0.0;
+    for (uint i = 0u; i < 8u; ++i) tot2 += s_sg[i];
+    float inv2 = inversesqrt(tot2 / float(pc.N) + pc.eps2);
+
+    // Pass 3: Write next RMSNorm(x, w2) -> y
+    for (uint i = tid; i < n4; i += 256u) {
+        vec4 wt2 = w[w2_4 + i];
+        y[i] = x[i] * inv2 * (opw ? (vec4(1.0) + wt2) : wt2);
+    }
+}

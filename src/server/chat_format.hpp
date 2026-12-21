@@ -2,6 +2,7 @@
 // chat_format.hpp — JSON string escaping, OpenAI message parsing, and multi-family chat templates
 #include "../bpe_tokenizer.hpp"
 #include "../model_config.hpp"
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -122,6 +123,7 @@ static std::string format_chat_msgs(const BpeTokenizer& tok, const ModelConfig& 
         std::string sys_low = sys_extra;
         for (char& ch : sys_low) if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
         if (sys_low.find("reasoning strength:") == std::string::npos) {
+            // Use Meta's trained "low" reasoning strength (8) for crisp, bounded CoT instead of 2000+ tok thinking loops
             sys_body += "\n\nReasoning strength: 8.";
         }
         if (sys_low.find("# valid recipients:") == std::string::npos) {
@@ -233,13 +235,129 @@ static std::string trim_ws(const std::string& x) {
 }
 
 static std::string strip_think_block(const std::string& x) {
-    size_t p = x.find("</think>");
-    if (p != std::string::npos) return trim_ws(x.substr(p + 8));
+    static const char* kEnds[] = {
+        "<|eom|><|start|>assistant to=user<|message|>",
+        "<|start|>assistant to=user<|message|>",
+        "<|eom|>",
+        "</think>",
+        "<channel|>"
+    };
+    for (const char* tag : kEnds) {
+        size_t p = x.rfind(tag);
+        if (p != std::string::npos) return trim_ws(x.substr(p + std::strlen(tag)));
+    }
     return trim_ws(x);
 }
 
 static std::string format_chat(const BpeTokenizer& tok, const ModelConfig& C, const std::string& user_msg) {
     return format_chat_msgs(tok, C, {{"user", user_msg}}, false);
+}
+
+// Persistent Repo Brain prefix/followup split on exact special-token boundaries (100% prefix cache hit!)
+static std::string format_brain_system_prefix(const BpeTokenizer& tok, const ModelConfig& C,
+                                              const std::string& sys_text) {
+    (void)C;
+    if (tok.token_to_id("<|im_start|>") >= 0) {
+        return "<|im_start|>system\n" + sys_text + "<|im_end|>\n";
+    }
+    if (tok.token_to_id("[gMASK]") >= 0 && tok.token_to_id("<|user|>") >= 0) {
+        return "[gMASK]<sop><|system|>\n" + sys_text;
+    }
+    if (tok.token_to_id("<|turn>") >= 0) {
+        return "<bos><|turn>system\n" + sys_text + "<turn|>\n";
+    }
+    if (tok.token_to_id("<|start|>") >= 0 && tok.token_to_id("<|message|>") >= 0 && tok.token_to_id("<|eot|>") >= 0) {
+        std::string s = (tok.token_to_id("<|begin_of_text|>") >= 0) ? "<|begin_of_text|>" : "";
+        std::string sys_body = "You are an open source large language model trained by Meta Superintelligence Labs\n\n"
+                               "Knowledge cutoff: 2026-02-28.\n\n" + sys_text +
+                               "\n\nReasoning strength: 8.\n\n"
+                               "Use the appropriate recipient for each message:\n\n"
+                               "- \"self\": private reasoning and tool planning.\n"
+                               "- \"commentary\": user-visible intermediate updates while the assistant will continue working, including messages sent to the user before or between tool calls.\n"
+                               "- \"user\": messages that end the assistant turn, such as a completed response or clarification question that waits for the user's reply; do not use for pre-tool updates or partial responses.\n\n"
+                               "# Valid recipients: \"self\", \"commentary\", \"user\".";
+        return s + "<|start|>system<|message|>" + sys_body + "<|eot|>";
+    }
+    if (tok.token_to_id("<|start_header_id|>") >= 0) {
+        return "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n" + sys_text + "<|eot_id|>";
+    }
+    if (tok.token_to_id("[INST]") >= 0) {
+        std::string s = (tok.token_to_id("<s>") >= 0) ? "<s>" : "";
+        return s + "[INST] " + sys_text + " [/INST]Understood. I have the repository loaded in memory."
+                 + ((tok.token_to_id("</s>") >= 0) ? "</s>" : "");
+    }
+    return "system: " + sys_text + "\n";
+}
+
+static std::string format_brain_followup(const BpeTokenizer& tok, const ModelConfig& C,
+                                         const std::vector<std::pair<std::string, std::string>>& msgs,
+                                         bool enable_think = false) {
+    if (tok.token_to_id("<|im_start|>") >= 0) {
+        bool is_q3_think = (C.supports_thinking && tok.token_to_id("<think>") >= 0);
+        std::string s;
+        for (const auto& m : msgs) {
+            std::string role = (m.first == "system") ? "user" : m.first;
+            s += "<|im_start|>" + role + "\n";
+            if (is_q3_think && role == "assistant" && m.second.find("<think>") == std::string::npos && m.second.find("</think>") == std::string::npos) {
+                s += "<think>\n\n</think>\n\n";
+            }
+            s += m.second + "<|im_end|>\n";
+        }
+        s += "<|im_start|>assistant\n";
+        if (is_q3_think) s += enable_think ? "<think>\n" : "<think>\n\n</think>\n\n";
+        return s;
+    }
+    if (tok.token_to_id("[gMASK]") >= 0 && tok.token_to_id("<|user|>") >= 0) {
+        std::string s;
+        for (const auto& m : msgs) {
+            std::string role = (m.first == "system") ? "user" : m.first;
+            s += "<|" + role + "|>\n" + m.second;
+        }
+        s += "<|assistant|>\n";
+        if (C.supports_thinking && !enable_think && tok.token_to_id("<think>") >= 0) s += "<think></think>";
+        return s;
+    }
+    if (tok.token_to_id("<|turn>") >= 0) {
+        std::string s;
+        for (const auto& m : msgs) {
+            std::string role = (m.first == "assistant") ? "model" : ((m.first == "system") ? "user" : m.first);
+            s += "<|turn>" + role + "\n" + m.second + "<turn|>\n";
+        }
+        s += "<|turn>model\n";
+        s += enable_think ? "<|channel>thought\n" : "<|channel>thought\n<channel|>";
+        return s;
+    }
+    if (tok.token_to_id("<|start|>") >= 0 && tok.token_to_id("<|message|>") >= 0 && tok.token_to_id("<|eot|>") >= 0) {
+        std::string s;
+        for (const auto& m : msgs) {
+            if (m.first == "assistant") {
+                s += "<|start|>assistant to=user<|message|>" + m.second + "<|eot|>";
+            } else {
+                std::string role = (m.first == "system") ? "user" : m.first;
+                s += "<|start|>" + role + "<|message|>" + m.second + "<|eot|>";
+            }
+        }
+        return s + (enable_think ? "<|start|>assistant to=self<|message|>" : "<|start|>assistant to=user<|message|>");
+    }
+    if (tok.token_to_id("<|start_header_id|>") >= 0) {
+        std::string s;
+        for (const auto& m : msgs) {
+            std::string role = (m.first == "system") ? "user" : m.first;
+            s += "<|start_header_id|>" + role + "<|end_header_id|>\n\n" + m.second + "<|eot_id|>";
+        }
+        return s + "<|start_header_id|>assistant<|end_header_id|>\n\n";
+    }
+    if (tok.token_to_id("[INST]") >= 0) {
+        std::string s;
+        for (const auto& m : msgs) {
+            if (m.first == "assistant") s += m.second + ((tok.token_to_id("</s>") >= 0) ? "</s>" : "");
+            else s += "[INST] " + m.second + " [/INST]";
+        }
+        return s;
+    }
+    std::string s;
+    for (const auto& m : msgs) s += m.first + ": " + m.second + "\n";
+    return s + "assistant:";
 }
 
 

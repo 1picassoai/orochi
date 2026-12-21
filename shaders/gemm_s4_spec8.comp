@@ -1,0 +1,184 @@
+#version 450
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_EXT_integer_dot_product : require
+
+// OROCHI Pure Vulkan 1.2 — 2.25 KB SMEM Hardware-DP4A Batched 4-bit S4 GEMM (B = 1..8)
+// Ultra-fast speculative verify (--spec):
+//   - 16 rows/WG (4 warps x 4 rows/warp), 128-bit coalesced uvec4 weight reads (1 DRAM pass for all 8 tokens!)
+//   - On-the-fly Q8_0 block-32 SMEM quantization of X[8][256] (only 2.25 KB SMEM -> max SM occupancy, 0 spills!)
+//   - Hardware dotPacked4x8EXT (4 INT8 MACs/clock -> 16x fewer ALU ops than FP32 unpack!)
+// Dispatch: ((M + 15) / 16, (B + 7) / 8, 1) x (32, 4, 1)
+layout(local_size_x = 32, local_size_y = 4) in;
+
+layout(std430, binding = 0) readonly buffer SlabU4  { uvec4 w_u4[]; };
+layout(std430, binding = 1) readonly buffer SlabS16 { uint  w_s16[]; };
+layout(std430, binding = 2) readonly buffer InX     { vec4  x_v4[];  };
+layout(std430, binding = 3) writeonly buffer OutY   { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint q_off_u4;   // byte_offset_qs / 16
+    uint s_off_f32;  // byte_offset_scales / 4
+    uint x_str_v4;   // per-token input stride in vec4 (float_stride / 4)
+    uint y_str_f32;  // per-token output stride in floats
+    uint M;
+    uint K;          // multiple of 32
+    uint B;          // total tokens
+    float scale_out;
+} pc;
+
+// 8 tokens x 8 sub_k groups x 9 (padded stride=9 -> gcd(9,32)=1 -> ZERO SMEM bank conflicts!)
+shared int   sh_x[8][8][9];
+shared float sh_xs[8][8];
+
+int unpack4_s8(uint w) {
+    uint p = (w & 0x0000000Fu)
+           | ((w >> 8u)  & 0x00000F00u)
+           | ((w << 12u) & 0x000F0000u)
+           | ((w << 4u)  & 0x0F000000u);
+    return int(((p | 0x80808080u) - 0x08080808u) ^ 0x80808080u);
+}
+
+int pack4_s8(vec4 v, float inv_sc) {
+    ivec4 q = clamp(ivec4(round(v * inv_sc)), ivec4(-127), ivec4(127));
+    uint u = (uint(q.x) & 0xFFu)
+           | ((uint(q.y) & 0xFFu) << 8u)
+           | ((uint(q.z) & 0xFFu) << 16u)
+           | ((uint(q.w) & 0xFFu) << 24u);
+    return int(u);
+}
+
+float red8(float v) {
+    v += subgroupShuffleXor(v, 1u);
+    v += subgroupShuffleXor(v, 2u);
+    v += subgroupShuffleXor(v, 4u);
+    return v;
+}
+
+void main() {
+    uint lane  = gl_LocalInvocationID.x; // 0..31
+    uint wid   = gl_LocalInvocationID.y; // 0..3
+    uint tid   = wid * 32u + lane;       // 0..127
+    uint sub_r = lane >> 3u;             // 0..3
+    uint sub_k = lane & 7u;              // 0..7
+    uint row   = gl_WorkGroupID.x * 16u + wid * 4u + sub_r;
+    uint b0    = gl_WorkGroupID.y * 8u;
+    if (b0 >= pc.B) return;
+    uint nb    = min(8u, pc.B - b0);
+    bool active_r = (row < pc.M);
+
+    uint num_groups = pc.K >> 5u;
+    uint num_sw     = ((pc.K >> 7u) + 1u) >> 1u;
+    uint qb         = pc.q_off_u4  + row * num_groups;
+    uint sb         = pc.s_off_f32 + row * num_sw;
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    float a4 = 0.0, a5 = 0.0, a6 = 0.0, a7 = 0.0;
+
+    // 128 threads quantize 8 tokens x 8 groups of 32 floats = 64 blocks (2 threads per block!)
+    uint blk    = tid >> 1u;         // 0..63
+    uint half_b = tid & 1u;          // 0..1 -> 4 vec4s = 16 floats
+    uint xt     = blk >> 3u;         // 0..7 token
+    uint xgk    = blk & 7u;          // 0..7 group within tile
+    uint xk4    = half_b << 2u;      // 0 or 4
+    bool tok_ok = (xt < nb);
+    uint x_tbase = (b0 + xt) * pc.x_str_v4 + xk4;
+
+    #define DP8_TOK(T, ACC) { \
+        int s = dotPacked4x8EXT(w0, sh_x[T][sub_k][0]) \
+              + dotPacked4x8EXT(w1, sh_x[T][sub_k][1]) \
+              + dotPacked4x8EXT(w2, sh_x[T][sub_k][2]) \
+              + dotPacked4x8EXT(w3, sh_x[T][sub_k][3]) \
+              + dotPacked4x8EXT(w4, sh_x[T][sub_k][4]) \
+              + dotPacked4x8EXT(w5, sh_x[T][sub_k][5]) \
+              + dotPacked4x8EXT(w6, sh_x[T][sub_k][6]) \
+              + dotPacked4x8EXT(w7, sh_x[T][sub_k][7]); \
+        (ACC) = fma(float(s), sc * sh_xs[T][sub_k], (ACC)); \
+    }
+
+    for (uint g0 = 0u; g0 < num_groups; g0 += 8u) {
+        uint gx = g0 + xgk;
+        bool x_ok = tok_ok && (gx < num_groups);
+        uint xoff = x_tbase + (gx << 3u);
+        vec4 xv0 = x_ok ? x_v4[xoff + 0u] : vec4(0.0);
+        vec4 xv1 = x_ok ? x_v4[xoff + 1u] : vec4(0.0);
+        vec4 xv2 = x_ok ? x_v4[xoff + 2u] : vec4(0.0);
+        vec4 xv3 = x_ok ? x_v4[xoff + 3u] : vec4(0.0);
+        vec4 am4 = max(max(abs(xv0), abs(xv1)), max(abs(xv2), abs(xv3)));
+        float amax = max(max(am4.x, am4.y), max(am4.z, am4.w));
+        amax = max(amax, subgroupShuffleXor(amax, 1u));
+        float xsc = amax * (1.0 / 127.0);
+        float inv_xsc = (amax > 1e-12) ? (127.0 / amax) : 0.0;
+        sh_x[xt][xgk][xk4 + 0u] = pack4_s8(xv0, inv_xsc);
+        sh_x[xt][xgk][xk4 + 1u] = pack4_s8(xv1, inv_xsc);
+        sh_x[xt][xgk][xk4 + 2u] = pack4_s8(xv2, inv_xsc);
+        sh_x[xt][xgk][xk4 + 3u] = pack4_s8(xv3, inv_xsc);
+        if (half_b == 0u) sh_xs[xt][xgk] = xsc;
+
+        barrier();
+
+        uint g = g0 + sub_k;
+        if (active_r && g < num_groups) {
+            uvec4 q = w_u4[qb + g];
+            uint s_idx = g >> 2u;
+            vec2 sp = unpackHalf2x16(w_s16[sb + (s_idx >> 1u)]);
+            float sc = ((s_idx & 1u) != 0u) ? sp.y : sp.x;
+
+            int w0 = unpack4_s8(q.x);
+            int w1 = unpack4_s8(q.x >> 8u);
+            int w2 = unpack4_s8(q.y);
+            int w3 = unpack4_s8(q.y >> 8u);
+            int w4 = unpack4_s8(q.z);
+            int w5 = unpack4_s8(q.z >> 8u);
+            int w6 = unpack4_s8(q.w);
+            int w7 = unpack4_s8(q.w >> 8u);
+
+            if (nb == 8u) {
+                DP8_TOK(0u, a0)
+                DP8_TOK(1u, a1)
+                DP8_TOK(2u, a2)
+                DP8_TOK(3u, a3)
+                DP8_TOK(4u, a4)
+                DP8_TOK(5u, a5)
+                DP8_TOK(6u, a6)
+                DP8_TOK(7u, a7)
+            } else if (nb == 5u) {
+                DP8_TOK(0u, a0)
+                DP8_TOK(1u, a1)
+                DP8_TOK(2u, a2)
+                DP8_TOK(3u, a3)
+                DP8_TOK(4u, a4)
+            } else {
+                DP8_TOK(0u, a0)
+                if (nb > 1u) DP8_TOK(1u, a1)
+                if (nb > 2u) DP8_TOK(2u, a2)
+                if (nb > 3u) DP8_TOK(3u, a3)
+                if (nb > 4u) DP8_TOK(4u, a4)
+                if (nb > 5u) DP8_TOK(5u, a5)
+                if (nb > 6u) DP8_TOK(6u, a6)
+            }
+        }
+
+        barrier();
+    }
+
+    a0 = red8(a0);
+    if (nb > 1u) a1 = red8(a1);
+    if (nb > 2u) a2 = red8(a2);
+    if (nb > 3u) a3 = red8(a3);
+    if (nb > 4u) a4 = red8(a4);
+    if (nb > 5u) a5 = red8(a5);
+    if (nb > 6u) a6 = red8(a6);
+    if (nb > 7u) a7 = red8(a7);
+
+    if (active_r && sub_k == 0u) {
+        float sc = pc.scale_out;
+        y_out[(b0 + 0u) * pc.y_str_f32 + row] = a0 * sc;
+        if (nb > 1u) y_out[(b0 + 1u) * pc.y_str_f32 + row] = a1 * sc;
+        if (nb > 2u) y_out[(b0 + 2u) * pc.y_str_f32 + row] = a2 * sc;
+        if (nb > 3u) y_out[(b0 + 3u) * pc.y_str_f32 + row] = a3 * sc;
+        if (nb > 4u) y_out[(b0 + 4u) * pc.y_str_f32 + row] = a4 * sc;
+        if (nb > 5u) y_out[(b0 + 5u) * pc.y_str_f32 + row] = a5 * sc;
+        if (nb > 6u) y_out[(b0 + 6u) * pc.y_str_f32 + row] = a6 * sc;
+        if (nb > 7u) y_out[(b0 + 7u) * pc.y_str_f32 + row] = a7 * sc;
+    }
+}

@@ -1,9 +1,10 @@
-// main.cpp — OROCHI Native Single-Binary CLI Entrypoint
+// main.cpp — OROCHI Native v0.3.0 Single-Binary CLI Entrypoint
 // Modular layout:
-//   src/vk_dense_engine.hpp + src/engine/*   - Pure Vulkan 1.2 + Dual-Brain inference engine
+//   src/vk_dense_engine.hpp + src/engine/*   - Pure Vulkan 1.2 + DP4A + Zero-Tax --spec + Dual-Brain engine
 //   src/server/chat_format.hpp               - Chat template formatting & JSON message parser
-//   src/server/http_server.hpp               - OpenAI SSE server, prefix cache, Web UI
-//   src/safetensors_jit.hpp                  - Zero-copy JIT safetensors loader
+//   src/server/ollama_api.hpp                - Native Ollama /api/*, llama-server /props, & model discovery
+//   src/server/http_server.hpp               - OpenAI + Ollama + Hot-Switch HTTP/SSE server & Web UI
+//   src/safetensors_jit.hpp + src/gguf_jit.hpp - Zero-copy JIT safetensors & GGUF loaders
 //   src/bpe_tokenizer.hpp                    - Native C++ BPE tokenizer
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -101,6 +102,17 @@ static std::string ensure_hf_meta(const std::string& spec, std::string& out_hf_r
     return cache_dir;
 }
 
+static void print_usage(const char* prog) {
+    printf("OROCHI Native v0.3.0 (Pure C++17 + Vulkan 1.2 · Persistent Repo Brains (.orokv) · DP4A B=64 Prefill · OpenAI + Ollama API)\n");
+    printf("Usage:\n");
+    printf("  %s probe\n", prog);
+    printf("  %s pack <model.gguf|hf-repo|local-dir> <repo-dir-or-file> -o <repo.orokv> [--ctx 65536] [--max-tokens 60000]\n", prog);
+    printf("  %s run <model.gguf|hf-repo|local-dir> --brain <repo.orokv> --port 8080 [--host 0.0.0.0] [--ctx 65536]\n", prog);
+    printf("  %s run <model.gguf|hf-repo|local-dir> --prompt \"...\" [--brain <repo.orokv>] [--max-tokens 512] [--ctx 16384] [--temp 0.0]\n", prog);
+    printf("  %s run <model.gguf|hf-repo|local-dir> --port 8080 [--models-dir <dir>] [--brains-dir <dir>] [--ctx 32768]\n", prog);
+    printf("  %s -m <model.gguf> --port 8080 [-c 32768]    (llama-server compatible flags)\n", prog);
+    printf("  %s decide <hf-repo-or-local-dir> --request '<json-or-@file>' [--repeat 1]\n", prog);
+}
 
 int main(int argc, char** argv) {
 #ifdef _WIN32
@@ -111,40 +123,108 @@ int main(int argc, char** argv) {
     }
 #endif
 
-    if (argc >= 2 && std::string(argv[1]) == "probe") {
+    if (argc >= 2 && (std::string(argv[1]) == "probe" || std::string(argv[1]) == "--probe")) {
         DenseVulkanEngine eng;
         return eng.probe_gpu(true) ? 0 : 1;
     }
-
-    if (argc < 3 || (std::string(argv[1]) != "run" && std::string(argv[1]) != "decide")) {
-        printf("OROCHI Native v0.2.3 (Pure C++17 + Vulkan 1.2 · Open Source AGPL-3.0 · 0%% CUDA · 0%% Python)\n");
-        printf("Usage:\n");
-        printf("  %s probe\n", argv[0]);
-        printf("  %s run <model.gguf|hf-repo|local-dir> --prompt \"...\" [--max-tokens 256] [--temp 0.0]\n", argv[0]);
-        printf("  %s run <model.gguf|hf-repo|local-dir> --port 8080 [--ctx 6144]\n", argv[0]);
-        printf("  %s decide <hf-repo-or-local-dir> --request '<json-or-@file>' [--repeat 1]\n", argv[0]);
+    if (argc >= 2 && (std::string(argv[1]) == "-h" || std::string(argv[1]) == "--help")) {
+        print_usage(argv[0]);
         return 0;
     }
 
-    bool is_decide_cmd = (std::string(argv[1]) == "decide");
-    std::string spec = argv[2];
-    std::string prompt, dec_req;
+    bool is_decide_cmd = false;
+    bool is_pack_cmd = false;
+    std::string spec, prompt, dec_req, models_dir, host = "0.0.0.0";
+    std::string pack_source, pack_out, brain_path, brains_dir;
     int port = 0, ctx = 0, max_tok = 32768, dec_repeat = 1;
-    int threads = std::min(8, std::max(1, (int)std::thread::hardware_concurrency()));
+    int pack_max_toks = 0;
+    int hw_threads = std::max(1, (int)std::thread::hardware_concurrency());
+#ifndef _WIN32
+    if (FILE* cf = std::fopen("/sys/fs/cgroup/cpu.max", "r")) {
+        long long q = 0, p = 0;
+        if (std::fscanf(cf, "%lld %lld", &q, &p) == 2 && q > 0 && p > 0) {
+            int cg = std::max(1, (int)(q / p));
+            if (cg < hw_threads) hw_threads = cg;
+        }
+        std::fclose(cf);
+    } else if (FILE* fq = std::fopen("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", "r")) {
+        long long q = 0, p = 100000;
+        if (std::fscanf(fq, "%lld", &q) == 1 && q > 0) {
+            if (FILE* fp = std::fopen("/sys/fs/cgroup/cpu/cpu.cfs_period_us", "r")) {
+                long long pv = 0;
+                if (std::fscanf(fp, "%lld", &pv) == 1 && pv > 0) p = pv;
+                std::fclose(fp);
+            }
+            int cg = std::max(1, (int)(q / p));
+            if (cg < hw_threads) hw_threads = cg;
+        }
+        std::fclose(fq);
+    }
+#endif
+    int threads = std::min(16, hw_threads);
     float temp = 0.0f;
     bool use_cache = true;
+    bool enable_spec = false;
 
-    for (int i = 3; i < argc; ++i) {
+    int arg_i = 1;
+    if (argc >= 2) {
+        std::string cmd = argv[1];
+        if (cmd == "run" || cmd == "serve") {
+            arg_i = 2;
+            if (arg_i < argc && argv[arg_i][0] != '-') spec = argv[arg_i++];
+        } else if (cmd == "pack") {
+            is_pack_cmd = true;
+            arg_i = 2;
+            if (arg_i < argc && argv[arg_i][0] != '-') spec = argv[arg_i++];
+            if (arg_i < argc && argv[arg_i][0] != '-') pack_source = argv[arg_i++];
+        } else if (cmd == "decide") {
+            is_decide_cmd = true;
+            arg_i = 2;
+            if (arg_i < argc && argv[arg_i][0] != '-') spec = argv[arg_i++];
+        }
+    }
+
+    for (int i = arg_i; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--prompt" && i + 1 < argc) prompt = argv[++i];
+        if ((a == "-m" || a == "--model") && i + 1 < argc) spec = argv[++i];
+        else if ((a == "-o" || a == "--output") && i + 1 < argc) pack_out = argv[++i];
+        else if (a == "--source" && i + 1 < argc) pack_source = argv[++i];
+        else if (a == "--brain" && i + 1 < argc) brain_path = argv[++i];
+        else if (a == "--brains-dir" && i + 1 < argc) brains_dir = argv[++i];
+        else if ((a == "--prompt" || a == "-p") && i + 1 < argc) prompt = argv[++i];
         else if (a == "--request" && i + 1 < argc) dec_req = argv[++i];
         else if (a == "--repeat" && i + 1 < argc) dec_repeat = std::max(1, std::atoi(argv[++i]));
         else if (a == "--port" && i + 1 < argc) port = std::atoi(argv[++i]);
-        else if (a == "--ctx" && i + 1 < argc) ctx = std::atoi(argv[++i]);
-        else if (a == "--max-tokens" && i + 1 < argc) max_tok = std::atoi(argv[++i]);
-        else if (a == "--threads" && i + 1 < argc) threads = std::atoi(argv[++i]);
+        else if (a == "--host" && i + 1 < argc) host = argv[++i];
+        else if (a == "--models-dir" && i + 1 < argc) models_dir = argv[++i];
+        else if ((a == "--ctx" || a == "-c" || a == "--ctx-size") && i + 1 < argc) ctx = std::atoi(argv[++i]);
+        else if ((a == "--max-tokens" || a == "-n" || a == "--n-predict") && i + 1 < argc) {
+            int v = std::atoi(argv[++i]);
+            if (is_pack_cmd) pack_max_toks = v;
+            else             max_tok = v;
+        }
+        else if ((a == "--threads" || a == "-t") && i + 1 < argc) threads = std::atoi(argv[++i]);
         else if (a == "--temp" && i + 1 < argc) temp = std::strtof(argv[++i], nullptr);
+        else if (a == "--spec") enable_spec = true;
+        else if (a == "--no-spec") enable_spec = false;
         else if (a == "--no-cache") use_cache = false;
+    }
+
+    if (spec.empty()) {
+        print_usage(argv[0]);
+        return 0;
+    }
+    if (is_pack_cmd && pack_source.empty()) {
+        fprintf(stderr, "[OROCHI ERR] Usage: %s pack <model.gguf> <repo-dir-or-file> -o <out.orokv> [--ctx 65536]\n", argv[0]);
+        return 1;
+    }
+    if (is_pack_cmd && ctx <= 0) ctx = 65536;
+    if (!brain_path.empty() && ctx <= 0) {
+        OroKvHeader bhdr{};
+        if (read_orokv_header_quick(brain_path, bhdr)) {
+            int need = (int)bhdr.n_tokens + 8192;
+            ctx = std::max(65536, ((need + 4095) / 4096) * 4096);
+        }
     }
 
     std::string hf_repo;
@@ -159,34 +239,84 @@ int main(int argc, char** argv) {
     }
 
     DenseVulkanEngine eng;
+    eng.enable_ngram_spec = enable_spec;
     if (!eng.load_model(model_dir, hf_repo, ctx, threads, use_cache)) return 1;
-    for (const char* eos_tok : {"<turn|>", "<|im_end|>", "<|endoftext|>", "<|eot_id|>", "<end_of_turn>", "<|eot|>", "<|end_of_text|>"}) {
-        if (int eid = tok.token_to_id(eos_tok); eid >= 0) {
-            if (!is_eos(eng.model.cfg, eid)) eng.model.cfg.eos_token_ids.push_back(eid);
+    pin_core_lm_tokens(eng, tok);
+
+    if (is_pack_cmd) {
+        uint32_t budget = (pack_max_toks > 0)
+            ? (uint32_t)std::min(pack_max_toks, eng.max_ctx - 1024)
+            : (uint32_t)std::max(1024, eng.max_ctx - 4096);
+        auto t_scan0 = std::chrono::steady_clock::now();
+        PackedRepoResult packed = scan_repo_for_brain(pack_source, tok, budget);
+        if (packed.files.empty()) {
+            fprintf(stderr, "[OROCHI PACK ERR] No packable text/code files found in %s\n", pack_source.c_str());
+            return 1;
         }
+        if (pack_out.empty()) pack_out = packed.repo_name + ".orokv";
+
+        std::string sys_prefix = format_brain_system_prefix(tok, eng.model.cfg, packed.system_text);
+        std::vector<int> ids = tok.encode(sys_prefix);
+        if ((int)ids.size() >= eng.max_ctx - 512) {
+            fprintf(stderr, "[OROCHI PACK ERR] Encoded repo (%zu tok) exceeds max_ctx (%d) headroom. Pass --ctx %zu or lower --max-tokens.\n",
+                    ids.size(), eng.max_ctx, ids.size() + 4096);
+            return 1;
+        }
+        double scan_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_scan0).count();
+        printf("[OROCHI PACK] Scanned %s -> %zu files (%.1f KiB · %zu tok · skipped %d · over-budget %d) in %.2fs\n",
+               pack_source.c_str(), packed.files.size(), (double)packed.total_bytes / 1024.0,
+               ids.size(), packed.skipped_files, packed.truncated_files, scan_sec);
+        printf("[OROCHI PACK] Prefilling %zu tokens into 4-bit S4 KV (DP4A=%s B=%d)...\n",
+               ids.size(), eng.has_dp4a ? "ON" : "OFF", eng.prefill_batch_size());
+        fflush(stdout);
+
+        eng.reset();
+        auto t_pf0 = std::chrono::steady_clock::now();
+        const int BMAX = eng.prefill_batch_size();
+        const int N = (int)ids.size();
+        int last_log = 0;
+        if (eng.dual_brain_active || eng.all_gpu_batch_active || eng.model.cfg.is_moe) {
+            for (int off = 0; off < N; off += BMAX) {
+                int bc = std::min(BMAX, N - off);
+                if (eng.model.cfg.is_moe) eng.prefill_moe_batch(ids.data() + off, bc, off);
+                else                      eng.verify_batch(ids.data() + off, bc, off, true, nullptr);
+                int done = off + bc;
+                if (done - last_log >= 2048 || done == N) {
+                    double dt = std::max(1e-6, std::chrono::duration<double>(std::chrono::steady_clock::now() - t_pf0).count());
+                    printf("\r[OROCHI PACK] Prefill: %d / %d tok (%.1f%% · %.1f tok/s · %.1fs)   ",
+                           done, N, 100.0 * (double)done / (double)N, (double)done / dt, dt);
+                    fflush(stdout);
+                    last_log = done;
+                }
+            }
+        } else {
+            for (int i = 0; i < N; ++i) {
+                eng.step(ids[i], i, true);
+                if ((i + 1) - last_log >= 512 || i + 1 == N) {
+                    double dt = std::max(1e-6, std::chrono::duration<double>(std::chrono::steady_clock::now() - t_pf0).count());
+                    printf("\r[OROCHI PACK] Prefill: %d / %d tok (%.1f%% · %.1f tok/s · %.1fs)   ",
+                           i + 1, N, 100.0 * (double)(i + 1) / (double)N, (double)(i + 1) / dt, dt);
+                    fflush(stdout);
+                    last_log = i + 1;
+                }
+            }
+        }
+        printf("\n");
+        std::string manifest = build_brain_manifest_json(
+            packed.repo_name, display_name_for_spec(spec), (uint32_t)ids.size(), packed.files, packed.total_bytes);
+        std::string b_err;
+        if (!eng.save_brain(pack_out, manifest, b_err)) {
+            fprintf(stderr, "[OROCHI PACK ERR] %s\n", b_err.c_str());
+            return 1;
+        }
+        return 0;
     }
-    // Model-agnostic core syntax/ASCII/whitespace/control token pinning for Stage-2 exact BF16 LM rerank
-    {
-        std::vector<uint8_t> seen((size_t)std::max(1, eng.model.cfg.vocab_size), 0);
-        auto add_pin = [&](int id) {
-            if (id >= 0 && id < eng.model.cfg.vocab_size && !seen[id]) { seen[id] = 1; eng.lm_pinned_ids.push_back(id); }
-        };
-        auto pin_str = [&](const std::string& s) {
-            auto ids = tok.encode(s);
-            for (int id : ids) add_pin(id);
-            add_pin(tok.token_to_id(s));
-        };
-        for (int c = 32; c < 127; ++c) {
-            std::string s(1, (char)c);
-            pin_str(s);
-            if (c != 32) pin_str(std::string(" ") + s);
-        }
-        for (const char* ws : {"\n", "\n\n", "\t", "\r\n", "  ", "    ", "        ", "()", "{}", "[]", "=>", "==", "===", "!==", "&&", "||", "->"}) {
-            pin_str(ws);
-        }
-        // Always pin chat/reasoning control tokens so Stage-1 sparse LM head NEVER misses turn/thought transitions!
-        for (const char* ctl : {"<|eom|>", "<|eot|>", "<|start|>", "<|message|>", "<|end_of_text|>", "</think>", "<think>", "<channel|>", "<|channel>"}) {
-            add_pin(tok.token_to_id(ctl));
+
+    if (!brain_path.empty()) {
+        std::string b_err;
+        if (!eng.load_brain(brain_path, b_err)) {
+            fprintf(stderr, "[OROCHI BRAIN ERR] %s\n", b_err.c_str());
+            return 1;
         }
     }
 
@@ -244,47 +374,65 @@ int main(int argc, char** argv) {
             return 0;
         }
     }
+
     if (port > 0) {
-        std::string disp_name = spec;
-        if (disp_name.find("/models/") != std::string::npos) {
-            disp_name = disp_name.substr(disp_name.rfind("/models/") + 8);
-            bool is_gguf_file = (disp_name.size() > 5 && disp_name.substr(disp_name.size() - 5) == ".gguf");
-            if (!is_gguf_file) {
-                size_t us = disp_name.find('_');
-                if (us != std::string::npos) disp_name[us] = '/';
-            }
-        }
-        run_http_server(eng, tok, port, disp_name);
+        ServerConfig scfg;
+        scfg.port = port;
+        scfg.host = host;
+        scfg.initial_spec = model_dir;
+        scfg.model_name = display_name_for_spec(spec);
+        scfg.models_dir = models_dir;
+        scfg.brain_path = brain_path;
+        scfg.brains_dir = brains_dir;
+        scfg.default_ctx = ctx;
+        scfg.threads = threads;
+        scfg.use_cache = use_cache;
+        run_http_server(eng, tok, scfg);
         return 0;
     }
 
     if (prompt.empty()) prompt = "Write a clean TypeScript class RingBuffer<T> with push and pop.";
-    eng.reset();
     eng.samp_temp = temp;
-    std::string chat = format_chat(tok, eng.model.cfg, prompt);
-    std::vector<int> ids = tok.encode(chat);
+    std::vector<int> ids;
+    size_t pf_start = 0;
+    if (eng.has_brain()) {
+        ids = eng.brain_base_tok_ids;
+        std::string fup = format_brain_followup(tok, eng.model.cfg, {{"user", prompt}}, false);
+        std::vector<int> f_ids = tok.encode(fup);
+        ids.insert(ids.end(), f_ids.begin(), f_ids.end());
+        pf_start = eng.match_prefix(ids);
+        if (pf_start == 0) { eng.restore_brain(); pf_start = eng.brain_base_tok_ids.size(); }
+    } else {
+        eng.reset();
+        std::string chat = format_chat(tok, eng.model.cfg, prompt);
+        ids = tok.encode(chat);
+    }
 
     auto tp0 = std::chrono::steady_clock::now();
     int nxt = 0;
-    if ((eng.dual_brain_active && eng.spec_k > 0) || eng.all_gpu_batch_active) {
-        int BMAX = orochi::DenseVulkanEngine::MAX_SPEC_B;
+    if (eng.dual_brain_active || eng.all_gpu_batch_active || eng.model.cfg.is_moe) {
+        const int BMAX = eng.prefill_batch_size();
         int n_pf = (int)ids.size() - 1;
-        int dummy[orochi::DenseVulkanEngine::MAX_SPEC_B];
-        for (int off = 0; off < n_pf; off += BMAX) {
+        for (int off = (int)pf_start; off < n_pf; off += BMAX) {
             int bc = std::min(BMAX, n_pf - off);
-            eng.verify_batch(ids.data() + off, bc, off, true, dummy);
+            if (eng.model.cfg.is_moe) eng.prefill_moe_batch(ids.data() + off, bc, off);
+            else                      eng.verify_batch(ids.data() + off, bc, off, true, nullptr);
         }
-        int last_id = ids.back();
-        eng.verify_batch(&last_id, 1, (int)ids.size() - 1, false, &nxt);
+        if (eng.dual_brain_active && eng.spec_k > 0) {
+            int last_id = ids.back();
+            eng.verify_batch(&last_id, 1, (int)ids.size() - 1, false, &nxt);
+        } else {
+            nxt = eng.step(ids.back(), (int)ids.size() - 1, false);
+        }
     } else {
-        for (size_t i = 0; i + 1 < ids.size(); ++i) eng.step(ids[i], (int)i, true);
+        for (size_t i = pf_start; i + 1 < ids.size(); ++i) eng.step(ids[i], (int)i, true);
         nxt = eng.step(ids.back(), (int)ids.size() - 1, false);
     }
     double dt_pf = std::chrono::duration<double>(std::chrono::steady_clock::now() - tp0).count();
 
     auto td0 = std::chrono::steady_clock::now();
     int n_gen = 0;
-    if (eng.dual_brain_active && eng.spec_k > 0) {
+    if (eng.spec_enabled()) {
         std::vector<int> emitted;
         int pos_cur = (int)ids.size();
         bool stop_hit = false;
@@ -319,9 +467,12 @@ int main(int argc, char** argv) {
         }
     }
     double dt_dec = std::max(1e-6, std::chrono::duration<double>(std::chrono::steady_clock::now() - td0).count());
-    printf("\n\n[OROCHI BENCH] %s: %.2fs | Prefill: %zu tok @ %.1f tok/s | Decode: %d tok in %.2fs = %.2f tok/s (%.2f ms/tok) | VRAM: %.2f GiB | 0%% CUDA | 0%% Python\n",
+    size_t pf_new = (ids.size() > pf_start) ? (ids.size() - pf_start) : 1;
+    printf("\n\n[OROCHI BENCH] %s: %.2fs | Prefill: %zu new (+%zu cached) in %.2fs (%.1f tok/s · DP4A=%s B=%d) | Decode: %d tok in %.2fs = %.2f tok/s (%.2f ms/tok) | VRAM: %.2f GiB | 0%% CUDA | 0%% Python\n",
            eng.model.loaded_from_cache ? "Cache Boot" : "JIT Compress",
-           eng.model.jit_compress_sec, ids.size(), (double)ids.size() / std::max(1e-6, dt_pf),
-           n_gen, dt_dec, (double)n_gen / dt_dec, 1000.0 * dt_dec / std::max(1, n_gen), eng.vram_used_gib);
+           eng.model.jit_compress_sec, pf_new, pf_start, dt_pf, (double)pf_new / std::max(1e-6, dt_pf),
+           eng.has_dp4a ? "ON" : "OFF", eng.prefill_batch_size(),
+           n_gen, dt_dec, (double)n_gen / dt_dec, 1000.0 * dt_dec / std::max(1, n_gen),
+           eng.vram_used_gib);
     return 0;
 }

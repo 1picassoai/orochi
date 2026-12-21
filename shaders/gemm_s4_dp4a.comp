@@ -1,0 +1,187 @@
+#version 450
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_EXT_integer_dot_product : require
+
+// OROCHI Pure Vulkan 1.2 — LDS.128 + 128-bit uvec4 Hardware DP4A BM=128 x BN=64 x BK=32 4-bit S4 GEMM (0% CUDA!)
+// Overlapped W (threads 0..127: 1x uvec4/row) || X (threads 128..255: 2 threads/token Q8_0 block-32 quant)
+// Inner loop uses 3x LDS.128 (ivec4) per k4 step -> 1,024 INT8 MACs/thread per BK=32 block, 0 bank conflicts!
+// Dispatch: ((M + 127) / 128, (B + 63) / 64, 1)
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(std430, binding = 0) readonly buffer SlabU4  { uvec4 w_u4[]; };
+layout(std430, binding = 1) readonly buffer SlabS16 { uint  w_s16[]; };
+layout(std430, binding = 2) readonly buffer InX     { vec4  x_v4[];  };
+layout(std430, binding = 3) writeonly buffer OutY   { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint q_off_u4;   // byte_offset_qs / 16
+    uint s_off_f32;  // byte_offset_scales / 4
+    uint x_str_v4;   // per-token input stride in vec4 (float_stride / 4)
+    uint y_str_f32;  // per-token output stride in floats
+    uint M;
+    uint K;          // multiple of 32
+    uint B;          // total tokens
+    float scale_out;
+} pc;
+
+// Packed INT8x4 tiles arranged for 128-bit LDS.128 ivec4 loads (0 bank conflicts!)
+shared int   s_W[8][128];
+shared float s_W_sc[128];
+shared int   s_X[8][64];
+shared float s_X_sc[64];
+
+// Unpack 4 magic-layout S4 nibbles (bits 0..3, 16..19, 4..7, 20..23) into signed int8x4 [-8..+7] (borrow-free!)
+int unpack4_s8(uint w) {
+    uint p = (w & 0x0000000Fu)
+           | ((w >> 8u)  & 0x00000F00u)
+           | ((w << 12u) & 0x000F0000u)
+           | ((w << 4u)  & 0x0F000000u);
+    return int(((p | 0x80808080u) - 0x08080808u) ^ 0x80808080u);
+}
+
+int pack4_s8(vec4 v, float inv_sc) {
+    ivec4 q = clamp(ivec4(round(v * inv_sc)), ivec4(-127), ivec4(127));
+    uint u = (uint(q.x) & 0xFFu)
+           | ((uint(q.y) & 0xFFu) << 8u)
+           | ((uint(q.z) & 0xFFu) << 16u)
+           | ((uint(q.w) & 0xFFu) << 24u);
+    return int(u);
+}
+
+void main() {
+    uint tx  = gl_LocalInvocationID.x; // 0..15 -> 4 tokens (tx*4 .. tx*4+3)
+    uint ty  = gl_LocalInvocationID.y; // 0..15 -> 8 rows   (r0..r0+3, r1..r1+3)
+    uint tid = ty * 16u + tx;          // 0..255
+
+    uint m0 = gl_WorkGroupID.x * 128u;
+    uint b0 = gl_WorkGroupID.y * 64u;
+
+    uint num_groups = pc.K >> 5u;
+    uint num_sw     = ((pc.K >> 7u) + 1u) >> 1u;
+
+    vec4 c0 = vec4(0.0), c1 = vec4(0.0), c2 = vec4(0.0), c3 = vec4(0.0);
+    vec4 c4 = vec4(0.0), c5 = vec4(0.0), c6 = vec4(0.0), c7 = vec4(0.0);
+
+    // Split 256 threads: 0..127 load 128 rows (1x 128-bit uvec4/thread), 128..255 load & quantize 64 tokens (2 threads/tok)
+    bool is_w   = (tid < 128u);
+    uint w_r    = tid;
+    uint w_row  = m0 + w_r;
+    bool w_ok   = is_w && (w_row < pc.M);
+    uint w_qb   = pc.q_off_u4  + w_row * num_groups;
+    uint w_sb   = pc.s_off_f32 + w_row * num_sw;
+
+    uint x_tid  = tid - 128u;        // 0..127 when !is_w
+    uint x_t    = x_tid >> 1u;       // 0..63
+    uint x_half = x_tid & 1u;        // 0..1 -> 4 vec4s = 16 floats per thread
+    uint x_k4   = x_half << 2u;      // 0 or 4
+    uint tok    = b0 + x_t;
+    bool x_ok   = (!is_w) && (tok < pc.B);
+    uint x_off  = tok * pc.x_str_v4 + x_k4;
+
+    uint r0 = ty * 4u;
+    uint r1 = r0 + 64u;
+    uint n0 = tx * 4u;
+
+    for (uint g = 0u; g < num_groups; ++g) {
+        if (is_w) {
+            if (w_ok) {
+                uvec4 q = w_u4[w_qb + g];
+                uint s_idx = g >> 2u;
+                vec2 sp = unpackHalf2x16(w_s16[w_sb + (s_idx >> 1u)]);
+                s_W_sc[w_r] = ((s_idx & 1u) != 0u) ? sp.y : sp.x;
+                s_W[0][w_r] = unpack4_s8(q.x);
+                s_W[1][w_r] = unpack4_s8(q.x >> 8u);
+                s_W[2][w_r] = unpack4_s8(q.y);
+                s_W[3][w_r] = unpack4_s8(q.y >> 8u);
+                s_W[4][w_r] = unpack4_s8(q.z);
+                s_W[5][w_r] = unpack4_s8(q.z >> 8u);
+                s_W[6][w_r] = unpack4_s8(q.w);
+                s_W[7][w_r] = unpack4_s8(q.w >> 8u);
+            } else {
+                s_W_sc[w_r] = 0.0;
+                for (uint k4 = 0u; k4 < 8u; ++k4) s_W[k4][w_r] = 0;
+            }
+        } else {
+            uint g8 = g << 3u;
+            vec4 xv0 = x_ok ? x_v4[x_off + g8 + 0u] : vec4(0.0);
+            vec4 xv1 = x_ok ? x_v4[x_off + g8 + 1u] : vec4(0.0);
+            vec4 xv2 = x_ok ? x_v4[x_off + g8 + 2u] : vec4(0.0);
+            vec4 xv3 = x_ok ? x_v4[x_off + g8 + 3u] : vec4(0.0);
+            vec4 am4 = max(max(abs(xv0), abs(xv1)), max(abs(xv2), abs(xv3)));
+            float amax = max(max(am4.x, am4.y), max(am4.z, am4.w));
+            amax = max(amax, subgroupShuffleXor(amax, 1u));
+            float xsc = amax * (1.0 / 127.0);
+            float inv_xsc = (amax > 1e-12) ? (127.0 / amax) : 0.0;
+            s_X[x_k4 + 0u][x_t] = pack4_s8(xv0, inv_xsc);
+            s_X[x_k4 + 1u][x_t] = pack4_s8(xv1, inv_xsc);
+            s_X[x_k4 + 2u][x_t] = pack4_s8(xv2, inv_xsc);
+            s_X[x_k4 + 3u][x_t] = pack4_s8(xv3, inv_xsc);
+            if (x_half == 0u) s_X_sc[x_t] = xsc;
+        }
+
+        barrier();
+
+        ivec4 i0 = ivec4(0), i1 = ivec4(0), i2 = ivec4(0), i3 = ivec4(0);
+        ivec4 i4 = ivec4(0), i5 = ivec4(0), i6 = ivec4(0), i7 = ivec4(0);
+
+        for (uint k4 = 0u; k4 < 8u; ++k4) {
+            int x0 = s_X[k4][n0 + 0u];
+            int x1 = s_X[k4][n0 + 1u];
+            int x2 = s_X[k4][n0 + 2u];
+            int x3 = s_X[k4][n0 + 3u];
+
+            int w0 = s_W[k4][r0 + 0u];
+            int w1 = s_W[k4][r0 + 1u];
+            int w2 = s_W[k4][r0 + 2u];
+            int w3 = s_W[k4][r0 + 3u];
+            i0.x += dotPacked4x8EXT(w0, x0); i0.y += dotPacked4x8EXT(w0, x1); i0.z += dotPacked4x8EXT(w0, x2); i0.w += dotPacked4x8EXT(w0, x3);
+            i1.x += dotPacked4x8EXT(w1, x0); i1.y += dotPacked4x8EXT(w1, x1); i1.z += dotPacked4x8EXT(w1, x2); i1.w += dotPacked4x8EXT(w1, x3);
+            i2.x += dotPacked4x8EXT(w2, x0); i2.y += dotPacked4x8EXT(w2, x1); i2.z += dotPacked4x8EXT(w2, x2); i2.w += dotPacked4x8EXT(w2, x3);
+            i3.x += dotPacked4x8EXT(w3, x0); i3.y += dotPacked4x8EXT(w3, x1); i3.z += dotPacked4x8EXT(w3, x2); i3.w += dotPacked4x8EXT(w3, x3);
+
+            int w4 = s_W[k4][r1 + 0u];
+            int w5 = s_W[k4][r1 + 1u];
+            int w6 = s_W[k4][r1 + 2u];
+            int w7 = s_W[k4][r1 + 3u];
+            i4.x += dotPacked4x8EXT(w4, x0); i4.y += dotPacked4x8EXT(w4, x1); i4.z += dotPacked4x8EXT(w4, x2); i4.w += dotPacked4x8EXT(w4, x3);
+            i5.x += dotPacked4x8EXT(w5, x0); i5.y += dotPacked4x8EXT(w5, x1); i5.z += dotPacked4x8EXT(w5, x2); i5.w += dotPacked4x8EXT(w5, x3);
+            i6.x += dotPacked4x8EXT(w6, x0); i6.y += dotPacked4x8EXT(w6, x1); i6.z += dotPacked4x8EXT(w6, x2); i6.w += dotPacked4x8EXT(w6, x3);
+            i7.x += dotPacked4x8EXT(w7, x0); i7.y += dotPacked4x8EXT(w7, x1); i7.z += dotPacked4x8EXT(w7, x2); i7.w += dotPacked4x8EXT(w7, x3);
+        }
+
+        vec4 xs4 = vec4(s_X_sc[n0 + 0u], s_X_sc[n0 + 1u], s_X_sc[n0 + 2u], s_X_sc[n0 + 3u]);
+        c0 = fma(vec4(i0), xs4 * s_W_sc[r0 + 0u], c0);
+        c1 = fma(vec4(i1), xs4 * s_W_sc[r0 + 1u], c1);
+        c2 = fma(vec4(i2), xs4 * s_W_sc[r0 + 2u], c2);
+        c3 = fma(vec4(i3), xs4 * s_W_sc[r0 + 3u], c3);
+        c4 = fma(vec4(i4), xs4 * s_W_sc[r1 + 0u], c4);
+        c5 = fma(vec4(i5), xs4 * s_W_sc[r1 + 1u], c5);
+        c6 = fma(vec4(i6), xs4 * s_W_sc[r1 + 2u], c6);
+        c7 = fma(vec4(i7), xs4 * s_W_sc[r1 + 3u], c7);
+
+        barrier();
+    }
+
+    float sc = pc.scale_out;
+    uint gr0 = m0 + r0;
+    uint gr1 = m0 + r1;
+    uint gb0 = b0 + n0;
+
+    #define STORE_ROW(ROW, CV) \
+        if ((ROW) < pc.M) { \
+            vec4 v = (CV) * sc; \
+            if (gb0 + 0u < pc.B) y_out[(gb0 + 0u) * pc.y_str_f32 + (ROW)] = v.x; \
+            if (gb0 + 1u < pc.B) y_out[(gb0 + 1u) * pc.y_str_f32 + (ROW)] = v.y; \
+            if (gb0 + 2u < pc.B) y_out[(gb0 + 2u) * pc.y_str_f32 + (ROW)] = v.z; \
+            if (gb0 + 3u < pc.B) y_out[(gb0 + 3u) * pc.y_str_f32 + (ROW)] = v.w; \
+        }
+
+    STORE_ROW(gr0 + 0u, c0)
+    STORE_ROW(gr0 + 1u, c1)
+    STORE_ROW(gr0 + 2u, c2)
+    STORE_ROW(gr0 + 3u, c3)
+    STORE_ROW(gr1 + 0u, c4)
+    STORE_ROW(gr1 + 1u, c5)
+    STORE_ROW(gr1 + 2u, c6)
+    STORE_ROW(gr1 + 3u, c7)
+}

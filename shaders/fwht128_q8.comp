@@ -1,0 +1,87 @@
+#version 450
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+// OROCHI Pure Vulkan 1.2 — Fused FWHT-128 + Q8_1 Pre-Quantizer (Zero-SMEM DP4A Feeder!)
+// Runs ONCE per layer/vector (<6 us): rotates 128-blocks via 2-barrier subgroup FWHT-128,
+// then quantizes each 64-float chunk into an 80-byte (5 x uvec4) Q8_1 block:
+//   [0..15] = 16 x int8x4 (packSnorm4x8), [16] = xs (mx/127), [17] = sx (sum), [18..19] = 0.
+// Eliminates 100% of shared memory, barriers, and redundant quantization from all DP4A GEMV kernels!
+layout(local_size_x = 128) in;
+
+layout(std430, binding = 0) readonly buffer InBuf    { float x_in[]; };
+layout(std430, binding = 1) writeonly buffer OutQ8   { uint  qx_out[]; };
+layout(std430, binding = 2) readonly buffer ScaleBuf { float inv_s[]; };
+
+layout(push_constant) uniform PC {
+    uint N;      // total floats (multiple of 128)
+    uint H;      // >0 scales x_in by inv_s[s_off + (idx % H)]
+    uint s_off;
+    uint mode;   // 0 = FWHT-128 + Q8_1, 1 = Q8_1 only (no FWHT)
+} pc;
+
+shared float s[128];
+
+void main() {
+    uint tid  = gl_LocalInvocationID.x;
+    uint base = gl_WorkGroupID.x * 128u;
+    uint idx  = base + tid;
+    float v = (idx < pc.N) ? x_in[idx] : 0.0;
+    if (pc.H > 0u && idx < pc.N) v *= inv_s[pc.s_off + (idx % pc.H)];
+
+    if (pc.mode == 0u) {
+        for (uint stride = 1u; stride <= 16u; stride <<= 1u) {
+            float p = subgroupShuffleXor(v, stride);
+            v = ((tid & stride) == 0u) ? (v + p) : (p - v);
+        }
+        s[tid] = v;
+        barrier();
+        {
+            float p = s[tid ^ 32u];
+            v = ((tid & 32u) == 0u) ? (v + p) : (p - v);
+        }
+        barrier();
+        s[tid] = v;
+        barrier();
+        {
+            float p = s[tid ^ 64u];
+            v = ((tid & 64u) == 0u) ? (v + p) : (p - v);
+        }
+        v *= 0.08838834764831845; // 1 / sqrt(128)
+        barrier();
+    }
+
+    s[tid] = v;
+    barrier();
+
+    // Warp 0 (lanes 0..31) quantizes both 64-float chunks (16 lanes/chunk -> 0 barriers!)
+    if (tid < 32u) {
+        uint ch_loc = tid >> 4u; // 0 or 1
+        uint l16    = tid & 15u; // 0..15
+        uint sb     = (ch_loc << 6u) + (l16 << 2u);
+        vec4 fv = vec4(s[sb + 0u], s[sb + 1u], s[sb + 2u], s[sb + 3u]);
+
+        vec4 af = abs(fv);
+        float mx = max(max(af.x, af.y), max(af.z, af.w));
+        mx = max(mx, subgroupShuffleXor(mx, 1u));
+        mx = max(mx, subgroupShuffleXor(mx, 2u));
+        mx = max(mx, subgroupShuffleXor(mx, 4u));
+        mx = max(mx, subgroupShuffleXor(mx, 8u));
+
+        float sm = (fv.x + fv.y) + (fv.z + fv.w);
+        sm += subgroupShuffleXor(sm, 1u);
+        sm += subgroupShuffleXor(sm, 2u);
+        sm += subgroupShuffleXor(sm, 4u);
+        sm += subgroupShuffleXor(sm, 8u);
+
+        float inv_mx = (mx > 1e-12) ? (1.0 / mx) : 0.0;
+        uint chunk_g = (gl_WorkGroupID.x << 1u) + ch_loc;
+        uint out_u32 = chunk_g * 20u;
+        qx_out[out_u32 + l16] = packSnorm4x8(fv * inv_mx);
+        if (l16 == 0u) {
+            qx_out[out_u32 + 16u] = floatBitsToUint(mx * (1.0 / 127.0));
+            qx_out[out_u32 + 17u] = floatBitsToUint(sm);
+            qx_out[out_u32 + 18u] = 0u;
+            qx_out[out_u32 + 19u] = 0u;
+        }
+    }
+}

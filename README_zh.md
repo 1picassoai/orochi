@@ -5,58 +5,60 @@
     <a href="./README_ja.md">日本語</a>
   </p>
 
-  <a href="https://orochi.juvina.ai">
-    <img src="./assets/orochi-icon.png" alt="OROCHI" width="104" height="104" />
-  </a>
-
   <h1>OROCHI &nbsp;大蛇</h1>
 
-  <p><strong>单张 8 GB 显卡运行 Meta Muse-Glimmer-1.5 (30B) 与 Qwen3.5-35B。</strong><br />
-  开源单文件 &lt;1 MB C++17 + Vulkan 1.2 引擎（支持 Windows &amp; Linux）&middot; 无需 CUDA &middot; 无需 Python。</p>
+  <p><strong>单张 8 GB 显卡运行 30B 稠密模型（27–29 tok/s）与 35B MoE 模型（38.1 tok/s）。</strong><br />
+  Apache-2.0 开源单文件 C++17 + Vulkan 1.2 引擎（Windows &amp; Linux）&middot; 0% CUDA &middot; 0% Python &middot; 0% 投机解码水分。</p>
 
   <p>
-    <a href="https://github.com/1picassoai/orochi/releases/latest"><img src="https://img.shields.io/badge/Download%20v0.2.3-Windows%20%26%20Linux-FF6B00?style=for-the-badge&amp;labelColor=1B1916" alt="下载 v0.2.3" /></a>
-    <a href="https://github.com/1picassoai/orochi/releases"><img src="https://img.shields.io/github/downloads/1picassoai/orochi/total?style=for-the-badge&amp;color=215440&amp;labelColor=1B1916&amp;label=Downloads" alt="总下载量" /></a>
-    <a href="https://github.com/1picassoai/orochi/stargazers"><img src="https://img.shields.io/github/stars/1picassoai/orochi?style=for-the-badge&amp;color=FF6B00&amp;labelColor=1B1916&amp;label=Stars" alt="GitHub Stars" /></a>
-    <a href="https://orochi.juvina.ai"><img src="https://img.shields.io/badge/Configure%20%26%20Launch-Interactive%20Builder-215440?style=for-the-badge&amp;labelColor=1B1916" alt="在线配置与启动命令生成器" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-215440.svg" alt="Apache 2.0" /></a>
+    <a href="https://github.com/1picassoai/orochi/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/Release-v0.3.0-FF6B00.svg" alt="下载 v0.3.0" /></a>
+    <a href="https://github.com/1picassoai/orochi/wiki/Running-30B-Dense-Models-in-8GB-VRAM-at-27-toks-in-Pure-Vulkan-1.2"><img src="https://img.shields.io/badge/Engineering%20Deep%20Dive-GitHub%20Wiki-1B1916.svg" alt="技术深度解析 Wiki" /></a>
+    <a href="https://github.com/1picassoai/orochi/stargazers"><img src="https://img.shields.io/github/stars/1picassoai/orochi?style=flat&color=FF6B00" alt="GitHub Stars" /></a>
   </p>
 </div>
 
 ---
 
-## 30 秒安装与运行
+## 选择平台（`v0.3.0`）
 
-**Windows (PowerShell):**
-```powershell
-irm https://orochi.juvina.ai/install.ps1 | iex
-orochi run ./Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --ctx 262144 --port 8080
-```
+| 平台 | 硬件要求 | 8 GB 显卡实测（纯解码，0% 投机解码） | 直接下载 | 技术解析 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Linux (`x86_64`)** | 8 GB+ Vulkan 1.2 显卡（NVIDIA / AMD） | **Muse-Glimmer-1.5 30B**（`15.7 GB` GGUF）on 8 GB RTX 3070：**27–29 tok/s**，**7.53 / 8.00 GiB 显存**，**32K 显存 KV** *(KV-Vault 支持 262K)* | [`orochi-v0.3.0-linux-x86_64`](https://github.com/1picassoai/orochi/releases/download/v0.3.0/orochi-v0.3.0-linux-x86_64) | [30B 如何塞进 8 GB 显存 →](https://github.com/1picassoai/orochi/wiki/Running-30B-Dense-Models-in-8GB-VRAM-at-27-toks-in-Pure-Vulkan-1.2) |
+| **Windows (`x64`)** | 8 GB+ Vulkan 1.2 显卡（无需安装 CUDA） | **Qwen3.5-35B-A3B**（MoE GGUF）on 8 GB RTX 3070：**38.1 tok/s**，**262K KV-Vault** | [`orochi-v0.3.0-windows-x86_64.exe`](https://github.com/1picassoai/orochi/releases/download/v0.3.0/orochi-v0.3.0-windows-x86_64.exe) | [GitHub Wiki 主页 →](https://github.com/1picassoai/orochi/wiki) |
+
+---
+
+## 30 秒运行
 
 **Linux (`x86_64`):**
 ```bash
-curl -fsSL https://orochi.juvina.ai/install.sh | sh
-orochi run ./Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --ctx 262144 --port 8080
+chmod +x orochi-v0.3.0-linux-x86_64
+./orochi-v0.3.0-linux-x86_64 run ./Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --port 8080
 ```
 
-将 `orochi run` 指向任意本地 `.gguf` 模型（7B–35B：Meta `Muse-Glimmer-1.5-30B`、`Qwen3.5-35B-A3B` 等）或 Hugging Face 仓库，即可在 `http://127.0.0.1:8080/v1` 启动本地 Web 聊天界面与 OpenAI 兼容 API，无缝接入 **Cline、Cursor、Aider 与 Open WebUI**。
+**Windows (PowerShell):**
+```powershell
+.\orochi-v0.3.0-windows-x86_64.exe run .\Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --port 8080
+```
+
+启动内置 **Web 聊天界面**（`http://127.0.0.1:8080`）以及 **OpenAI (`/v1/*`)** 与 **Ollama (`/api/*`)** 兼容接口，直接对接 **Cline、Roo Code、Cursor、Aider 与 Open WebUI**。
 
 ---
 
-## 实测速度（单张消费级显卡）
+## 实测基准（单张 8 GB RTX 3070 · 纯 Vulkan 1.2）
 
-| 模型 | 显卡 | 生成速度 | 上下文 (KV-Vault) |
-| :--- | :--- | :---: | :---: |
-| **Meta `Muse-Glimmer-1.5-30B`** *(Apache-2.0 · `.gguf`)* | **8 GB RTX 3070** | **19.1 tok/s** | **262K** *(热显存仅 38 MB)* |
-| **`Qwen3.5-35B-A3B`** *(MoE · `.gguf`)* | **8 GB RTX 3070** | **38.1 tok/s** | **262K** *(热显存仅 25 MB)* |
-| **`Qwen3.8-27B`** *(Dense)* | **8 GB RTX 3070** | **16.8 tok/s** | **100K+** |
-| **`Gemma-4-31B-it`** *(Dense)* | **16 GB RTX A4000** | **18.4 tok/s** | **32K** *(HumanEval 96.3%)* |
+| 模型 | 活跃显存 (`nvidia-smi`) | 纯解码速度 | 上下文 | 质量与说明 |
+| :--- | :---: | :---: | :---: | :--- |
+| **Meta `Muse-Glimmer-1.5-30B`** *(稠密 · Q4_K GGUF)* | **7.53 / 8.00 GiB** (`7775 MiB`) | **27.0–29.1 tok/s** *(8.8K 多轮对话 26.6 tok/s)* | **32K 显存** *(KV-Vault 262K)* | **100% 3.125-bit GPU 权重** (`W_q, W_o, W_gate, W_up, W_down`) + L2 热缓存 4 行 AVX2 尾层 · 多文件 TS+Jest `7.0–7.5 / 8` |
+| **`Qwen3.5-35B-A3B`** *(MoE · Q4_K GGUF)* | **7.4 / 8.00 GiB** | **38.1 tok/s** | **262K KV-Vault** | 0% CUDA · 0% Python · 0 Vulkan 校验错误 |
+| **`Qwen3.8-27B`** *(稠密)* | **7.5 / 8.00 GiB** | **16.8 tok/s** | **100K+** | 稠密双脑混合架构 |
 
-完整交互式命令生成器、支持模型目录与 164 题原始 CSV 基准数据 → **[orochi.juvina.ai](https://orochi.juvina.ai)**
+> **完整底层架构与数学拆解：** [Running 30B Dense Models in 8 GB VRAM at 27 tok/s in Pure Vulkan 1.2 (GitHub Wiki)](https://github.com/1picassoai/orochi/wiki/Running-30B-Dense-Models-in-8GB-VRAM-at-27-toks-in-Pure-Vulkan-1.2)
 
 ---
 
-<details>
-<summary><strong>从源码编译（10 秒 · g++ &amp; Vulkan 1.2）</strong></summary>
+## 从源码编译（`g++` + Vulkan 1.2 · 约 10 秒）
 
 ```bash
 git clone https://github.com/1picassoai/orochi.git
@@ -65,31 +67,8 @@ make -j$(nproc)
 ./build/orochi probe
 ```
 
-</details>
-
-<details>
-<summary><strong>接入 Cline、Cursor、Aider 与 Open WebUI</strong></summary>
-
-| 工具 | 配置 |
-| :--- | :--- |
-| **Cline / Roo Code** | OpenAI Compatible · Base URL: `http://127.0.0.1:8080/v1` · Key: `orochi` · Model: `orochi` |
-| **Aider** | `OPENAI_API_BASE=http://127.0.0.1:8080/v1 OPENAI_API_KEY=orochi aider --model openai/orochi` |
-| **Open WebUI / Cursor** | Base URL: `http://127.0.0.1:8080/v1` · Model: `orochi` |
-
-</details>
-
-<details>
-<summary><strong>自主 DEV ↔ QA 编程工作室与底层架构</strong></summary>
-
-- **DEV ↔ QA 工作室:** `python3 examples/agent-loop/orochi_studio.py --orochi-url http://127.0.0.1:8080 --port 8081`
-- **源码与着色器:** 纯 C++17 引擎位于 [`src/`](./src/)，20 个 GLSL Vulkan 1.2 计算着色器位于 [`shaders/`](./shaders/)
-- **安全与校验和:** [SECURITY.md](./SECURITY.md)
-
-</details>
-
 ---
 
 ## 许可证
 
-- **开源版:** [GNU AGPL-3.0](./LICENSE) — 面向独立开发者、研究者与开源项目免费使用。
-- **企业／商业版:** [COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md) — 适用于闭源集成、OEM 预装或商业 SaaS 服务。
+本项目采用 **[Apache License, Version 2.0](./LICENSE)** 开源许可证。
