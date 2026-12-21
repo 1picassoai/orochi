@@ -144,9 +144,16 @@
                     }
                 }
             }
+            uint64_t dense_mlp_s4_est = (!C.is_moe && !C.has_deltanet)
+                ? ((uint64_t)C.num_hidden_layers * (uint64_t)I * 3ULL * (row_qb + row_sb))
+                : 0ULL;
+            bool auto_16gb_s3_fast = (!C.is_moe && !C.has_deltanet && has_dp4a && (H % 256 == 0) && (I % 256 == 0) &&
+                                      !std::getenv("OROCHI_FORCE_S4") && draft_e2b_dir.empty() &&
+                                      dense_mlp_s4_est >= 7ULL * 1073741824ULL &&
+                                      model.layers[0].gpu_hot_experts >= I);
             if (const char* dk = std::getenv("OROCHI_DUAL_KHOT")) {
                 dual_khot = std::atoi(dk);
-            } else if (!C.is_moe && model.layers[0].gpu_hot_experts < I) {
+            } else if (!C.is_moe && (model.layers[0].gpu_hot_experts < I || auto_16gb_s3_fast)) {
                 // Automatic VRAM-aware Dual-Brain sizing for ANY Dense model on ANY GPU (0 hardcoded sizes!)
                 uint64_t bb_bytes = (uint64_t)model.misc_f32.size() * 4ULL;
                 for (int li = 0; li < C.num_hidden_layers; ++li) {
@@ -206,7 +213,7 @@
                         uint64_t s2_row_g256 = (uint64_t)(H / 4) + (uint64_t)(H / 256) * 4ULL;
                         uint64_t s3_row_g256 = (uint64_t)(H / 128) * 48ULL + (uint64_t)(H / 256) * 4ULL; // 3.125 bpw
                         bool any_s2_mat = (!gpu_s2_use_s3_g || !gpu_s2_use_s3_u || !gpu_s2_use_s3_d);
-                        bool force_g256 = (std::getenv("OROCHI_S2_G256") && std::atoi(std::getenv("OROCHI_S2_G256")) != 0);
+                        bool force_g256 = auto_16gb_s3_fast || (std::getenv("OROCHI_S2_G256") && std::atoi(std::getenv("OROCHI_S2_G256")) != 0);
                         if (!any_s2_mat && !std::getenv("OROCHI_NO_S3_G256") && (force_g256 || avail0 < need_g128)) {
                             gpu_s3_use_g256 = true;
                             s3_row_b = s3_row_g256;
@@ -233,7 +240,7 @@
                     // so BOTH maximum GPU MLP neurons AND 2-bit DP4A GPU LM Head fit simultaneously in 8 GB VRAM!
                     if (!C.has_deltanet && !C.is_moe && lm_s2_res > 0 && !std::getenv("OROCHI_NO_ATTN_S3") &&
                         (H % 128 == 0) && (q_dim % 128 == 0) && (q_proj_out % 128 == 0) &&
-                        total_vram_bytes <= fixed_base + lm_s2_res + all_s2_need + 256ULL * diff4_est) {
+                        (auto_16gb_s3_fast || total_vram_bytes <= fixed_base + lm_s2_res + all_s2_need + 256ULL * diff4_est)) {
                         uint64_t qo_s4_b = 0, qo_s3_b = 0;
                         bool all_qo_128 = true;
                         for (int li = 0; li < C.num_hidden_layers; ++li) {
@@ -272,9 +279,9 @@
                         int kh_align = ((s2_use_g256 && !gpu_s2_use_s3_d) || (gpu_s3_use_g256 && gpu_s2_use_s3_d)) ? 256 : 128;
                         int kh4 = 0, kh2 = 0;
                         if (avail_mlp >= all_s2_need && all_s2_need <= s2_max_b) {
-                            // Zero-Tail 100%-GPU Auto Split (k_tail == 0!): maximize 4-bit hot neurons while keeping ALL I/I neurons in VRAM!
+                            // Zero-Tail 100%-GPU Auto Split (k_tail == 0!): on DP4A GPUs prefer 100% 3.125-bit g256 (fastest bandwidth + max KV headroom!)
                             uint64_t diff4 = (per_n4 > per_n2) ? (per_n4 - per_n2) : per_n4;
-                            kh4 = (int)((avail_mlp - all_s2_need) / std::max<uint64_t>(1ULL, diff4));
+                            kh4 = auto_16gb_s3_fast ? 0 : (int)((avail_mlp - all_s2_need) / std::max<uint64_t>(1ULL, diff4));
                             if (const char* kh4_env = std::getenv("OROCHI_KHOT_S4")) kh4 = std::atoi(kh4_env);
                             kh4 = std::max(gpu_s2_use_s3_gu ? 0 : kh_align, std::min(I - kh_align, (kh4 / kh_align) * kh_align));
                             while (kh4 > (gpu_s2_use_s3_gu ? 0 : kh_align) && ((uint64_t)kh4 * per_n4 + (uint64_t)(I - kh4) * per_n2) > avail_mlp) kh4 -= kh_align;
@@ -1379,7 +1386,7 @@
                 bool has_q8_spv = (gemv_s2_q8_dp4a_spv_len != gemv_s2_off_spv_len);
                 use_q8_dp4a = has_dp4a && has_q8_spv && !s2_use_full_fwht && (H % 128 == 0) && !std::getenv("OROCHI_NO_Q8_DP4A");
                 if (use_q8_dp4a) {
-                    b_qx_xn   = make_buf(std::max<size_t>(256ULL, (size_t)(H >> 6) * 80ULL), S, DL);
+                    if (b_qx_xn.buf == VK_NULL_HANDLE) b_qx_xn = make_buf(std::max<size_t>(256ULL, (size_t)(H >> 6) * 80ULL), S, DL);
                     b_qx_h    = make_buf(std::max<size_t>(256ULL, (size_t)(I >> 6) * 80ULL), S, DL);
                     b_qx_aout = make_buf(std::max<size_t>(256ULL, (size_t)(std::max(128, aout_dim) >> 6) * 80ULL), S, DL);
                     p_fwht128_q8_xn   = make_pipe_mem(fwht128_q8_spv, fwht128_q8_spv_len, {b_xn,   b_qx_xn,   b_s2_inv_s}, 16);

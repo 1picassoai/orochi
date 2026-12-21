@@ -48,7 +48,7 @@ public:
     int batch_cap_b = 16;
 
     // GPU buffers (4-bit S4 + 3-Tier GPU 2-bit OLS across 2 slabs!)
-    static constexpr int MAX_S2_SLABS = 2;
+    static constexpr int MAX_S2_SLABS = 3;
     VkBuf b_slab0, b_slab1, b_slab2, b_slab3, b_slab_s2[MAX_S2_SLABS], b_misc, b_kcache, b_vcache, b_state, b_conv, b_state_snap, b_conv_snap;
     VkBuf b_x, b_xn, b_q, b_k, b_v, b_qrot, b_qkv, b_qkv_act, b_z;
     VkBuf b_aout, b_sub, b_gate, b_up, b_h, b_io, b_rb, b_simhash, b_attn_split, b_step_dyn;

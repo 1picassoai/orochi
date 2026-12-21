@@ -58,25 +58,31 @@
         VecPC va{1, (uint32_t)H, 1.0f, 0};
 
         bool xn_ready = false;
+        bool qx_xn_ready = false;
+        const bool fuse_pn_q8 = false;
         for (int li = 0; li < C.num_hidden_layers; ++li) {
             const auto& L = model.layers[li];
             if (!xn_ready) {
                 RmsPC r1{L.in_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
                 dispatch(p_rmsnorm, &r1, sizeof(r1), 1);
                 barrier_compute();
+                qx_xn_ready = false;
             }
             xn_ready = false;
 
             if (attn_qo_s3) {
-                emit_s4(p_sl_k, L.wk);
-                if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
-                struct FwhtPC { uint32_t N, H, s_off, mode; } fwx{(uint32_t)H, 0u, 0u, 0u};
-                dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
-                barrier_compute();
+                if (!qx_xn_ready) {
+                    struct FwhtPC { uint32_t N, H, s_off, mode; } fwx{(uint32_t)H, 0u, 0u, 0u};
+                    dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                    barrier_compute();
+                }
+                qx_xn_ready = false;
                 const auto& mq = gpu_s3_wq[li];
                 uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
                 GemvS4PC pq3{(uint32_t)(mq.off_q >> 4), (uint32_t)(mq.off_sz >> 2), 0u, 0u, (uint32_t)mq.M, (uint32_t)mq.K, a3_g256, 1.0f};
                 dispatch(p_s3_q, &pq3, sizeof(pq3), use_q8_dp4a ? (((uint32_t)mq.M + 7u) / 8u) : (((uint32_t)mq.M + 15u) / 16u));
+                emit_s4(p_sl_k, L.wk);
+                if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
             } else {
                 emit_s4(p_sl_q, L.wq);
                 emit_s4(p_sl_k, L.wk);
@@ -127,27 +133,40 @@
             barrier_compute();
 
             if (L.has_post_norms) {
-                RmsPC rpa{L.post_ln_off, (uint32_t)H, post_eps, opw};
-                dispatch(p_rmsnorm_sub, &rpa, sizeof(rpa), 1);
-                barrier_compute();
-                dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
-                barrier_compute();
-                RmsPC r2{L.pre_ff_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
-                dispatch(p_rmsnorm, &r2, sizeof(r2), 1);
-                barrier_compute();
+                if ((H & 3) == 0 && (L.post_ln_off & 3u) == 0u && (L.pre_ff_ln_off & 3u) == 0u) {
+                    bool do_q8 = fuse_pn_q8 && all_s2_zero_tail && gpu_s2_active && L.gpu_exp_slab == 3 && gpu_s2_k[li] > 0;
+                    struct PostNormPC { uint32_t w1, w2, N, flags; float eps1, eps2, cold_sc, lsc; };
+                    PostNormPC ppc{L.post_ln_off, L.pre_ff_ln_off, (uint32_t)H, opw | (do_q8 ? 4u : 0u), post_eps, C.rms_norm_eps, 1.0f, 1.0f};
+                    dispatch(p_post_norm_add_norm, &ppc, sizeof(ppc), 1);
+                    barrier_compute();
+                    qx_xn_ready = do_q8;
+                } else {
+                    RmsPC rpa{L.post_ln_off, (uint32_t)H, post_eps, opw};
+                    dispatch(p_rmsnorm_sub, &rpa, sizeof(rpa), 1);
+                    barrier_compute();
+                    dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
+                    barrier_compute();
+                    RmsPC r2{L.pre_ff_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                    dispatch(p_rmsnorm, &r2, sizeof(r2), 1);
+                    barrier_compute();
+                    qx_xn_ready = false;
+                }
             } else {
                 // Fused b_x += b_sub + RMSNorm(b_x) -> b_xn (saves 52 dispatches + 52 barriers!)
                 RmsPC r2{L.post_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
                 dispatch(p_add_rmsnorm, &r2, sizeof(r2), 1);
                 barrier_compute();
+                qx_xn_ready = false;
             }
 
             if (all_s2_zero_tail && gpu_s2_active && L.gpu_exp_slab == 3) {
-                // 8 GB 3-Tier GPU-First Overlapped MLP (4 compute barriers instead of 10 transfer barriers!)
+                // 8 GB / 16 GB 3-Tier GPU-First Overlapped MLP (fused FWHT+Q8 -> zero Wave-1 barrier when kh == 0!)
                 uint32_t kh  = (uint32_t)L.gpu_hot_experts;
                 uint32_t kh2 = (uint32_t)gpu_s2_k[li];
+                bool did_w1 = false;
                 // Wave 1: Tier-1 4-bit Gate+Up+SwiGLU (if kh > 0) || FWHT-128(b_xn -> b_qx_xn/b_xn_rot) in parallel!
                 if (kh > 0u) {
+                    did_w1 = true;
                     if (L.wgate.slab_id == L.wup.slab_id && L.wgate.M == L.wup.M && L.wgate.K == L.wup.K) {
                         struct GemvGuPC { uint32_t gq, gs, uq, us, M, K, act; float sc; };
                         GemvGuPC gupc{(uint32_t)(L.wgate.off_q >> 4), (uint32_t)(L.wgate.off_s >> 2),
@@ -162,7 +181,8 @@
                         dispatch(p_swiglu, &vsw, sizeof(vsw), (kh + 255u) / 256u);
                     }
                 }
-                if (kh2 > 0u && (s2_use_fwht || use_q8_dp4a)) {
+                if (kh2 > 0u && (s2_use_fwht || use_q8_dp4a) && !qx_xn_ready) {
+                    did_w1 = true;
                     struct FwhtPC { uint32_t N, H, s_off, mode; };
                     FwhtPC fwx{(uint32_t)H, (s2_fold_alpha > 0.0f) ? (uint32_t)H : 0u, (uint32_t)(li * H), s2_use_fwht ? 0u : 1u};
                     dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
@@ -173,7 +193,8 @@
                         dispatch(p_fwht128_xn, &fwc, sizeof(fwc), 1u);
                     }
                 }
-                barrier_compute();
+                qx_xn_ready = false;
+                if (did_w1) barrier_compute();
                 // Wave 2: Tier-1 4-bit W_down (-> b_sub) || Tier-2 3/2-bit Fused Gate+Up+SwiGLU (-> b_gate) in parallel!
                 if (kh > 0u) emit_s4(p_sl_d, L.wdown);
                 if (kh2 > 0u) {
@@ -192,7 +213,8 @@
                         GemvS2GuPC gu2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2),
                                        (uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2),
                                        (uint32_t)mg.M, (uint32_t)mg.K, act_mode | gu_g256, 1.0f};
-                        dispatch(p_s2_gu[mg.slab_id], &gu2, sizeof(gu2), use_q8_dp4a ? (((uint32_t)mg.M + 3u) / 4u) : (((uint32_t)mg.M + 7u) / 8u));
+                        uint32_t wg_gu = use_q8_dp4a ? ((gpu_s2_use_s3_g && gpu_s2_use_s3_u) ? (((uint32_t)mg.M + 15u) / 16u) : (((uint32_t)mg.M + 3u) / 4u)) : (((uint32_t)mg.M + 7u) / 8u);
+                        dispatch(p_s2_gu[mg.slab_id], &gu2, sizeof(gu2), wg_gu);
                         barrier_compute();
                         struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, s2_use_fwht ? 0u : 1u};
                         dispatch(use_q8_dp4a ? p_fwht128_q8_g2h : p_fwht128_g2h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
@@ -244,16 +266,28 @@
             }
 
             if (L.has_post_norms) {
-                RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, post_eps, opw};
-                dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);
-                barrier_compute();
-                dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
-                if (L.layer_scalar != 1.0f) {
+                uint32_t next_norm_off = (li + 1 < C.num_hidden_layers) ? model.layers[li + 1].in_ln_off : model.final_norm_off;
+                if ((H & 3) == 0 && (L.post_ff_ln_off & 3u) == 0u && (next_norm_off & 3u) == 0u) {
+                    bool do_q8 = fuse_pn_q8 && ((li + 1 < C.num_hidden_layers && attn_qo_s3) || (li + 1 == C.num_hidden_layers && gpu_lm_active && gpu_lm_is_s2));
+                    struct PostNormPC { uint32_t w1, w2, N, flags; float eps1, eps2, cold_sc, lsc; };
+                    PostNormPC ppc{L.post_ff_ln_off, next_norm_off, (uint32_t)H, opw | (do_q8 ? 4u : 0u), post_eps, C.rms_norm_eps, 1.0f, L.layer_scalar};
+                    dispatch(p_post_norm_add_norm, &ppc, sizeof(ppc), 1);
                     barrier_compute();
-                    VecPC vls{5u, (uint32_t)H, L.layer_scalar, 0u};
-                    dispatch(p_scale_x, &vls, sizeof(vls), ((uint32_t)H + 255u) / 256u);
+                    xn_ready = true;
+                    qx_xn_ready = do_q8;
+                } else {
+                    RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, post_eps, opw};
+                    dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);
+                    barrier_compute();
+                    dispatch(p_add_xn, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
+                    if (L.layer_scalar != 1.0f) {
+                        barrier_compute();
+                        VecPC vls{5u, (uint32_t)H, L.layer_scalar, 0u};
+                        dispatch(p_scale_x, &vls, sizeof(vls), ((uint32_t)H + 255u) / 256u);
+                    }
+                    barrier_compute();
+                    qx_xn_ready = false;
                 }
-                barrier_compute();
             } else {
                 // Fuse b_x += b_sub with NEXT layer's in_ln_off OR final_norm_off (saves 52 more dispatches + 52 barriers!)
                 uint32_t next_norm_off = (li + 1 < C.num_hidden_layers) ? model.layers[li + 1].in_ln_off : model.final_norm_off;
@@ -261,19 +295,21 @@
                 dispatch(p_add_rmsnorm, &rn, sizeof(rn), 1);
                 barrier_compute();
                 xn_ready = true;
+                qx_xn_ready = false;
             }
         }
 
         if (!xn_ready) {
             RmsPC rf{model.final_norm_off, (uint32_t)H, C.rms_norm_eps, opw};
             dispatch(p_rmsnorm, &rf, sizeof(rf), 1);
+            qx_xn_ready = false;
         }
         barrier(); // compute -> transfer
         VkBufferCopy c_out{0, 0, (VkDeviceSize)H * 4};
         vkCmdCopyBuffer(cmd, b_xn.buf, b_rb.buf, 1, &c_out);
         if (gpu_lm_active) {
             if (gpu_lm_is_s2) {
-                if (s2_use_fwht || use_q8_dp4a) {
+                if ((s2_use_fwht || use_q8_dp4a) && !qx_xn_ready) {
                     struct FwhtPC { uint32_t N, H, s_off, mode; };
                     FwhtPC fwx{(uint32_t)H, 0u, 0u, s2_use_fwht ? 0u : 1u};
                     dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
@@ -517,7 +553,8 @@
                     GemvS2GuPC gu2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2),
                                    (uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2),
                                    (uint32_t)mg.M, (uint32_t)mg.K, act_mode | gu_g256, 1.0f};
-                    dispatch(p_s2_gu[mg.slab_id], &gu2, sizeof(gu2), use_q8_dp4a ? (((uint32_t)mg.M + 3u) / 4u) : (((uint32_t)mg.M + 7u) / 8u));
+                    uint32_t wg_gu = use_q8_dp4a ? ((gpu_s2_use_s3_g && gpu_s2_use_s3_u) ? (((uint32_t)mg.M + 15u) / 16u) : (((uint32_t)mg.M + 3u) / 4u)) : (((uint32_t)mg.M + 7u) / 8u);
+                    dispatch(p_s2_gu[mg.slab_id], &gu2, sizeof(gu2), wg_gu);
                     barrier_compute();
                     struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, s2_use_fwht ? 0u : 1u};
                     dispatch(use_q8_dp4a ? p_fwht128_q8_g2h : p_fwht128_g2h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
@@ -1143,7 +1180,8 @@
                             GemvS2GuPC gu2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2),
                                            (uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2),
                                            (uint32_t)mg.M, (uint32_t)mg.K, act_mode | gu_g256, 1.0f};
-                            dispatch(p_s2_gu[mg.slab_id], &gu2, sizeof(gu2), use_q8_dp4a ? (((uint32_t)mg.M + 3u) / 4u) : (((uint32_t)mg.M + 7u) / 8u));
+                            uint32_t wg_gu = use_q8_dp4a ? ((gpu_s2_use_s3_g && gpu_s2_use_s3_u) ? (((uint32_t)mg.M + 15u) / 16u) : (((uint32_t)mg.M + 3u) / 4u)) : (((uint32_t)mg.M + 7u) / 8u);
+                        dispatch(p_s2_gu[mg.slab_id], &gu2, sizeof(gu2), wg_gu);
                             barrier_compute();
                             struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, s2_use_fwht ? 0u : 1u};
                             dispatch(use_q8_dp4a ? p_fwht128_q8_g2h : p_fwht128_g2h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);

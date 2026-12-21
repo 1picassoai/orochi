@@ -832,7 +832,7 @@
                 std::memset(lo_b[t], 0, (size_t)H * 4);
             }
             int j0 = j_begin + (tid * j_rem) / nt, j1 = j_begin + ((tid + 1) * j_rem) / nt;
-            float gv[MAX_SPEC_B], uv[MAX_SPEC_B], hv[MAX_SPEC_B];
+            float gv[MAX_SPEC_B] = {}, uv[MAX_SPEC_B] = {}, hv[MAX_SPEC_B] = {};
             if (run_s3) {
                 for (int j = j0; j < j1; ++j) {
                     const uint8_t* gp = s3_gu_base + (size_t)j * gu_str;

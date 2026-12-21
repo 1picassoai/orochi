@@ -702,7 +702,7 @@
         };
 
         const uint64_t MAX_S2_SLAB = 3700ULL * 1048576ULL;
-        uint64_t cur_s2[MAX_S2_SLABS] = {0, 0};
+        uint64_t cur_s2[MAX_S2_SLABS] = {};
         s2_row_qb    = (size_t)nb128 * 32ULL;
         size_t sz_b  = (size_t)nb128 * 4ULL;
         s2_row_bytes = (s2_row_qb + sz_b + 15ULL) & ~15ULL;
@@ -725,7 +725,10 @@
                 uint64_t b_u = gpu_s2_use_s3_u ? s3_mat_bytes(kh2, H, qb_u, szb_u) : s2_mat_bytes(kh2, H, qb_u, szb_u);
                 uint64_t b_d = gpu_s2_use_s3_d ? s3_mat_bytes(H, kh2, qb_d, szb_d) : s2_mat_bytes(H, kh2, qb_d, szb_d);
                 uint64_t layer_b = b_g + b_u + b_d;
-                int sid = (cur_s2[0] + layer_b <= MAX_S2_SLAB) ? 0 : 1;
+                int sid = MAX_S2_SLABS - 1;
+                for (int s = 0; s < MAX_S2_SLABS; ++s) {
+                    if (cur_s2[s] + layer_b <= MAX_S2_SLAB) { sid = s; break; }
+                }
 
                 gpu_s2_gate[li] = {cur_s2[sid], cur_s2[sid] + qb_g, kh2, H, sid};
                 cur_s2[sid] += b_g;
@@ -740,7 +743,9 @@
             cold_s2_g_off[li]  = cur_cg;  cur_cg  += (uint64_t)k_tail * (uint64_t)s2_g_stride;
             cold_s2_ud_off[li] = cur_cud; cur_cud += (uint64_t)k_tail * (uint64_t)s2_ud_stride;
         }
-        if (cur_s2[0] == 0 && cur_s2[1] == 0) {
+        uint64_t tot_s2_bytes = 0;
+        for (int s = 0; s < MAX_S2_SLABS; ++s) tot_s2_bytes += cur_s2[s];
+        if (tot_s2_bytes == 0) {
             for (int s = 0; s < MAX_S2_SLABS; ++s) b_slab_s2[s] = make_buf(256, S, DL);
             b_s2_inv_s = make_buf(256, S, DL);
             return;
@@ -773,11 +778,11 @@
 
         // Instant Zero-Swap Streaming Disk Cache for packed 3-Tier S2 slabs!
         // On cache hit, frees 11 GiB model.cpu_slab FIRST and streams GPU slabs straight from NVMe in 64 MiB chunks (0 GiB RAM spike -> 0 swap!)
-        struct S2CacheHdr { uint64_t magic, s0, s1, cg, cud; };
-        const uint64_t S2_MAGIC = 0x32534F524F434849ULL;
+        struct S2CacheHdr { uint64_t magic, s[MAX_S2_SLABS], cg, cud; };
+        const uint64_t S2_MAGIC = 0x33534F524F434849ULL;
         std::string s2_cache_path;
         if (!model_cache_dir.empty() && !std::getenv("OROCHI_NO_CACHE")) {
-            s2_cache_path = model_cache_dir + ".orochi_s2.v5."
+            s2_cache_path = model_cache_dir + ".orochi_s2.v6."
                           + std::to_string(model.layers[0].gpu_hot_experts) + "_"
                           + std::to_string(gpu_s2_k[0]) + "_"
                           + (gpu_s2_use_s3_g ? "3" : "2") + (gpu_s2_use_s3_u ? "3" : "2") + (gpu_s2_use_s3_d ? "3" : "2") + "_"
@@ -788,8 +793,9 @@
         if (!s2_cache_path.empty()) {
             if (FILE* f = std::fopen(s2_cache_path.c_str(), "rb")) {
                 S2CacheHdr hdr{};
-                if (std::fread(&hdr, sizeof(hdr), 1, f) == 1 && hdr.magic == S2_MAGIC &&
-                    hdr.s0 == cur_s2[0] && hdr.s1 == cur_s2[1] && hdr.cg == cur_cg && hdr.cud == cur_cud) {
+                bool hdr_ok = (std::fread(&hdr, sizeof(hdr), 1, f) == 1 && hdr.magic == S2_MAGIC && hdr.cg == cur_cg && hdr.cud == cur_cud);
+                for (int s = 0; hdr_ok && s < MAX_S2_SLABS; ++s) if (hdr.s[s] != cur_s2[s]) hdr_ok = false;
+                if (hdr_ok) {
                     if (!cpu_s2_up_s4) model.cpu_slab.clear(); // Free 4.73+ GiB RAM BEFORE streaming cache!
                     bool ok_rd = true;
                     const size_t CHUNK = 64ULL * 1024 * 1024;
@@ -971,10 +977,15 @@
         if (!s2_cache_path.empty()) {
             std::string tmp = s2_cache_path + ".tmp";
             if (FILE* f = std::fopen(tmp.c_str(), "wb")) {
-                S2CacheHdr hdr{S2_MAGIC, cur_s2[0], cur_s2[1], cur_cg, cur_cud};
+                S2CacheHdr hdr{};
+                hdr.magic = S2_MAGIC;
+                for (int s = 0; s < MAX_S2_SLABS; ++s) hdr.s[s] = cur_s2[s];
+                hdr.cg = cur_cg;
+                hdr.cud = cur_cud;
                 bool ok_wr = (std::fwrite(&hdr, sizeof(hdr), 1, f) == 1);
-                if (ok_wr && cur_s2[0] > 0) ok_wr = (std::fwrite(gpu_s2_host[0].data(), 1, cur_s2[0], f) == cur_s2[0]);
-                if (ok_wr && cur_s2[1] > 0) ok_wr = (std::fwrite(gpu_s2_host[1].data(), 1, cur_s2[1], f) == cur_s2[1]);
+                for (int s = 0; ok_wr && s < MAX_S2_SLABS; ++s) {
+                    if (cur_s2[s] > 0) ok_wr = (std::fwrite(gpu_s2_host[s].data(), 1, cur_s2[s], f) == cur_s2[s]);
+                }
                 if (ok_wr && cur_cg > 0)    ok_wr = (std::fwrite(cold_s2_g.data(), 1, cur_cg, f) == cur_cg);
                 if (ok_wr && cur_cud > 0)   ok_wr = (std::fwrite(cold_s2_ud.data(), 1, cur_cud, f) == cur_cud);
                 std::fclose(f);
@@ -999,9 +1010,11 @@
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         int kh4_0 = model.layers[0].gpu_hot_experts, kh2_0 = gpu_s2_k[0], kt_0 = I - kh4_0 - kh2_0;
         const char* t2_lbl = (gpu_s2_use_s3_g && gpu_s2_use_s3_u && gpu_s2_use_s3_d) ? "3-bit G+U+D" : ((gpu_s2_use_s3_g && gpu_s2_use_s3_u) ? "3-bit GU+2-bit D" : (gpu_s2_use_s3_gu ? "3/2-bit" : "2-bit"));
+        int active_s2_slabs = 0;
+        for (int s = 0; s < MAX_S2_SLABS; ++s) if (cur_s2[s] > 0) active_s2_slabs++;
         printf("[OROCHI 3-TIER] GPU 4-bit=%d + GPU %s(%s)=%d + CPU tail=%d / %d neurons (%.2f GiB S2 across %d slab%s%s) in %.1f ms\n",
-               kh4_0, t2_lbl, (gpu_s3_use_g256 || s2_use_g256) ? "g256" : "g128", kh2_0, kt_0, I, (double)(cur_s2[0] + cur_s2[1]) / 1073741824.0,
-               (cur_s2[1] > 0) ? 2 : 1, (cur_s2[1] > 0) ? "s" : "", s2_cache_hit ? " · CACHE HIT" : "", ms);
+               kh4_0, t2_lbl, (gpu_s3_use_g256 || s2_use_g256) ? "g256" : "g128", kh2_0, kt_0, I, (double)tot_s2_bytes / 1073741824.0,
+               active_s2_slabs, (active_s2_slabs != 1) ? "s" : "", s2_cache_hit ? " · CACHE HIT" : "", ms);
         fflush(stdout);
     }
 
