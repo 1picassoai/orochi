@@ -395,12 +395,28 @@
                         const float* hl = hm_in.data() + (size_t)li * I;
                         const uint8_t* od_s = old_ptr_pre(L.wdown.slab_id) + L.wdown.off_s;
                         const uint8_t* ocd_s = model.cpu_slab.data() + L.cpu_cold_downT.off_s;
-                        for (int r = 0; r < I; ++r) {
-                            const uint16_t* srs = (const uint16_t*)((r < okh) ? (od_s + (size_t)r * row_sb) : (ocd_s + (size_t)(r - okh) * row_sb));
-                            float sd = 0.0f;
-                            for (int b = 0; b < nb128; ++b) { float fd = fp16_to_f32(srs[b]); sd += fd * fd; }
-                            rscore_all[li][r] = hl[r] * std::sqrt(sd / (float)nb128 + 1e-12f);
-                            perm_all[li][r] = r;
+                        bool wdown_is_HI = (L.wdown.M == H && L.wdown.K == I);
+                        if (wdown_is_HI) {
+                            size_t hi_sb = s4_row_s16_stride(I) * 2ULL;
+                            int nb_i128 = I >> 7;
+                            std::vector<float> col_rms(nb_i128, 0.0f);
+                            for (int h = 0; h < H; ++h) {
+                                const uint16_t* srow = (const uint16_t*)(od_s + (size_t)h * hi_sb);
+                                for (int ib = 0; ib < nb_i128; ++ib) { float fd = fp16_to_f32(srow[ib]); col_rms[ib] += fd * fd; }
+                            }
+                            for (int ib = 0; ib < nb_i128; ++ib) col_rms[ib] = std::sqrt(col_rms[ib] / (float)H + 1e-12f);
+                            for (int r = 0; r < I; ++r) {
+                                rscore_all[li][r] = hl[r] * col_rms[r >> 7];
+                                perm_all[li][r] = r;
+                            }
+                        } else {
+                            for (int r = 0; r < I; ++r) {
+                                const uint16_t* srs = (const uint16_t*)((r < okh) ? (od_s + (size_t)r * row_sb) : (ocd_s + (size_t)(r - okh) * row_sb));
+                                float sd = 0.0f;
+                                for (int b = 0; b < nb128; ++b) { float fd = fp16_to_f32(srs[b]); sd += fd * fd; }
+                                rscore_all[li][r] = hl[r] * std::sqrt(sd / (float)nb128 + 1e-12f);
+                                perm_all[li][r] = r;
+                            }
                         }
                         std::sort(perm_all[li].begin(), perm_all[li].end(), [&](int a, int b){ return rscore_all[li][a] > rscore_all[li][b]; });
                     }
@@ -587,7 +603,7 @@
                     std::memcpy(ns + cp.mat->off_s, os + cp.old_s, cp.sb);
                 }
                 // Pack 3.125/3.25-bit DP4A OLS Attention W_q + W_o BEFORE old GPU slabs are released (cached on disk for 0.5s reloads!)
-                std::vector<uint8_t> attn_s3_host;
+                ByteSlab attn_s3_host;
                 if (attn_qo_s3) {
                     auto t_a3 = std::chrono::steady_clock::now();
                     gpu_s3_wq.assign(C.num_hidden_layers, S2Matrix{});
@@ -608,7 +624,7 @@
                         gpu_s3_wo[li] = {cur_a3, cur_a3 + qb, old_wo[li].M, old_wo[li].K, 0};
                         cur_a3 += bo;
                     }
-                    attn_s3_host.assign(std::max<uint64_t>(256ULL, cur_a3), 0);
+                    attn_s3_host.resize(std::max<uint64_t>(256ULL, cur_a3));
                     struct A3Hdr { uint64_t magic, tot; };
                     const uint64_t A3_MAGIC = 0x33414F524F434849ULL;
                     std::string a3_cache;
@@ -628,32 +644,61 @@
                         }
                     }
                     if (!a3_hit) {
-                        pool.run([&](int tid, int nt) {
-                            std::vector<float> frow(std::max(H, aout_dim));
-                            for (int li = tid; li < C.num_hidden_layers; li += nt) {
-                                auto pack_mat = [&](const S4Matrix& srcm, const S2Matrix& dstm) {
-                                    const uint8_t* sp = old_ptr(srcm.slab_id);
-                                    const uint8_t* sq = sp + srcm.off_q;
-                                    const uint8_t* ss = sp + srcm.off_s;
-                                    size_t rqb = (size_t)(srcm.K / 2);
-                                    size_t rsb = s4_row_s16_stride(srcm.K) * 2ULL;
-                                    uint32_t* dq = (uint32_t*)(attn_s3_host.data() + dstm.off_q);
-                                    uint32_t* ds = (uint32_t*)(attn_s3_host.data() + dstm.off_sz);
-                                    size_t w32 = (size_t)(srcm.K >> 7) * 12ULL;
-                                    size_t szw = (size_t)(srcm.K >> a3_sh);
-                                    for (int r = 0; r < srcm.M; ++r) {
-                                        dequant_s4_row_f32((const uint32_t*)(sq + (size_t)r * rqb),
-                                                           (const uint16_t*)(ss + (size_t)r * rsb), srcm.K, frow.data());
-                                        if (attn_qo_s3_g256)
-                                            pack_gpu_s3_f32_ols_g256(frow.data(), srcm.K, dq + (size_t)r * w32, ds + (size_t)r * szw, true);
-                                        else
-                                            pack_gpu_s3_f32_ols(frow.data(), srcm.K, dq + (size_t)r * w32, ds + (size_t)r * szw, true);
+                        bool mlp_all_cpu = true;
+                        for (int li = 0; li < C.num_hidden_layers; ++li) {
+                            if (old_g[li].slab_id >= 0 || old_u[li].slab_id >= 0 || old_d[li].slab_id >= 0) { mlp_all_cpu = false; break; }
+                        }
+                        const int A3_CHUNK = 16;
+                        for (int li_b = 0; li_b < C.num_hidden_layers; li_b += A3_CHUNK) {
+                            int li_e = std::min(C.num_hidden_layers, li_b + A3_CHUNK);
+                            pool.run([&](int tid, int nt) {
+                                std::vector<float> frow(std::max(H, aout_dim));
+                                for (int li = li_b + tid; li < li_e; li += nt) {
+                                    auto pack_mat = [&](const S4Matrix& srcm, const S2Matrix& dstm) {
+                                        const uint8_t* sp = old_ptr(srcm.slab_id);
+                                        const uint8_t* sq = sp + srcm.off_q;
+                                        const uint8_t* ss = sp + srcm.off_s;
+                                        size_t rqb = (size_t)(srcm.K / 2);
+                                        size_t rsb = s4_row_s16_stride(srcm.K) * 2ULL;
+                                        uint32_t* dq = (uint32_t*)(attn_s3_host.data() + dstm.off_q);
+                                        uint32_t* ds = (uint32_t*)(attn_s3_host.data() + dstm.off_sz);
+                                        size_t w32 = (size_t)(srcm.K >> 7) * 12ULL;
+                                        size_t szw = (size_t)(srcm.K >> a3_sh);
+                                        for (int r = 0; r < srcm.M; ++r) {
+                                            dequant_s4_row_f32((const uint32_t*)(sq + (size_t)r * rqb),
+                                                               (const uint16_t*)(ss + (size_t)r * rsb), srcm.K, frow.data());
+                                            if (attn_qo_s3_g256)
+                                                pack_gpu_s3_f32_ols_g256(frow.data(), srcm.K, dq + (size_t)r * w32, ds + (size_t)r * szw, true);
+                                            else
+                                                pack_gpu_s3_f32_ols(frow.data(), srcm.K, dq + (size_t)r * w32, ds + (size_t)r * szw, true);
+                                        }
+                                    };
+                                    pack_mat(old_wq[li], gpu_s3_wq[li]);
+                                    pack_mat(old_wo[li], gpu_s3_wo[li]);
+                                }
+                            });
+#ifndef _WIN32
+                            if (mlp_all_cpu) {
+                                // Release consumed old_wq/old_wo pages immediately so peak RAM stays flat on 70B+!
+                                for (int li = li_b; li < li_e; ++li) {
+                                    for (const S4Matrix* sm : { &old_wq[li], &old_wo[li] }) {
+                                        if (sm->slab_id < 0 || sm->slab_id > 3) continue;
+                                        uint8_t* base_p = model.gpu_slab_ptr(sm->slab_id);
+                                        if (!base_p) continue;
+                                        uint64_t qb = ((uint64_t)sm->M * (sm->K / 2) + 15ULL) & ~15ULL;
+                                        uint64_t sb = s4_scale_bytes(sm->M, sm->K);
+                                        uintptr_t p0 = ((uintptr_t)(base_p + sm->off_q) + 4095ULL) & ~4095ULL;
+                                        uintptr_t p1 = ((uintptr_t)(base_p + sm->off_q + qb + sb)) & ~4095ULL;
+                                        if (p1 > p0) madvise((void*)p0, (size_t)(p1 - p0), MADV_DONTNEED);
                                     }
-                                };
-                                pack_mat(old_wq[li], gpu_s3_wq[li]);
-                                pack_mat(old_wo[li], gpu_s3_wo[li]);
+                                }
                             }
-                        });
+#endif
+                        }
+                        if (mlp_all_cpu) {
+                            model.gpu_slab0.clear(); model.gpu_slab1.clear();
+                            model.gpu_slab2.clear(); model.gpu_slab3.clear();
+                        }
                         if (!a3_cache.empty()) {
                             std::string tmp = a3_cache + ".tmp";
                             if (FILE* f = std::fopen(tmp.c_str(), "wb")) {
@@ -668,7 +713,7 @@
                     }
                     b_slab_attn_s3 = make_buf(std::max<uint64_t>(256ULL, cur_a3), S, DL);
                     upload_chunked(b_slab_attn_s3, attn_s3_host.data(), cur_a3);
-                    std::vector<uint8_t>().swap(attn_s3_host);
+                    attn_s3_host.clear();
                     double a3_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_a3).count();
                     printf("[OROCHI ATTN-S3] Packed %.3f-bit(%s) DP4A W_q+W_o (%.2f GiB%s) in %.1f ms (frees ~0.48 GiB for GPU MLP/LM!)\n",
                            attn_qo_s3_g256 ? 3.125 : 3.250, attn_qo_s3_g256 ? "g256" : "g128",
@@ -720,6 +765,40 @@
                         const uint8_t* ocu_s = model.cpu_slab.data() + old_cu[li].off_s;
                         const uint8_t* ocd_q = model.cpu_slab.data() + old_cd[li].off_q;
                         const uint8_t* ocd_s = model.cpu_slab.data() + old_cd[li].off_s;
+
+                        // If gguf_jit loaded this dense model in 100%-GPU [H, I] layout (okh == I),
+                        // transpose old_d[li] cleanly from [H, I] -> [I, H] before Dual-Brain / 3-bit S3 packing!
+                        std::vector<uint8_t> dT_q_buf, dT_s_buf;
+                        if (old_d[li].M == H && old_d[li].K == I) {
+                            dT_q_buf.resize((size_t)I * row_qb);
+                            dT_s_buf.resize((size_t)I * row_sb);
+                            size_t hi_qb = (size_t)(I / 2);
+                            size_t hi_sb = s4_row_s16_stride(I) * 2ULL;
+                            int nb_i128 = I >> 7;
+                            std::vector<float> htile((size_t)128 * (size_t)H);
+                            for (int ib = 0; ib < nb_i128; ++ib) {
+                                for (int h = 0; h < H; ++h) {
+                                    const uint32_t* srq = (const uint32_t*)(od_q + (size_t)h * hi_qb) + (size_t)ib * 16ULL;
+                                    const uint16_t* srs = (const uint16_t*)(od_s + (size_t)h * hi_sb);
+                                    float sc = fp16_to_f32(srs[ib]);
+                                    for (int u = 0; u < 16; ++u) {
+                                        uint32_t w = srq[u];
+                                        for (int k = 0; k < 8; ++k)
+                                            htile[(size_t)(u * 8 + k) * (size_t)H + (size_t)h] = (float)((int)((w >> SH[k]) & 0xFu) - 8) * sc;
+                                    }
+                                }
+                                for (int li_r = 0; li_r < 128; ++li_r) {
+                                    int r_out = ib * 128 + li_r;
+                                    const float* rrow = htile.data() + (size_t)li_r * (size_t)H;
+                                    uint32_t* rq_o = (uint32_t*)(dT_q_buf.data() + (size_t)r_out * row_qb);
+                                    uint16_t* rs_o = (uint16_t*)(dT_s_buf.data() + (size_t)r_out * row_sb);
+                                    for (int g = 0; g < nb128; ++g)
+                                        quant128_s4_magic(rrow + (g << 7), rq_o + (g << 4), rs_o + g);
+                                }
+                            }
+                            od_q = dT_q_buf.data();
+                            od_s = dT_s_buf.data();
+                        }
 
                         uint8_t* ng_q  = new_ptr(L.wgate.slab_id) + L.wgate.off_q;
                         uint8_t* ng_s  = new_ptr(L.wgate.slab_id) + L.wgate.off_s;
@@ -1448,10 +1527,16 @@
                 b_s2_gate_b     = make_buf((size_t)MAX_SPEC_B * max_s2_kh * 4, S, DL);
                 b_s2_up_b       = make_buf((size_t)MAX_SPEC_B * max_s2_kh * 4, S, DL);
                 b_s2_h_b        = make_buf((size_t)MAX_SPEC_B * max_s2_kh * 4, S, DL);
+                const unsigned char* ggemm_spv = gpu_s2_use_s3_g ? gemm_s3_batch_spv : gemm_s2_batch_spv;
+                unsigned int         ggemm_len = gpu_s2_use_s3_g ? gemm_s3_batch_spv_len : gemm_s2_batch_spv_len;
+                const unsigned char* ugemm_spv = gpu_s2_use_s3_u ? gemm_s3_batch_spv : gemm_s2_batch_spv;
+                unsigned int         ugemm_len = gpu_s2_use_s3_u ? gemm_s3_batch_spv_len : gemm_s2_batch_spv_len;
+                const unsigned char* dgemm_spv = gpu_s2_use_s3_d ? gemm_s3_batch_spv : gemm_s2_batch_spv;
+                unsigned int         dgemm_len = gpu_s2_use_s3_d ? gemm_s3_batch_spv_len : gemm_s2_batch_spv_len;
                 for (int s = 0; s < MAX_S2_SLABS; ++s) {
-                    p_s2_g_gemm[s] = make_pipe_mem(gemm_s2_batch_spv, gemm_s2_batch_spv_len, {b_slab_s2[s], b_slab_s2[s], s2_xn_b,     b_s2_gate_b}, 36);
-                    p_s2_u_gemm[s] = make_pipe_mem(gemm_s2_batch_spv, gemm_s2_batch_spv_len, {b_slab_s2[s], b_slab_s2[s], s2_xn_b,     b_s2_up_b},   36);
-                    p_s2_d_gemm[s] = make_pipe_mem(gemm_s2_batch_spv, gemm_s2_batch_spv_len, {b_slab_s2[s], b_slab_s2[s], b_s2_h_b,    b_sub_b},     36);
+                    p_s2_g_gemm[s] = make_pipe_mem(ggemm_spv, ggemm_len, {b_slab_s2[s], b_slab_s2[s], s2_xn_b,     b_s2_gate_b}, 36);
+                    p_s2_u_gemm[s] = make_pipe_mem(ugemm_spv, ugemm_len, {b_slab_s2[s], b_slab_s2[s], s2_xn_b,     b_s2_up_b},   36);
+                    p_s2_d_gemm[s] = make_pipe_mem(dgemm_spv, dgemm_len, {b_slab_s2[s], b_slab_s2[s], b_s2_h_b,    b_sub_b},     36);
                 }
                 p_swiglu_s2_b   = make_pipe_mem(vec_ops_spv,       vec_ops_spv_len,       {b_s2_gate_b, b_s2_up_b, b_s2_h_b},               16);
                 p_fwht128_s2_hb = make_pipe_mem(fwht128_vec_spv,   fwht128_vec_spv_len,   {b_s2_h_b,    b_s2_h_b,  b_s2_inv_s},             16);
@@ -1460,10 +1545,12 @@
                     b_aout_rot_b = make_buf((size_t)batch_cap_b * (size_t)aout_dim * 4ULL, S, DL);
                     VkBuf& q_in = use_q8_dp4a ? b_qx_xn   : b_xn_rot;
                     VkBuf& o_in = use_q8_dp4a ? b_qx_aout : b_aout_rot;
-                    p_s3_q  = make_pipe_mem(s3_spv,  s3_len,  {b_slab_attn_s3, b_slab_attn_s3, q_in,         b_q},     32);
-                    p_s3_o  = make_pipe_mem(s3_spv,  s3_len,  {b_slab_attn_s3, b_slab_attn_s3, o_in,         b_sub},   32);
-                    p_s3_qb = make_pipe_mem(s3b_spv, s3b_len, {b_slab_attn_s3, b_slab_attn_s3, b_xn_rot_b,   b_q_b},   32);
-                    p_s3_ob = make_pipe_mem(s3b_spv, s3b_len, {b_slab_attn_s3, b_slab_attn_s3, b_aout_rot_b, b_sub_b}, 32);
+                    p_s3_q      = make_pipe_mem(s3_spv,            s3_len,                {b_slab_attn_s3, b_slab_attn_s3, q_in,         b_q},     32);
+                    p_s3_o      = make_pipe_mem(s3_spv,            s3_len,                {b_slab_attn_s3, b_slab_attn_s3, o_in,         b_sub},   32);
+                    p_s3_qb     = make_pipe_mem(s3b_spv,           s3b_len,               {b_slab_attn_s3, b_slab_attn_s3, b_xn_rot_b,   b_q_b},   32);
+                    p_s3_ob     = make_pipe_mem(s3b_spv,           s3b_len,               {b_slab_attn_s3, b_slab_attn_s3, b_aout_rot_b, b_sub_b}, 32);
+                    p_s3_q_gemm = make_pipe_mem(gemm_s3_batch_spv, gemm_s3_batch_spv_len, {b_slab_attn_s3, b_slab_attn_s3, b_xn_rot_b,   b_q_b},   36);
+                    p_s3_o_gemm = make_pipe_mem(gemm_s3_batch_spv, gemm_s3_batch_spv_len, {b_slab_attn_s3, b_slab_attn_s3, b_aout_rot_b, b_sub_b}, 36);
                     p_fwht128_aout  = make_pipe_mem(fwht128_vec_spv, fwht128_vec_spv_len, {b_aout,   b_aout_rot,   b_s2_inv_s}, 16);
                     p_fwht128_aoutb = make_pipe_mem(fwht128_vec_spv, fwht128_vec_spv_len, {b_aout_b, b_aout_rot_b, b_s2_inv_s}, 16);
                 }
