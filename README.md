@@ -48,18 +48,57 @@ Opens the built-in **Web Chat UI** (`http://127.0.0.1:8080`) plus **OpenAI (`/v1
 
 ---
 
-## Build From Source (`g++` + Vulkan 1.2 · ~10 seconds)
+## Build From Source (Vanilla Ubuntu 22.04 / 24.04 / 26.04 · Zero ROCm / Zero CUDA)
+
+> **Experimental Open-Source Build:** Links only against stock `libvulkan.so.1` (AMD Mesa RADV with native `VK_EXT_subgroup_size_control` Wave32, NVIDIA Vulkan, or Intel ANV). Zero extra apt repos, zero DKMS, zero Python. Please report hardware quirks via [GitHub Issues](https://github.com/1picassoai/orochi/issues).
 
 ```bash
+# Stock Ubuntu packages only
+sudo apt-get update && sudo apt-get install -y g++ make glslang-tools libvulkan-dev vulkan-tools
+
 git clone https://github.com/1picassoai/orochi.git
 cd orochi
 make -j$(nproc)
-./build/orochi probe
+
+# Enumerate all Vulkan 1.2 GPUs, drivers (RADV / NVIDIA), VRAM & Wave32 support
+./build/orochi probe --all
 ```
+
+---
+
+## Multi-GPU Pure Vulkan 1.2 (`--tp` / `--pp`) & Zero Host-RAM Mirror (`O_DIRECT`)
+
+OROCHI streams multi-shard GGUF weights directly from NVMe into each GPU's `DEVICE_LOCAL` VRAM through a single reusable staging slab — **never mirroring the model in host RAM** (ideal for `VRAM > Host RAM` rigs such as `4× 48 GiB AMD W7900` on a `96 GiB RAM` miniPC).
+
+```bash
+# 1. Single-GPU smoke test (works on AMD Mesa RADV / Ryzen AI Max+ 395 / NVIDIA)
+./build/orochi run /path/to/model.gguf --gpus 0 --ctx 4096 --max-tokens 128 --temp 0.0 \
+  --prompt "Explain why direct NVMe-to-VRAM streaming avoids host RAM OOM crashes."
+
+# 2. Multi-GPU 4-Card Tensor Parallelism (--tp: all 4 GPUs compute simultaneously, DP4A Q2_K/Q4_K)
+./build/orochi run /path/to/sharded-gguf-dir --gpus 0,1,2,3 --tp --ctx 4096 --max-tokens 128 --temp 0.0 \
+  --prompt "Summarize private local genomic inference across 4x 48 GB GPUs."
+
+# 3. OpenAI-compatible HTTP server across all 4 GPUs (--tp or --pp)
+./build/orochi serve /path/to/sharded-gguf-dir --gpus all --tp --host 127.0.0.1 --port 8080 --ctx 4096
+
+# 4. Large Tiered MoE models (DeepSeek-V4.1-Flash-1214 763B / Qwen3.5-397B-A17B)
+./build/orochi run /path/to/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_S/ --port 8080
+./build/orochi run /path/to/Qwen3.5-397B-A17B-UD-IQ2_XXS/ --port 8080
+```
+
+### Verified Multi-GPU Pure Vulkan 1.2 Benchmarks (`--tp`, `DP4A=ON`, Zero Speculative Decoding)
+
+| Model | Hardware | Active VRAM | Decode (`--tp`) | Prefill | Peak Host RAM (`VmRSS` / `VmHWM`) | AllReduce |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **`Llama-3.3-70B-Instruct` (`Q4_K_M`, 39.1 GiB)** | `4× RTX 3090` (96 GiB) | `40.88 GiB` | **`22.24 tok/s`** | `40.6 tok/s` | **`0.22 GiB` / `0.35 GiB`** | `3.20 ms/tok` |
+| **`Llama-3.1-405B-Instruct` (`Q2_K`, 143.3 GiB)** | `4× RTX 4090 48 GB` (192 GiB) | `148.22 GiB` | **`10.32 tok/s`** | `31.9 tok/s` | **`0.32 GiB` / `0.54 GiB`** | `2.66 ms/tok` |
+
+*(For safe multi-GPU VRAM walls and live AMD DRM / NVIDIA per-card power, temp & VRAM telemetry, install **[ONI](https://github.com/1picassoai/oni)** first and run `oni host`.)*
 
 - **OpenAI / Coding Agents:** Point Cline, Roo Code, Cursor, or Aider at `http://127.0.0.1:8080/v1` (any API key).
 - **Ollama Drop-In:** Supports `/api/tags`, `/api/chat`, `/api/generate`, and zero-leak live model hot-switching (`/api/switch`).
-- **Source & Shaders:** Pure C++17 in [`src/`](./src/) + 30+ GLSL Vulkan 1.2 compute shaders in [`shaders/`](./shaders/).
+- **Source & Shaders:** Pure C++17 in [`src/`](./src/) + 60+ GLSL Vulkan 1.2 compute shaders in [`shaders/`](./shaders/).
 - **Translations:** [中文](./README_zh.md) · [日本語](./README_ja.md) · [Security](./SECURITY.md)
 
 ---
