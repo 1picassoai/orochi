@@ -1,0 +1,67 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+// dsv41_elem.comp — Pure Vulkan 1.2 on-GPU SwiGLU-Clamp, Copy, RMSNorm, and Parallel Multi-Expert Reduce!
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { float w_f32[]; };
+layout(std430, set = 0, binding = 1) buffer XBuf { float x_buf[]; };
+layout(std430, set = 0, binding = 2) buffer YBuf { float y_buf[]; };
+
+layout(push_constant) uniform PC {
+    uint src0_off; // Y offset (or W offset for rmsnorm, or count for reduce!)
+    uint src1_off; // Y offset (up for swiglu, y_in for rmsnorm, stride H for reduce!)
+    uint dst_off;  // X offset (or Y offset for zero/reduce)
+    uint N;
+    uint op;       // 0 = swiglu_clamp(Y[src0], Y[src1]) -> X[dst]
+                   // 1 = copy Y[src0] -> X[dst]
+                   // 2 = zero Y[dst]
+                   // 3 = rmsnorm(Y[src1], W[src0]) -> X[dst]
+                   // 4 = reduce_sum: Y[dst + i] = sum_{k=0..src0-1} Y[dst + k*src1 + i]
+    float param;
+    float pad;
+} pc;
+
+shared float s_sum[8];
+
+void main() {
+    if (pc.op == 3u) {
+        uint tid = gl_LocalInvocationID.x;
+        float ss = 0.0;
+        for (uint i = tid; i < pc.N; i += 256u) {
+            float v = y_buf[pc.src1_off + i];
+            ss += v * v;
+        }
+        float wsum = subgroupAdd(ss);
+        if ((tid & 31u) == 0u) s_sum[tid >> 5] = wsum;
+        barrier();
+        if (tid < 8u) {
+            float t = s_sum[tid];
+            float tot = subgroupAdd(t);
+            if (tid == 0u) s_sum[0] = inversesqrt(tot / float(pc.N) + pc.param);
+        }
+        barrier();
+        float inv = s_sum[0];
+        for (uint i = tid; i < pc.N; i += 256u) {
+            x_buf[pc.dst_off + i] = y_buf[pc.src1_off + i] * inv * w_f32[pc.src0_off + i];
+        }
+        return;
+    }
+
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.N) return;
+    if (pc.op == 0u) {
+        float g = min(y_buf[pc.src0_off + i], pc.param);
+        float u = clamp(y_buf[pc.src1_off + i], -pc.param, pc.param);
+        x_buf[pc.dst_off + i] = (g / (1.0 + exp(-g))) * u;
+    } else if (pc.op == 1u) {
+        x_buf[pc.dst_off + i] = y_buf[pc.src0_off + i];
+    } else if (pc.op == 4u) {
+        float acc = y_buf[pc.dst_off + i];
+        for (uint k = 1u; k < pc.src0_off; ++k) {
+            acc += y_buf[pc.dst_off + k * pc.src1_off + i];
+        }
+        y_buf[pc.dst_off + i] = acc;
+    } else {
+        y_buf[pc.dst_off + i] = 0.0;
+    }
+}

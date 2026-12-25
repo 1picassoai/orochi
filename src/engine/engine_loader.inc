@@ -1414,8 +1414,8 @@
 
             const unsigned char* sp_spv = has_dp4a ? gemm_s4_spec8_spv    : gemm_s4_batch_spv;
             unsigned int         sp_len = has_dp4a ? gemm_s4_spec8_spv_len : gemm_s4_batch_spv_len;
-            const unsigned char* tl_spv = has_dp4a ? gemm_s4_dp4a_spv     : gemm_s4_tiled_spv;
-            unsigned int         tl_len = has_dp4a ? gemm_s4_dp4a_spv_len : gemm_s4_tiled_spv_len;
+            const unsigned char* tl_spv = has_coopmat ? gemm_s4_coopmat_spv : (has_dp4a ? gemm_s4_dp4a_spv : gemm_s4_tiled_spv);
+            unsigned int         tl_len = has_coopmat ? gemm_s4_coopmat_spv_len : (has_dp4a ? gemm_s4_dp4a_spv_len : gemm_s4_tiled_spv_len);
             for (int s = 0; s < 4; ++s) {
                 p_bl_q[s]   = make_pipe_mem(gemm_s4_batch_spv, gemm_s4_batch_spv_len, {slabs4[s], slabs4[s], b_xn_b,   b_q_b},    32);
                 p_bl_k[s]   = make_pipe_mem(gemm_s4_batch_spv, gemm_s4_batch_spv_len, {slabs4[s], slabs4[s], b_xn_b,   b_k_b},    32);

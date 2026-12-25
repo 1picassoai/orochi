@@ -837,11 +837,11 @@
         }
 
         if (!s2_cache_hit) {
-        std::vector<uint8_t> gpu_s2_host[MAX_S2_SLABS];
-        for (int s = 0; s < MAX_S2_SLABS; ++s) gpu_s2_host[s].assign(std::max<uint64_t>(256ULL, cur_s2[s]), 0);
+        ByteSlab gpu_s2_host[MAX_S2_SLABS];
+        for (int s = 0; s < MAX_S2_SLABS; ++s) gpu_s2_host[s].resize(std::max<uint64_t>(256ULL, cur_s2[s]));
         if (cur_cg > 0) {
-            cold_s2_g.assign(cur_cg, 0);
-            cold_s2_ud.assign(cur_cud, 0);
+            cold_s2_g.resize(cur_cg);
+            cold_s2_ud.resize(cur_cud);
 #ifdef MADV_HUGEPAGE
             madvise(cold_s2_g.data(),  cold_s2_g.size(),  MADV_HUGEPAGE);
             madvise(cold_s2_ud.data(), cold_s2_ud.size(), MADV_HUGEPAGE);
@@ -851,10 +851,13 @@
         s2_build_xq512_perm(perm128);
         const size_t nstr = cold_neuron_stride;
         const size_t o_gs = cold_off_gs, o_uq = cold_off_uq, o_us = cold_off_us, o_dq = cold_off_dq, o_ds = cold_off_ds;
+        const int S2_CHUNK = 8;
+        for (int li_b = 0; li_b < Lc; li_b += S2_CHUNK) {
+        int li_e = std::min(Lc, li_b + S2_CHUNK);
         pool.run([&](int tid, int nt) {
             static constexpr int SH[8] = {0, 16, 4, 20, 8, 24, 12, 28};
             std::vector<float> frow(H), dtile;
-            for (int li = tid; li < Lc; li += nt) {
+            for (int li = li_b + tid; li < li_e; li += nt) {
                 int lkh4 = model.layers[li].gpu_hot_experts;
                 int lkc  = I - lkh4;
                 int kh2  = gpu_s2_k[li];
@@ -974,6 +977,16 @@
                 }
             }
         });
+#ifndef _WIN32
+        if (!cpu_s2_up_s4 && model.cpu_slab.data()) {
+            uint64_t off0 = dual_cold_layer_off[li_b];
+            uint64_t off1 = (li_e < Lc) ? dual_cold_layer_off[li_e] : model.cpu_slab.size();
+            uintptr_t p0 = ((uintptr_t)(model.cpu_slab.data() + off0) + 4095ULL) & ~4095ULL;
+            uintptr_t p1 = ((uintptr_t)(model.cpu_slab.data() + off1)) & ~4095ULL;
+            if (p1 > p0) madvise((void*)p0, (size_t)(p1 - p0), MADV_DONTNEED);
+        }
+#endif
+        }
         if (!s2_cache_path.empty()) {
             std::string tmp = s2_cache_path + ".tmp";
             if (FILE* f = std::fopen(tmp.c_str(), "wb")) {
@@ -997,7 +1010,7 @@
             uint64_t sz = std::max<uint64_t>(256ULL, cur_s2[s]);
             b_slab_s2[s] = make_buf(sz, S, DL);
             if (cur_s2[s] > 0) upload_chunked(b_slab_s2[s], gpu_s2_host[s].data(), cur_s2[s]);
-            std::vector<uint8_t>().swap(gpu_s2_host[s]);
+            gpu_s2_host[s].clear();
         }
         }
         gpu_s2_active = true;

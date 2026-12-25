@@ -1,5 +1,6 @@
 #version 450
 #extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
 
 // OROCHI Batched Causal 4-bit S4 Flash-Attention Prefill (Pure Vulkan 1.2, 0% CUDA!)
 // Replaces B sequential single-token attention passes + buffer copies with 2 fused dispatches:
@@ -49,7 +50,7 @@ shared uint  s_knib[512];
 shared uint  s_vnib[512];
 shared float s_ksc[16];
 shared float s_vsc[16];
-shared float s_red[8];
+shared float s_red[32];
 shared uint  s_tile_k[576]; // 8 tokens * up to 72 uint32 (D=512)
 shared uint  s_tile_v[576];
 
@@ -58,9 +59,40 @@ float wg_sum_d(float v) {
     if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
     barrier();
     float tot = 0.0;
-    for (uint i = 0u; i < 8u; ++i) tot += s_red[i];
+    for (uint i = 0u; i < gl_NumSubgroups; ++i) tot += s_red[i];
     barrier();
     return tot;
+}
+
+float subgroupAdd32(float v) {
+    if (gl_SubgroupSize == 32u) return subgroupAdd(v);
+    v += subgroupShuffleXor(v, 16u);
+    v += subgroupShuffleXor(v,  8u);
+    v += subgroupShuffleXor(v,  4u);
+    v += subgroupShuffleXor(v,  2u);
+    v += subgroupShuffleXor(v,  1u);
+    return v;
+}
+
+float subgroupMax32(float v) {
+    if (gl_SubgroupSize == 32u) return subgroupMax(v);
+    v = max(v, subgroupShuffleXor(v, 16u));
+    v = max(v, subgroupShuffleXor(v,  8u));
+    v = max(v, subgroupShuffleXor(v,  4u));
+    v = max(v, subgroupShuffleXor(v,  2u));
+    v = max(v, subgroupShuffleXor(v,  1u));
+    return v;
+}
+
+float fwht32_sg(float v) {
+    uint lane = gl_SubgroupInvocationID;
+    float o;
+    o = subgroupShuffleXor(v,  1u); v = ((lane &  1u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v,  2u); v = ((lane &  2u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v,  4u); v = ((lane &  4u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v,  8u); v = ((lane &  8u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v, 16u); v = ((lane & 16u) == 0u) ? (v + o) : (o - v);
+    return v * 0.17677669529663688;
 }
 
 void main() {
@@ -121,47 +153,81 @@ void main() {
         uint half_r = pc.rot_dim >> 1u;
         uint half_d = D >> 1u;
         uint qrot_base = b * (pc.n_q * D) + h * D;
-        for (uint pass = 0u; pass < 2u; ++pass) {
+        uint n_passes = (D > 256u) ? 2u : 1u;
+        float rope_v[2];
+        for (uint pass = 0u; pass < n_passes; ++pass) {
             uint e = tid + pass * 256u;
-            if (e >= D) break;
-            float out_v = s_buf[e];
-            if (rope_prop) {
-                if (e < half_r) {
-                    float inv_f = pow(pc.rope_theta, -float(2u * e) / float(D));
-                    float ang = float(pos) * inv_f;
-                    out_v = s_buf[e] * cos(ang) - s_buf[e + half_d] * sin(ang);
-                } else if (e >= half_d && e < half_d + half_r) {
-                    uint j = e - half_d;
-                    float inv_f = pow(pc.rope_theta, -float(2u * j) / float(D));
-                    float ang = float(pos) * inv_f;
-                    out_v = s_buf[e] * cos(ang) + s_buf[j] * sin(ang);
-                }
-            } else {
-                if (e < half_r) {
-                    float inv_f = pow(pc.rope_theta, -float(2u * e) / float(pc.rot_dim));
-                    float ang = float(pos) * inv_f;
-                    out_v = s_buf[e] * cos(ang) - s_buf[e + half_r] * sin(ang);
-                } else if (e < pc.rot_dim) {
-                    uint j = e - half_r;
-                    float inv_f = pow(pc.rope_theta, -float(2u * j) / float(pc.rot_dim));
-                    float ang = float(pos) * inv_f;
-                    out_v = s_buf[e] * cos(ang) + s_buf[e - half_r] * sin(ang);
+            float out_v = 0.0;
+            if (e < D) {
+                out_v = s_buf[e];
+                if (rope_prop) {
+                    if (e < half_r) {
+                        float inv_f = pow(pc.rope_theta, -float(2u * e) / float(D));
+                        float ang = float(pos) * inv_f;
+                        out_v = s_buf[e] * cos(ang) - s_buf[e + half_d] * sin(ang);
+                    } else if (e >= half_d && e < half_d + half_r) {
+                        uint j = e - half_d;
+                        float inv_f = pow(pc.rope_theta, -float(2u * j) / float(D));
+                        float ang = float(pos) * inv_f;
+                        out_v = s_buf[e] * cos(ang) + s_buf[j] * sin(ang);
+                    }
+                } else {
+                    if (e < half_r) {
+                        float inv_f = pow(pc.rope_theta, -float(2u * e) / float(pc.rot_dim));
+                        float ang = float(pos) * inv_f;
+                        out_v = s_buf[e] * cos(ang) - s_buf[e + half_r] * sin(ang);
+                    } else if (e < pc.rot_dim) {
+                        uint j = e - half_r;
+                        float inv_f = pow(pc.rope_theta, -float(2u * j) / float(pc.rot_dim));
+                        float ang = float(pos) * inv_f;
+                        out_v = s_buf[e] * cos(ang) + s_buf[e - half_r] * sin(ang);
+                    }
                 }
             }
-            if (is_q) {
-                q_rot[qrot_base + e] = out_v;
-            } else {
-                float vv = s_vbuf[e];
-                float kamax = subgroupMax(abs(out_v));
-                float vamax = subgroupMax(abs(vv));
-                float ksc = max(1e-8, kamax / 7.0);
-                float vsc = max(1e-8, vamax / 7.0);
-                s_knib[e] = uint(clamp(int(round(out_v / ksc)), -8, 7) + 8);
-                s_vnib[e] = uint(clamp(int(round(vv    / vsc)), -8, 7) + 8);
-                if (gl_SubgroupInvocationID == 0u) {
-                    uint sg_idx = pass * 8u + gl_SubgroupID;
-                    s_ksc[sg_idx] = ksc;
-                    s_vsc[sg_idx] = vsc;
+            rope_v[pass] = out_v;
+        }
+        barrier();
+        for (uint pass = 0u; pass < n_passes; ++pass) {
+            uint e = tid + pass * 256u;
+            if (e < D) s_buf[e] = rope_v[pass];
+        }
+        barrier();
+        for (uint pass = 0u; pass < n_passes; ++pass) {
+            uint e = tid + pass * 256u;
+            if (e < D) s_buf[e] = fwht32_sg(s_buf[e]);
+            barrier();
+            float v32 = 0.0;
+            if (e < D) {
+                float a = s_buf[e];
+                float b2 = s_buf[e ^ 32u];
+                v32 = (((e & 32u) == 0u) ? (a + b2) : (b2 - a)) * 0.7071067811865475;
+            }
+            barrier();
+            if (e < D) s_buf[e] = v32;
+            barrier();
+            float rot_v = v32;
+            if (e < D && D >= 128u) {
+                float a = s_buf[e];
+                float b2 = s_buf[e ^ 64u];
+                rot_v = (((e & 64u) == 0u) ? (a + b2) : (b2 - a)) * 0.7071067811865475;
+            }
+            barrier();
+            if (e < D) {
+                if (is_q) {
+                    q_rot[qrot_base + e] = rot_v;
+                } else {
+                    float vv = s_vbuf[e];
+                    float kamax = subgroupMax32(abs(rot_v));
+                    float vamax = subgroupMax32(abs(vv));
+                    float ksc = max(1e-8, kamax / 7.0);
+                    float vsc = max(1e-8, vamax / 7.0);
+                    s_knib[e] = uint(clamp(int(round(rot_v / ksc)), -8, 7) + 8);
+                    s_vnib[e] = uint(clamp(int(round(vv    / vsc)), -8, 7) + 8);
+                    if ((tid & 31u) == 0u) {
+                        uint sg_idx = pass * 8u + (tid >> 5u);
+                        s_ksc[sg_idx] = ksc;
+                        s_vsc[sg_idx] = vsc;
+                    }
                 }
             }
         }
@@ -192,8 +258,8 @@ void main() {
     uint b_chunk = gl_WorkGroupID.y;
     uint G       = pc.n_q / pc.n_kv;
     uint kvh     = qh / G;
-    uint warp    = gl_SubgroupID;          // 0..7 -> token offset within b_chunk
-    uint lane    = gl_SubgroupInvocationID; // 0..31
+    uint warp    = tid >> 5u;              // 0..7 -> token offset within b_chunk
+    uint lane    = tid & 31u;              // 0..31
     uint b       = b_chunk * 8u + warp;
     bool active_w = (b < pc.B);
     uint pos_b   = pc.pos0 + b;
@@ -291,7 +357,7 @@ void main() {
                     d = fma(float( kw >> 28u        ) - 8.0, qv1[7], d);
                     dotp += d * ksc;
                 }
-                float score = subgroupAdd(dotp) * pc.attn_scale;
+                float score = subgroupAdd32(dotp) * pc.attn_scale;
                 float m_new = max(m_max, score);
                 float alpha = exp(m_max - m_new);
                 float p     = exp(score - m_new);

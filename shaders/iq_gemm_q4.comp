@@ -1,0 +1,89 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+// iq_gemm_q4.comp — True Batched Pure Vulkan 1.2 Aligned Q4_0 GEMM (B tokens per weight read!)
+// Each warp (32 lanes) reads 1 weight row ONCE and computes up to 8 tokens simultaneously (8x weight reuse!).
+// Grid: (ceil(N / 4), ceil(B / 8), 1)
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer YBuf { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off;
+    uint y_off;
+    uint N;
+    uint K;
+    uint B;
+    uint x_stride; // float stride between tokens in XBuf
+    uint y_stride; // float stride between tokens in YBuf
+    uint flags;
+} pc;
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint row  = gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y;
+    uint b0   = gl_WorkGroupID.y * 8u;
+    if (row >= pc.N || b0 >= pc.B) return;
+    uint bt = min(8u, pc.B - b0);
+
+    uint nb = pc.K >> 5;
+    uint r_base = pc.w_off_u32 + row * nb * 5u;
+    uint wi = lane & 3u;
+    uint blk0 = lane >> 2;
+    uint x4_base = (pc.x_off >> 2) + b0 * (pc.x_stride >> 2) + (wi << 1);
+    uint xs4 = pc.x_stride >> 2;
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    float a4 = 0.0, a5 = 0.0, a6 = 0.0, a7 = 0.0;
+
+    for (uint b = blk0; b < nb; b += 8u) {
+        uint bp = r_base + b * 5u;
+        float d = uintBitsToFloat(w_u32[bp]);
+        uint qw = w_u32[bp + 1u + wi];
+        vec4 q0 = vec4(
+            float(int(qw & 15u) - 8),
+            float(int((qw >>  4) & 15u) - 8),
+            float(int((qw >>  8) & 15u) - 8),
+            float(int((qw >> 12) & 15u) - 8)
+        ) * d;
+        vec4 q1 = vec4(
+            float(int((qw >> 16) & 15u) - 8),
+            float(int((qw >> 20) & 15u) - 8),
+            float(int((qw >> 24) & 15u) - 8),
+            float(int((qw >> 28) & 15u) - 8)
+        ) * d;
+
+        uint xb = x4_base + (b << 3);
+        a0 += dot(q0, x4[xb]) + dot(q1, x4[xb + 1u]);
+        if (bt > 1u) { uint x1 = xb + xs4;        a1 += dot(q0, x4[x1]) + dot(q1, x4[x1 + 1u]); }
+        if (bt > 2u) { uint x2 = xb + xs4 * 2u;   a2 += dot(q0, x4[x2]) + dot(q1, x4[x2 + 1u]); }
+        if (bt > 3u) { uint x3 = xb + xs4 * 3u;   a3 += dot(q0, x4[x3]) + dot(q1, x4[x3 + 1u]); }
+        if (bt > 4u) { uint x4i = xb + xs4 * 4u;  a4 += dot(q0, x4[x4i]) + dot(q1, x4[x4i + 1u]); }
+        if (bt > 5u) { uint x5 = xb + xs4 * 5u;   a5 += dot(q0, x4[x5]) + dot(q1, x4[x5 + 1u]); }
+        if (bt > 6u) { uint x6 = xb + xs4 * 6u;   a6 += dot(q0, x4[x6]) + dot(q1, x4[x6 + 1u]); }
+        if (bt > 7u) { uint x7 = xb + xs4 * 7u;   a7 += dot(q0, x4[x7]) + dot(q1, x4[x7 + 1u]); }
+    }
+
+    float v0 = subgroupAdd(a0);
+    float v1 = (bt > 1u) ? subgroupAdd(a1) : 0.0;
+    float v2 = (bt > 2u) ? subgroupAdd(a2) : 0.0;
+    float v3 = (bt > 3u) ? subgroupAdd(a3) : 0.0;
+    float v4 = (bt > 4u) ? subgroupAdd(a4) : 0.0;
+    float v5 = (bt > 5u) ? subgroupAdd(a5) : 0.0;
+    float v6 = (bt > 6u) ? subgroupAdd(a6) : 0.0;
+    float v7 = (bt > 7u) ? subgroupAdd(a7) : 0.0;
+
+    if (lane == 0u) {
+        uint yb = pc.y_off + b0 * pc.y_stride + row;
+        y_out[yb] = v0;
+        if (bt > 1u) y_out[yb + pc.y_stride]      = v1;
+        if (bt > 2u) y_out[yb + pc.y_stride * 2u] = v2;
+        if (bt > 3u) y_out[yb + pc.y_stride * 3u] = v3;
+        if (bt > 4u) y_out[yb + pc.y_stride * 4u] = v4;
+        if (bt > 5u) y_out[yb + pc.y_stride * 5u] = v5;
+        if (bt > 6u) y_out[yb + pc.y_stride * 6u] = v6;
+        if (bt > 7u) y_out[yb + pc.y_stride * 7u] = v7;
+    }
+}

@@ -33,7 +33,7 @@ struct CpuPool {
                 while (!stop.load(std::memory_order_acquire)) {
                     uint64_t cur = epoch.load(std::memory_order_acquire);
                     if (cur == seen) {
-                        for (int k = 0; k < 80000 && epoch.load(std::memory_order_relaxed) == seen; ++k) _mm_pause();
+                        for (int k = 0; k < 3000 && epoch.load(std::memory_order_relaxed) == seen; ++k) _mm_pause();
                         cur = epoch.load(std::memory_order_acquire);
                         if (cur == seen) {
                             std::unique_lock<std::mutex> lk(cv_mu);

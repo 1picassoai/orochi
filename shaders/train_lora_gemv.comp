@@ -1,0 +1,53 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// OROCHI Pure Vulkan 1.2 — Zero-Overhead Single-Token (B=1) LoRA Injection Kernel
+// Mode 0: T[r] = dot(A[r, 0..K-1], X[0..K-1])                (Dispatch: (R, 1, 1) x (256, 1, 1))
+// Mode 1: Y[m] += alpha * dot(B[m, 0..R-1], T[0..R-1])       (Dispatch: ((M+255)/256, 1, 1) x (256, 1, 1))
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) readonly buffer BufX { float X[]; };
+layout(std430, binding = 1) readonly buffer BufW { float W[]; };
+layout(std430, binding = 2) buffer          BufY { float Y[]; };
+
+layout(push_constant) uniform PC {
+    uint  mode;
+    uint  M;       // output dim (R for mode 0, out_dim for mode 1)
+    uint  K;       // inner dim (in_dim for mode 0, R for mode 1)
+    uint  w_off;   // float element offset into W (b_lora_p)
+    uint  x_off;   // float element offset into X
+    uint  y_off;   // float element offset into Y
+    float alpha;
+} pc;
+
+shared float s_red[16];
+
+void main() {
+    if (pc.mode == 0u) {
+        uint row = gl_WorkGroupID.x;
+        uint tid = gl_LocalInvocationID.x;
+        if (row >= pc.M) return;
+        uint wb = pc.w_off + row * pc.K;
+        float acc = 0.0;
+        for (uint k = tid; k < pc.K; k += 256u) {
+            acc = fma(W[wb + k], X[pc.x_off + k], acc);
+        }
+        float sg = subgroupAdd(acc);
+        if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
+        barrier();
+        if (tid == 0u) {
+            float tot = 0.0;
+            for (uint i = 0u; i < gl_NumSubgroups; ++i) tot += s_red[i];
+            Y[pc.y_off + row] = tot * pc.alpha;
+        }
+    } else {
+        uint m = gl_GlobalInvocationID.x;
+        if (m >= pc.M) return;
+        uint wb = pc.w_off + m * pc.K;
+        float acc = 0.0;
+        for (uint r = 0u; r < pc.K; ++r) {
+            acc = fma(W[wb + r], X[pc.x_off + r], acc);
+        }
+        Y[pc.y_off + m] += acc * pc.alpha;
+    }
+}

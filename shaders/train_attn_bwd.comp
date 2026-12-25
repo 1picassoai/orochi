@@ -1,0 +1,268 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+// OROCHI ONI-JIT v4 — Exact Pure-Vulkan 1.2 Causal GQA Flash-Style Attention Backward (0% CUDA, 0% PyTorch)
+// Drives gradients directly through causal multi-head GQA attention into W_q and W_v across all 36 layers!
+//   phase 0: grid=(n_q, B, 1), local_size_x=128 -> exact dQ (incl. inv-FWHT128, inv-RoPE, Q-RMSNorm bwd) + writes P_chunk
+//   phase 1: grid=(n_kv, B, 1), local_size_x=128 -> exact dV from P_chunk & GAOut (zero float atomics, 100% deterministic)
+layout(local_size_x = 128) in;
+
+layout(std430, binding = 0) readonly buffer QPre   { float q_pre[]; };
+layout(std430, binding = 1) readonly buffer QRot   { float q_rot[]; };
+layout(std430, binding = 2) readonly buffer AOut   { float a_out[]; };
+layout(std430, binding = 3) readonly buffer GAOut  { float g_aout[]; };
+layout(std430, binding = 4) readonly buffer Misc   { float misc[]; };
+layout(std430, binding = 5) readonly buffer KCache { uint  k_cache[]; };
+layout(std430, binding = 6) readonly buffer VCache { uint  v_cache[]; };
+layout(std430, binding = 7) buffer          PChunk { float p_chunk[]; };
+layout(std430, binding = 8) writeonly buffer GQ    { float g_q[]; };
+layout(std430, binding = 9) writeonly buffer GV    { float g_v[]; };
+
+layout(push_constant) uniform PC {
+    uint  phase;        // 0 = dQ + PChunk, 1 = dV
+    uint  kv_base_u32;
+    uint  pos0;
+    uint  B;
+    uint  max_slots;
+    uint  n_q;
+    uint  n_kv;
+    uint  head_dim;     // 64 or 128
+    uint  rot_dim;
+    uint  flags;        // b0: qk_norm, b1: 1+w_qk, b2: rope_prop
+    uint  qn_off;
+    uint  win_len;
+    uint  slot0;
+    uint  p_stride_b;   // LORA_TR_B (64)
+    float rms_eps;
+    float rope_theta;
+    float attn_scale;
+} pc;
+
+shared float s_red[8];
+shared float s_red2[8];
+shared float s_buf[128];
+
+float wg_sum(float v) {
+    float sg = subgroupAdd(v);
+    if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
+    barrier();
+    float tot = 0.0;
+    for (uint i = 0u; i < gl_NumSubgroups; ++i) tot += s_red[i];
+    barrier();
+    return tot;
+}
+
+vec2 wg_sum2(float a, float b) {
+    float sa = subgroupAdd(a);
+    float sb = subgroupAdd(b);
+    if (gl_SubgroupInvocationID == 0u) {
+        s_red[gl_SubgroupID] = sa;
+        s_red2[gl_SubgroupID] = sb;
+    }
+    barrier();
+    vec2 tot = vec2(0.0);
+    for (uint i = 0u; i < gl_NumSubgroups; ++i) {
+        tot.x += s_red[i];
+        tot.y += s_red2[i];
+    }
+    barrier();
+    return tot;
+}
+
+float fwht32_sg(float v) {
+    uint lane = gl_SubgroupInvocationID;
+    float o;
+    o = subgroupShuffleXor(v,  1u); v = ((lane &  1u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v,  2u); v = ((lane &  2u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v,  4u); v = ((lane &  4u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v,  8u); v = ((lane &  8u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v, 16u); v = ((lane & 16u) == 0u) ? (v + o) : (o - v);
+    return v * 0.17677669529663688;
+}
+
+float load_s4_elem(uint base_u32, uint d, uint n_nib_w) {
+    uint w_idx = d >> 3u;
+    uint nib   = (k_cache[base_u32 + w_idx] >> ((d & 7u) << 2u)) & 0xFu;
+    uint g_id  = d >> 5u;
+    vec2 sc2   = unpackHalf2x16(k_cache[base_u32 + n_nib_w + (g_id >> 1u)]);
+    float sc   = ((g_id & 1u) != 0u) ? sc2.y : sc2.x;
+    return (float(nib) - 8.0) * sc;
+}
+
+float load_v4_elem(uint base_u32, uint d, uint n_nib_w) {
+    uint w_idx = d >> 3u;
+    uint nib   = (v_cache[base_u32 + w_idx] >> ((d & 7u) << 2u)) & 0xFu;
+    uint g_id  = d >> 5u;
+    vec2 sc2   = unpackHalf2x16(v_cache[base_u32 + n_nib_w + (g_id >> 1u)]);
+    float sc   = ((g_id & 1u) != 0u) ? sc2.y : sc2.x;
+    return (float(nib) - 8.0) * sc;
+}
+
+void main() {
+    uint d = gl_LocalInvocationID.x;
+    uint D = pc.head_dim;
+    uint G = pc.n_q / max(1u, pc.n_kv);
+
+    if (pc.phase == 1u) {
+        // Exact dV: grid=(n_kv, B, 1)
+        uint kvh = gl_WorkGroupID.x;
+        uint tb  = gl_WorkGroupID.y;
+        if (d >= D || tb >= pc.B) return;
+        uint q_dim = pc.n_q * D;
+        uint kv_dim = pc.n_kv * D;
+        float acc = 0.0;
+        uint qh0 = kvh * G;
+        for (uint g = 0u; g < G; ++g) {
+            uint qh = qh0 + g;
+            uint p_head = qh * pc.p_stride_b;
+            for (uint b = tb; b < pc.B; ++b) {
+                float p_val = p_chunk[(p_head + b) * pc.p_stride_b + tb];
+                float ga = g_aout[b * q_dim + qh * D + d];
+                acc = fma(p_val, ga, acc);
+            }
+        }
+        g_v[tb * kv_dim + kvh * D + d] = acc;
+        return;
+    }
+
+    // phase == 0: Exact dQ + PChunk write: grid=(n_q, B, 1)
+    uint qh = gl_WorkGroupID.x;
+    uint b  = gl_WorkGroupID.y;
+    if (b >= pc.B) return;
+
+    uint kvh = qh / G;
+    uint q_dim = pc.n_q * D;
+    uint q_off = b * q_dim + qh * D + d;
+    bool is_act = (d < D);
+
+    float qv = is_act ? q_rot[q_off]  : 0.0;
+    float av = is_act ? a_out[q_off]  : 0.0;
+    float gv = is_act ? g_aout[q_off] : 0.0;
+
+    float D_i = wg_sum(gv * av);
+
+    uint n_nib_w = D >> 3u;
+    uint n_sc_w  = D >> 6u;
+    uint head_stride = n_nib_w + n_sc_w;
+    uint pos_b   = pc.pos0 + b;
+    uint pos_lim = (pc.win_len > 0u) ? pos_b : (pc.slot0 + b);
+    uint t_start = 0u;
+    if (pc.win_len > 0u && pos_b >= pc.win_len) {
+        t_start = pos_b + 1u - pc.win_len;
+    }
+    uint base_h = pc.kv_base_u32 + kvh * pc.max_slots * head_stride;
+
+    // Pass A: Exact causal softmax normalizer (m_max, l_sum)
+    float m_max = -1e30;
+    float l_sum = 0.0;
+    for (uint t = t_start; t <= pos_lim; ++t) {
+        uint slot = (pc.win_len > 0u) ? (t % pc.win_len) : t;
+        uint kv_u32 = base_h + slot * head_stride;
+        float kv = is_act ? load_s4_elem(kv_u32, d, n_nib_w) : 0.0;
+        float sc_t = wg_sum(qv * kv) * pc.attn_scale;
+        if (sc_t > m_max) {
+            l_sum = l_sum * exp(m_max - sc_t) + 1.0;
+            m_max = sc_t;
+        } else {
+            l_sum += exp(sc_t - m_max);
+        }
+    }
+    float inv_l = 1.0 / max(l_sum, 1e-30);
+
+    // Pass B: Exact dQ_rot accumulation + PChunk[qh, b, tb] recording
+    float dq_rot = 0.0;
+    uint p_row = (qh * pc.p_stride_b + b) * pc.p_stride_b;
+    uint chunk_lo = (pc.win_len > 0u) ? pc.pos0 : pc.slot0;
+    for (uint t = t_start; t <= pos_lim; ++t) {
+        uint slot = (pc.win_len > 0u) ? (t % pc.win_len) : t;
+        uint kv_u32 = base_h + slot * head_stride;
+        float kv = is_act ? load_s4_elem(kv_u32, d, n_nib_w) : 0.0;
+        float vv = is_act ? load_v4_elem(kv_u32, d, n_nib_w) : 0.0;
+        vec2 sp = wg_sum2(qv * kv, gv * vv);
+        float sc_t = sp.x * pc.attn_scale;
+        float p_t  = exp(sc_t - m_max) * inv_l;
+        if (d == 0u && t >= chunk_lo && (t - chunk_lo) < pc.B) {
+            p_chunk[p_row + (t - chunk_lo)] = p_t;
+        }
+        float dp_t = sp.y;
+        float ds_t = p_t * (dp_t - D_i) * pc.attn_scale;
+        dq_rot = fma(ds_t, kv, dq_rot);
+    }
+
+    // Exact Inverse FWHT128 (symmetric orthogonal: FWHT128^T == FWHT128)
+    s_buf[d] = is_act ? dq_rot : 0.0;
+    barrier();
+    if (is_act) s_buf[d] = fwht32_sg(s_buf[d]);
+    barrier();
+    float v32 = 0.0;
+    if (is_act) {
+        float a = s_buf[d];
+        float b2 = s_buf[d ^ 32u];
+        v32 = (((d & 32u) == 0u) ? (a + b2) : (b2 - a)) * 0.7071067811865475;
+    }
+    barrier();
+    if (is_act) s_buf[d] = v32;
+    barrier();
+    float dq_rope = v32;
+    if (is_act && D >= 128u) {
+        float a = s_buf[d];
+        float b2 = s_buf[d ^ 64u];
+        dq_rope = (((d & 64u) == 0u) ? (a + b2) : (b2 - a)) * 0.7071067811865475;
+    }
+    barrier();
+    if (is_act) s_buf[d] = dq_rope;
+    barrier();
+
+    // Exact Inverse RoPE (transpose of rotation by +ang -> rotation by -ang)
+    uint half_r = pc.rot_dim >> 1u;
+    uint half_d = D >> 1u;
+    bool rope_prop = ((pc.flags & 4u) != 0u);
+    float dq_norm = is_act ? s_buf[d] : 0.0;
+    if (is_act) {
+        if (rope_prop) {
+            if (d < half_r) {
+                float inv_f = pow(pc.rope_theta, -float(2u * d) / float(D));
+                float ang = float(pos_b) * inv_f;
+                dq_norm = s_buf[d] * cos(ang) + s_buf[d + half_d] * sin(ang);
+            } else if (d >= half_d && d < half_d + half_r) {
+                uint j = d - half_d;
+                float inv_f = pow(pc.rope_theta, -float(2u * j) / float(D));
+                float ang = float(pos_b) * inv_f;
+                dq_norm = s_buf[d] * cos(ang) - s_buf[j] * sin(ang);
+            }
+        } else {
+            if (d < half_r) {
+                float inv_f = pow(pc.rope_theta, -float(2u * d) / float(pc.rot_dim));
+                float ang = float(pos_b) * inv_f;
+                dq_norm = s_buf[d] * cos(ang) + s_buf[d + half_r] * sin(ang);
+            } else if (d < pc.rot_dim) {
+                uint j = d - half_r;
+                float inv_f = pow(pc.rope_theta, -float(2u * j) / float(pc.rot_dim));
+                float ang = float(pos_b) * inv_f;
+                dq_norm = s_buf[d] * cos(ang) - s_buf[d - half_r] * sin(ang);
+            }
+        }
+    }
+
+    // Exact Q-RMSNorm Backward (when flags & 1 != 0)
+    float dq_out = dq_norm;
+    if ((pc.flags & 1u) != 0u) {
+        bool opw = ((pc.flags & 2u) != 0u);
+        float qp = is_act ? q_pre[q_off] : 0.0;
+        float nw = is_act ? misc[pc.qn_off + d] : 0.0;
+        float wt = opw ? (1.0 + nw) : nw;
+        float gw = is_act ? (dq_norm * wt) : 0.0;
+        vec2 qn_red = wg_sum2(qp * qp, gw * qp);
+        float ss = qn_red.x;
+        float gx = qn_red.y;
+        float inv_d = 1.0 / float(D);
+        float inv = inversesqrt(ss * inv_d + pc.rms_eps);
+        float coeff = (gx * inv_d) * inv * inv;
+        dq_out = inv * (gw - qp * coeff);
+    }
+
+    if (is_act) {
+        g_q[q_off] = dq_out;
+    }
+}

@@ -1,0 +1,261 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+// iq_gemm_iq.comp — Universal Pure Vulkan 1.2 Batched MoE Expert GEMM (B tokens per weight read!)
+// Supports all 5 low-bit MoE quants: qt=0 (Q1_0), qt=1 (IQ1_S), qt=2 (IQ1_M), qt=3 (IQ2_XXS), qt=4 (IQ2_XS).
+// Each warp (32 lanes) decodes 1 weight row ONCE and computes up to 8 tokens simultaneously (8x weight & LUT reuse!).
+// Grid: (ceil(N / 4), ceil(B / 8), 1)
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer YBuf { float y_out[]; };
+layout(std430, set = 0, binding = 3) readonly buffer GridBuf { uvec2 grid_u64[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off;
+    uint y_off;
+    uint N;
+    uint K;
+    uint B;
+    uint x_stride; // float stride between tokens in XBuf (multiple of 4)
+    uint y_stride; // float stride between tokens in YBuf
+    uint qt;       // 0=Q1_0, 1=IQ1_S, 2=IQ1_M, 3=IQ2_XXS, 4=IQ2_XS
+} pc;
+
+shared uvec2 s_grid[2832]; // 22.6 KB on-chip SMEM!
+
+uint get_ksign(uint idx) {
+    uvec2 p = s_grid[2816u + (idx >> 3)];
+    uint byte_in = idx & 7u;
+    uint word = (byte_in < 4u) ? p.x : p.y;
+    return (word >> ((byte_in & 3u) * 8u)) & 0xFFu;
+}
+
+void unpack_signed_iq2(uvec2 g, uint signs, float db, out vec4 w0, out vec4 w1) {
+    w0 = vec4(
+        float((g.x >>  0) & 0xFFu) * (((signs &   1u) != 0u) ? -db : db),
+        float((g.x >>  8) & 0xFFu) * (((signs &   2u) != 0u) ? -db : db),
+        float((g.x >> 16) & 0xFFu) * (((signs &   4u) != 0u) ? -db : db),
+        float((g.x >> 24) & 0xFFu) * (((signs &   8u) != 0u) ? -db : db)
+    );
+    w1 = vec4(
+        float((g.y >>  0) & 0xFFu) * (((signs &  16u) != 0u) ? -db : db),
+        float((g.y >>  8) & 0xFFu) * (((signs &  32u) != 0u) ? -db : db),
+        float((g.y >> 16) & 0xFFu) * (((signs &  64u) != 0u) ? -db : db),
+        float((g.y >> 24) & 0xFFu) * (((signs & 128u) != 0u) ? -db : db)
+    );
+}
+
+void main() {
+    uint lid = gl_LocalInvocationID.y * 32u + gl_LocalInvocationID.x;
+    if (pc.qt == 1u || pc.qt == 2u) {
+        for (uint i = lid; i < 2048u; i += 128u) s_grid[i] = grid_u64[i];
+        barrier();
+    } else if (pc.qt == 5u) {
+        for (uint i = lid; i < 1024u; i += 128u) s_grid[i] = grid_u64[2832u + i];
+        barrier();
+    } else if (pc.qt >= 3u) {
+        for (uint i = 2048u + lid; i < 2832u; i += 128u) s_grid[i] = grid_u64[i];
+        barrier();
+    }
+
+    uint lane = gl_LocalInvocationID.x;
+    uint row  = gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y;
+    uint b0   = gl_WorkGroupID.y * 8u;
+    if (row >= pc.N || b0 >= pc.B) return;
+    uint bt = min(8u, pc.B - b0);
+    uint xs4 = pc.x_stride >> 2;
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    float a4 = 0.0, a5 = 0.0, a6 = 0.0, a7 = 0.0;
+
+    if (pc.qt == 0u) {
+        // Q1_0: 5 u32 per 128 weights; 4 lanes/block -> 8 blocks/warp
+        uint nb = pc.K >> 7;
+        uint r_base = pc.w_off_u32 + row * nb * 5u;
+        uint wi = lane & 3u;
+        uint blk0 = lane >> 2;
+        uint x4_off = (pc.x_off >> 2) + b0 * xs4 + (wi << 3);
+        for (uint b = blk0; b < nb; b += 8u) {
+            uint bp = r_base + b * 5u;
+            float d = uintBitsToFloat(w_u32[bp]);
+            uint bits = w_u32[bp + 1u + wi];
+            uint xb = x4_off + (b << 5);
+            for (uint g = 0u; g < 8u; ++g) {
+                uint b4 = (bits >> (g * 4u)) & 15u;
+                vec4 wv = vec4(
+                    ((b4 & 1u) != 0u) ? d : -d,
+                    ((b4 & 2u) != 0u) ? d : -d,
+                    ((b4 & 4u) != 0u) ? d : -d,
+                    ((b4 & 8u) != 0u) ? d : -d
+                );
+                uint xg = xb + g;
+                a0 += dot(wv, x4[xg]);
+                if (bt > 1u) a1 += dot(wv, x4[xg + xs4]);
+                if (bt > 2u) a2 += dot(wv, x4[xg + xs4 * 2u]);
+                if (bt > 3u) a3 += dot(wv, x4[xg + xs4 * 3u]);
+                if (bt > 4u) a4 += dot(wv, x4[xg + xs4 * 4u]);
+                if (bt > 5u) a5 += dot(wv, x4[xg + xs4 * 5u]);
+                if (bt > 6u) a6 += dot(wv, x4[xg + xs4 * 6u]);
+                if (bt > 7u) a7 += dot(wv, x4[xg + xs4 * 7u]);
+            }
+        }
+    } else {
+        uint nb = pc.K >> 8;
+        uint ib = lane >> 2;
+        uint l  = lane & 3u;
+        uint x4_off = (pc.x_off >> 2) + b0 * xs4 + (ib << 3) + (l << 1);
+
+        if (pc.qt == 1u) {
+            // IQ1_S: 13 u32 per 256 weights
+            uint r_base = pc.w_off_u32 + row * nb * 13u;
+            uint l_sh = l * 8u, qh_sh = l * 3u;
+            for (uint b = 0u; b < nb; ++b) {
+                uint blk = r_base + b * 13u;
+                float d = uintBitsToFloat(w_u32[blk]);
+                uint qsw = w_u32[blk + 1u + ib];
+                uint qhp = w_u32[blk + 9u + (ib >> 1)];
+                uint qh = ((ib & 1u) == 0u) ? (qhp & 0xFFFFu) : (qhp >> 16);
+                float dl = d * float(2u * ((qh >> 12) & 7u) + 1u);
+                float dl_del = dl * (((qh & 0x8000u) != 0u) ? -0.125 : 0.125);
+                uvec2 g = s_grid[((qsw >> l_sh) & 0xFFu) | (((qh >> qh_sh) & 7u) << 8)];
+                vec4 w0 = vec4(float(bitfieldExtract(int(g.x), 0, 8)), float(bitfieldExtract(int(g.x), 8, 8)),
+                               float(bitfieldExtract(int(g.x), 16, 8)), float(bitfieldExtract(int(g.x), 24, 8))) * dl + vec4(dl_del);
+                vec4 w1 = vec4(float(bitfieldExtract(int(g.y), 0, 8)), float(bitfieldExtract(int(g.y), 8, 8)),
+                               float(bitfieldExtract(int(g.y), 16, 8)), float(bitfieldExtract(int(g.y), 24, 8))) * dl + vec4(dl_del);
+                uint xb = x4_off + (b << 6);
+                a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 1u]);
+                if (bt > 1u) { uint x1 = xb + xs4;      a1 += dot(w0, x4[x1]) + dot(w1, x4[x1 + 1u]); }
+                if (bt > 2u) { uint x2 = xb + xs4 * 2u; a2 += dot(w0, x4[x2]) + dot(w1, x4[x2 + 1u]); }
+                if (bt > 3u) { uint x3 = xb + xs4 * 3u; a3 += dot(w0, x4[x3]) + dot(w1, x4[x3 + 1u]); }
+                if (bt > 4u) { uint x4i = xb + xs4 * 4u; a4 += dot(w0, x4[x4i]) + dot(w1, x4[x4i + 1u]); }
+                if (bt > 5u) { uint x5 = xb + xs4 * 5u; a5 += dot(w0, x4[x5]) + dot(w1, x4[x5 + 1u]); }
+                if (bt > 6u) { uint x6 = xb + xs4 * 6u; a6 += dot(w0, x4[x6]) + dot(w1, x4[x6 + 1u]); }
+                if (bt > 7u) { uint x7 = xb + xs4 * 7u; a7 += dot(w0, x4[x7]) + dot(w1, x4[x7 + 1u]); }
+            }
+        } else if (pc.qt == 2u) {
+            // IQ1_M: 14 u32 per 256 weights
+            uint r_base = pc.w_off_u32 + row * nb * 14u;
+            for (uint b = 0u; b < nb; ++b) {
+                uint blk = r_base + b * 14u;
+                uint s01 = w_u32[blk + 12u], s23 = w_u32[blk + 13u];
+                uint sc0 = s01 & 0xFFFFu, sc1 = s01 >> 16, sc2 = s23 & 0xFFFFu, sc3 = s23 >> 16;
+                float d = unpackHalf2x16((sc0 >> 12) | ((sc1 >> 8) & 0x00F0u) | ((sc2 >> 4) & 0x0F00u) | (sc3 & 0xF000u)).x;
+                uint sc_sel = (ib < 2u) ? sc0 : ((ib < 4u) ? sc1 : ((ib < 6u) ? sc2 : sc3));
+                float dl = d * float(2u * ((sc_sel >> (6u * (ib & 1u) + ((l >= 2u) ? 3u : 0u))) & 7u) + 1u);
+                uint qsw = w_u32[blk + ib];
+                uint qhp = w_u32[blk + 8u + (ib >> 1)];
+                uint qh16 = ((ib & 1u) == 0u) ? (qhp & 0xFFFFu) : (qhp >> 16);
+                uint qhb  = (l < 2u) ? (qh16 & 0xFFu) : (qh16 >> 8);
+                uint hi3  = ((l & 1u) == 0u) ? ((qhb << 8) & 0x700u) : ((qhb << 4) & 0x700u);
+                float dl_del = dl * (((qhb & (((l & 1u) == 0u) ? 0x08u : 0x80u)) != 0u) ? -0.125 : 0.125);
+                uvec2 g = s_grid[((qsw >> (8u * l)) & 0xFFu) | hi3];
+                vec4 w0 = vec4(float(bitfieldExtract(int(g.x), 0, 8)), float(bitfieldExtract(int(g.x), 8, 8)),
+                               float(bitfieldExtract(int(g.x), 16, 8)), float(bitfieldExtract(int(g.x), 24, 8))) * dl + vec4(dl_del);
+                vec4 w1 = vec4(float(bitfieldExtract(int(g.y), 0, 8)), float(bitfieldExtract(int(g.y), 8, 8)),
+                               float(bitfieldExtract(int(g.y), 16, 8)), float(bitfieldExtract(int(g.y), 24, 8))) * dl + vec4(dl_del);
+                uint xb = x4_off + (b << 6);
+                a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 1u]);
+                if (bt > 1u) { uint x1 = xb + xs4;      a1 += dot(w0, x4[x1]) + dot(w1, x4[x1 + 1u]); }
+                if (bt > 2u) { uint x2 = xb + xs4 * 2u; a2 += dot(w0, x4[x2]) + dot(w1, x4[x2 + 1u]); }
+                if (bt > 3u) { uint x3 = xb + xs4 * 3u; a3 += dot(w0, x4[x3]) + dot(w1, x4[x3 + 1u]); }
+                if (bt > 4u) { uint x4i = xb + xs4 * 4u; a4 += dot(w0, x4[x4i]) + dot(w1, x4[x4i + 1u]); }
+                if (bt > 5u) { uint x5 = xb + xs4 * 5u; a5 += dot(w0, x4[x5]) + dot(w1, x4[x5 + 1u]); }
+                if (bt > 6u) { uint x6 = xb + xs4 * 6u; a6 += dot(w0, x4[x6]) + dot(w1, x4[x6 + 1u]); }
+                if (bt > 7u) { uint x7 = xb + xs4 * 7u; a7 += dot(w0, x4[x7]) + dot(w1, x4[x7 + 1u]); }
+            }
+        } else if (pc.qt == 3u) {
+            // IQ2_XXS: 17 u32 per 256 weights
+            uint r_base = pc.w_off_u32 + row * nb * 17u;
+            for (uint b = 0u; b < nb; ++b) {
+                uint blk = r_base + b * 17u;
+                float d = uintBitsToFloat(w_u32[blk]);
+                uint aux0 = w_u32[blk + 1u + ib * 2u];
+                uint aux1 = w_u32[blk + 2u + ib * 2u];
+                float db = d * (0.5 + float(aux1 >> 28)) * 0.25;
+                vec4 w0, w1;
+                unpack_signed_iq2(s_grid[2048u + ((aux0 >> (8u * l)) & 0xFFu)], get_ksign((aux1 >> (7u * l)) & 127u), db, w0, w1);
+                uint xb = x4_off + (b << 6);
+                a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 1u]);
+                if (bt > 1u) { uint x1 = xb + xs4;      a1 += dot(w0, x4[x1]) + dot(w1, x4[x1 + 1u]); }
+                if (bt > 2u) { uint x2 = xb + xs4 * 2u; a2 += dot(w0, x4[x2]) + dot(w1, x4[x2 + 1u]); }
+                if (bt > 3u) { uint x3 = xb + xs4 * 3u; a3 += dot(w0, x4[x3]) + dot(w1, x4[x3 + 1u]); }
+                if (bt > 4u) { uint x4i = xb + xs4 * 4u; a4 += dot(w0, x4[x4i]) + dot(w1, x4[x4i + 1u]); }
+                if (bt > 5u) { uint x5 = xb + xs4 * 5u; a5 += dot(w0, x4[x5]) + dot(w1, x4[x5 + 1u]); }
+                if (bt > 6u) { uint x6 = xb + xs4 * 6u; a6 += dot(w0, x4[x6]) + dot(w1, x4[x6 + 1u]); }
+                if (bt > 7u) { uint x7 = xb + xs4 * 7u; a7 += dot(w0, x4[x7]) + dot(w1, x4[x7 + 1u]); }
+            }
+        } else if (pc.qt == 4u) {
+            // IQ2_XS: 19 u32 per 256 weights
+            uint r_base = pc.w_off_u32 + row * nb * 19u;
+            for (uint b = 0u; b < nb; ++b) {
+                uint blk = r_base + b * 19u;
+                float d = uintBitsToFloat(w_u32[blk]);
+                uint sc_w = w_u32[blk + 17u + (ib >> 2)];
+                uint sc_b = (sc_w >> ((ib & 3u) * 8u)) & 0xFFu;
+                float db = d * (0.5 + float((l < 2u) ? (sc_b & 15u) : (sc_b >> 4))) * 0.25;
+                uint qpair = w_u32[blk + 1u + ib * 2u + (l >> 1)];
+                uint qv = ((l & 1u) == 0u) ? (qpair & 0xFFFFu) : (qpair >> 16);
+                vec4 w0, w1;
+                unpack_signed_iq2(s_grid[2304u + (qv & 511u)], get_ksign(qv >> 9), db, w0, w1);
+                uint xb = x4_off + (b << 6);
+                a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 1u]);
+                if (bt > 1u) { uint x1 = xb + xs4;      a1 += dot(w0, x4[x1]) + dot(w1, x4[x1 + 1u]); }
+                if (bt > 2u) { uint x2 = xb + xs4 * 2u; a2 += dot(w0, x4[x2]) + dot(w1, x4[x2 + 1u]); }
+                if (bt > 3u) { uint x3 = xb + xs4 * 3u; a3 += dot(w0, x4[x3]) + dot(w1, x4[x3 + 1u]); }
+                if (bt > 4u) { uint x4i = xb + xs4 * 4u; a4 += dot(w0, x4[x4i]) + dot(w1, x4[x4i + 1u]); }
+                if (bt > 5u) { uint x5 = xb + xs4 * 5u; a5 += dot(w0, x4[x5]) + dot(w1, x4[x5 + 1u]); }
+                if (bt > 6u) { uint x6 = xb + xs4 * 6u; a6 += dot(w0, x4[x6]) + dot(w1, x4[x6 + 1u]); }
+                if (bt > 7u) { uint x7 = xb + xs4 * 7u; a7 += dot(w0, x4[x7]) + dot(w1, x4[x7 + 1u]); }
+            }
+        } else {
+            // pc.qt == 5u: IQ2_S (21 u32 per 256 weights)
+            uint r_base = pc.w_off_u32 + row * nb * 21u;
+            uint qh_sh = 8u - 2u * l;
+            for (uint b = 0u; b < nb; ++b) {
+                uint blk = r_base + b * 21u;
+                float d = uintBitsToFloat(w_u32[blk]);
+                uint qsw = w_u32[blk + 1u + ib];
+                uint sgw = w_u32[blk + 9u + ib];
+                uint qhb = (w_u32[blk + 17u + (ib >> 2)] >> ((ib & 3u) * 8u)) & 0xFFu;
+                uint scb = (w_u32[blk + 19u + (ib >> 2)] >> ((ib & 3u) * 8u)) & 0xFFu;
+                float db = d * (0.5 + float((l < 2u) ? (scb & 15u) : (scb >> 4))) * 0.25;
+                uint gi  = ((qsw >> (8u * l)) & 0xFFu) | ((qhb << qh_sh) & 0x300u);
+                uint sg  = (sgw >> (8u * l)) & 0xFFu;
+                vec4 w0, w1;
+                unpack_signed_iq2(s_grid[gi], sg, db, w0, w1);
+                uint xb = x4_off + (b << 6);
+                a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 1u]);
+                if (bt > 1u) { uint x1 = xb + xs4;      a1 += dot(w0, x4[x1]) + dot(w1, x4[x1 + 1u]); }
+                if (bt > 2u) { uint x2 = xb + xs4 * 2u; a2 += dot(w0, x4[x2]) + dot(w1, x4[x2 + 1u]); }
+                if (bt > 3u) { uint x3 = xb + xs4 * 3u; a3 += dot(w0, x4[x3]) + dot(w1, x4[x3 + 1u]); }
+                if (bt > 4u) { uint x4i = xb + xs4 * 4u; a4 += dot(w0, x4[x4i]) + dot(w1, x4[x4i + 1u]); }
+                if (bt > 5u) { uint x5 = xb + xs4 * 5u; a5 += dot(w0, x4[x5]) + dot(w1, x4[x5 + 1u]); }
+                if (bt > 6u) { uint x6 = xb + xs4 * 6u; a6 += dot(w0, x4[x6]) + dot(w1, x4[x6 + 1u]); }
+                if (bt > 7u) { uint x7 = xb + xs4 * 7u; a7 += dot(w0, x4[x7]) + dot(w1, x4[x7 + 1u]); }
+            }
+        }
+    }
+
+    float v0 = subgroupAdd(a0);
+    float v1 = (bt > 1u) ? subgroupAdd(a1) : 0.0;
+    float v2 = (bt > 2u) ? subgroupAdd(a2) : 0.0;
+    float v3 = (bt > 3u) ? subgroupAdd(a3) : 0.0;
+    float v4 = (bt > 4u) ? subgroupAdd(a4) : 0.0;
+    float v5 = (bt > 5u) ? subgroupAdd(a5) : 0.0;
+    float v6 = (bt > 6u) ? subgroupAdd(a6) : 0.0;
+    float v7 = (bt > 7u) ? subgroupAdd(a7) : 0.0;
+
+    if (lane == 0u) {
+        uint yb = pc.y_off + b0 * pc.y_stride + row;
+        y_out[yb] = v0;
+        if (bt > 1u) y_out[yb + pc.y_stride]      = v1;
+        if (bt > 2u) y_out[yb + pc.y_stride * 2u] = v2;
+        if (bt > 3u) y_out[yb + pc.y_stride * 3u] = v3;
+        if (bt > 4u) y_out[yb + pc.y_stride * 4u] = v4;
+        if (bt > 5u) y_out[yb + pc.y_stride * 5u] = v5;
+        if (bt > 6u) y_out[yb + pc.y_stride * 6u] = v6;
+        if (bt > 7u) y_out[yb + pc.y_stride * 7u] = v7;
+    }
+}

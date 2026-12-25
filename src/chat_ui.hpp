@@ -1,26 +1,26 @@
 #pragma once
-// chat_ui.hpp — Permanent Safari-Proof OROCHI v0.3.0 Web UI
-// Features: Persistent Repo Brains (.orokv) Switcher & Packed File Manifest · Zero-Leak Model Hot-Switch · Live TTFT & Speed HUD
+// chat_ui.hpp — Permanent Safari-Proof MOLOCH v0.1 · AI-on-SoC Web UI (Powered by OROCHI Pure Vulkan 1.2)
+// Features: CompilerActor Live Verification & Auto-Repair · Persistent Repo Brains (.orokv) · Zero-Leak Model Hot-Switch · Live TTFT & Speed HUD
 namespace orochi {
 
-static const char* OROCHI_CHAT_UI_HTML = R"HTML(<!doctype html>
+extern const char OROCHI_CHAT_UI_HTML[] = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
-<title>OROCHI v0.3.0 — Persistent Repo Brains</title>
+<title>MOLOCH v0.1 · AI-on-SoC</title>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;width:100%;height:100dvh;overflow:hidden;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#090d12;color:#e6edf3}
 body{display:flex;flex-direction:column}
 header{padding:max(10px,env(safe-area-inset-top)) 12px 10px;border-bottom:1px solid #1e2a36;background:#0e151d;flex-shrink:0}
-.top-row{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px}
-.brand{font-weight:700;color:#58f2b8;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top-row{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
+.brand{font-weight:700;color:#58f2b8;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .sel-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
-@media(max-width:540px){.sel-grid{grid-template-columns:1fr}}
+@media(max-width:540px){.sel-grid{grid-template-columns:1fr}.hud{grid-template-columns:repeat(2,1fr)}.pill{padding:4px 7px;font-size:10.5px}}
 .msel{width:100%;background:#090d12;color:#e6edf3;border:1px solid #2a394a;border-radius:6px;padding:5px 8px;font:inherit;font-size:11px;cursor:pointer}
 .msel:disabled{opacity:.5;cursor:wait}
 .msel.brain-on{border-color:#58f2b8;color:#7dffcc}
-.ctrl{display:flex;gap:6px;flex-shrink:0}
-.pill{background:#18222e;color:#9fb0c4;border:1px solid #2a394a;border-radius:6px;padding:4px 8px;font:inherit;font-size:11px;cursor:pointer}
+.ctrl{display:flex;gap:5px;flex-shrink:0;flex-wrap:wrap}
+.pill{background:#18222e;color:#9fb0c4;border:1px solid #2a394a;border-radius:6px;padding:4px 8px;font:inherit;font-size:11px;cursor:pointer;white-space:nowrap}
 .pill.on{background:#133529;color:#58f2b8;border-color:#58f2b8}
 .brain-strip{display:none;margin-bottom:6px;background:#0b1915;border:1px solid #1e4d3d;border-radius:6px;padding:6px 8px;font-size:11px;color:#7dffcc}
 .brain-strip.show{display:block}
@@ -38,13 +38,27 @@ header{padding:max(10px,env(safe-area-inset-top)) 12px 10px;border-bottom:1px so
 .stat .v{font-size:12px;font-weight:700;color:#58f2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stat .v.w{color:#e6edf3}
 #chat{flex:1;overflow-y:auto;overflow-x:hidden;padding:12px;display:flex;flex-direction:column;gap:10px;width:100%;max-width:860px;margin:0 auto}
-.msg{padding:10px 12px;border-radius:10px;line-height:1.45;font-size:13px;max-width:100%}
+.msg{padding:10px 12px;border-radius:10px;line-height:1.45;font-size:13px;max-width:100%;min-width:0}
 .user{background:#162536;align-self:flex-end;max-width:88%;border:1px solid #28425e;white-space:pre-wrap;overflow-wrap:anywhere}
 .assistant{background:#101821;align-self:flex-start;width:100%;border:1px solid #1d2b3a}
 .think-box{margin-bottom:8px;border:1px solid #223040;border-radius:7px;background:#0b1118}
 .think-box summary{padding:6px 10px;font-size:11px;color:#8ba0b8;cursor:pointer;user-select:none}
 .think-body{padding:8px 10px;border-top:1px solid #1c2734;font-size:11.5px;color:#8ea1b5;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow-y:auto}
 .ans-body{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.moloch-box{margin-top:8px;border-radius:7px;font-size:11px;overflow:hidden;max-width:100%;border:1px solid #1d2b3a;background:#0b1118}
+.moloch-badge{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 9px;font-weight:700;flex-wrap:wrap;overflow-wrap:anywhere;word-break:break-word}
+.moloch-badge.working{background:#102133;color:#79c0ff}
+.moloch-badge.repair{background:#2b200d;color:#f5c26b}
+.moloch-badge.pass{background:#0f291f;color:#58f2b8}
+.moloch-badge.fail{background:#2d1418;color:#ff8e8e}
+.moloch-box.working{border-color:#264d73}
+.moloch-box.repair{border-color:#6b4e1b}
+.moloch-box.pass{border-color:#236e50}
+.moloch-box.fail{border-color:#752b34}
+.moloch-meta{font-weight:400;font-size:10px;opacity:.88;white-space:nowrap}
+.moloch-diag{border-top:1px solid rgba(255,255,255,.08);background:#090d12}
+.moloch-diag summary{padding:5px 9px;font-size:10.5px;color:#9fb0c4;cursor:pointer;user-select:none}
+.moloch-diag pre{margin:0;padding:7px 9px;font-family:inherit;font-size:10.5px;color:#c9d5e3;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-height:200px;overflow-y:auto;border-top:1px solid #1a2430}
 .mfoot{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:#58f2b8;margin-top:8px;border-top:1px solid #1d2b3a;padding-top:6px;flex-wrap:wrap}
 .copy-btn{background:#182635;color:#58f2b8;border:1px solid #2b4760;border-radius:6px;padding:5px 10px;font:inherit;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0}
 .copy-btn.ok{background:#183a2c;color:#7dffcc;border-color:#58f2b8}
@@ -55,8 +69,9 @@ button.stop{background:#e05252;color:#fff;border:0;border-radius:8px;padding:0 1
 </style></head><body>
 <header>
   <div class="top-row">
-    <div class="brand" id="mname">OROCHI v0.3.0</div>
+    <div class="brand" id="mname">MOLOCH v0.1 · AI-on-SoC</div>
     <div class="ctrl">
+      <button class="pill on" id="vrf" type="button">Verify: ON</button>
       <button class="pill" id="thk" type="button">Think: OFF</button>
       <button class="pill" id="clr" type="button">New Chat</button>
     </div>
@@ -74,26 +89,29 @@ button.stop{background:#e05252;color:#fff;border:0;border-radius:8px;padding:0 1
   </div>
   <div class="hud">
     <div class="stat"><div class="k">Live Speed</div><div class="v" id="s_tps">ready</div></div>
-    <div class="stat"><div class="k">TTFT / Cache</div><div class="v w" id="s_ttft">—</div></div>
+    <div class="stat"><div class="k">Prefill / TTFT</div><div class="v w" id="s_ttft">—</div></div>
     <div class="stat"><div class="k">VRAM</div><div class="v" id="s_vram">...</div></div>
     <div class="stat"><div class="k">Engine</div><div class="v w" id="s_st">IDLE</div></div>
   </div>
 </header>
 <div id="chat"></div>
 <form class="bar" id="f">
-  <textarea id="inp" rows="1" placeholder="Ask OROCHI..."></textarea>
+  <textarea id="inp" rows="1" placeholder="Ask MOLOCH..."></textarea>
   <button class="send" id="btn" type="submit">Send</button>
   <button class="stop" id="stp" type="button">Stop</button>
 </form>
 <script>
-const chat=document.getElementById('chat'),inp=document.getElementById('inp'),btn=document.getElementById('btn'),stp=document.getElementById('stp'),thkBtn=document.getElementById('thk'),msel=document.getElementById('msel'),bsel=document.getElementById('bsel');
+const chat=document.getElementById('chat'),inp=document.getElementById('inp'),btn=document.getElementById('btn'),stp=document.getElementById('stp'),vrfBtn=document.getElementById('vrf'),thkBtn=document.getElementById('thk'),msel=document.getElementById('msel'),bsel=document.getElementById('bsel');
 const sTps=document.getElementById('s_tps'),sTtft=document.getElementById('s_ttft'),sVram=document.getElementById('s_vram'),sSt=document.getElementById('s_st'),mname=document.getElementById('mname');
 const bstrip=document.getElementById('bstrip'),binfo=document.getElementById('binfo'),bfiles=document.getElementById('bfiles'),bfilesBtn=document.getElementById('bfiles_btn');
-let hist=[],thinkOn=(localStorage.getItem('orochi_think')==='1'),activeJob=0,pollTimer=null,activeBox=null,curModel='',curBrain='';
+let hist=[],thinkOn=(localStorage.getItem('orochi_think')!=='0'),verifyOn=(localStorage.getItem('moloch_verify')!=='0'),activeJob=0,pollTimer=null,activeBox=null,curModel='',curBrain='';
 
 function syncThinkBtn(){thkBtn.textContent=thinkOn?'Think: ON':'Think: OFF';thkBtn.classList.toggle('on',thinkOn);}
+function syncVerifyBtn(){vrfBtn.textContent=verifyOn?'Verify: ON':'Verify: OFF';vrfBtn.classList.toggle('on',verifyOn);}
 syncThinkBtn();
+syncVerifyBtn();
 thkBtn.onclick=()=>{thinkOn=!thinkOn;localStorage.setItem('orochi_think',thinkOn?'1':'0');syncThinkBtn();};
+vrfBtn.onclick=()=>{verifyOn=!verifyOn;localStorage.setItem('moloch_verify',verifyOn?'1':'0');syncVerifyBtn();};
 bfilesBtn.onclick=()=>{bfiles.classList.toggle('open');};
 
 function copyText(txt,b,label){
@@ -109,6 +127,16 @@ function extractCodeBlocks(txt){
   const blocks=[]; const re=/```[a-zA-Z0-9_+-]*\n([\s\S]*?)```/g; let m;
   while((m=re.exec(txt))!==null) blocks.push(m[1].trimEnd());
   return blocks.join('\n\n');
+}
+
+function stripThinkForHist(txt){
+  if(!txt)return '';
+  let s=String(txt).replace(/<think>[\s\S]*?<\/think>\s*/g,'');
+  const bare=s.lastIndexOf('</think>');
+  if(bare>=0) s=s.slice(bare+8);
+  const open=s.indexOf('<think>');
+  if(open>=0) s=s.slice(0,open);
+  return s.trim();
 }
 
 function splitThink(raw){
@@ -139,26 +167,114 @@ function splitThink(raw){
 
 function makeAssistantBox(){
   const el=document.createElement('div');el.className='msg assistant';
+  const pipeEl=window.OrochiOuroUI?window.OrochiOuroUI.createPipelineEl():null;
   const det=document.createElement('details');det.className='think-box';det.style.display='none';
   const sum=document.createElement('summary');sum.textContent='Reasoning...';
   const tbody=document.createElement('div');tbody.className='think-body';
   det.appendChild(sum);det.appendChild(tbody);
   const ans=document.createElement('div');ans.className='ans-body';
+  const mbox=document.createElement('div');mbox.className='moloch-box';mbox.style.display='none';
   const foot=document.createElement('div');foot.className='mfoot';
   const ftxt=document.createElement('span');ftxt.textContent='Starting on GPU...';
   const codeBtn=document.createElement('button');codeBtn.type='button';codeBtn.className='copy-btn';codeBtn.textContent='Copy Code';codeBtn.style.display='none';
   const cbtn=document.createElement('button');cbtn.type='button';cbtn.className='copy-btn';cbtn.textContent='Copy';
   const rbtn=document.createElement('button');rbtn.type='button';rbtn.className='copy-btn';rbtn.textContent='Copy Think';rbtn.style.display='none';
-  const box={el,det,sum,tbody,ans,ftxt,codeBtn,cbtn,rbtn,cleanText:'',thinkText:'',codeText:''};
+  const box={el,pipeEl,det,sum,tbody,ans,mbox,ftxt,codeBtn,cbtn,rbtn,cleanText:'',thinkText:'',codeText:'',molochKey:''};
   codeBtn.onclick=()=>copyText(box.codeText,codeBtn,'Copy Code');
   cbtn.onclick=()=>copyText(box.cleanText||ans.textContent||tbody.textContent,cbtn,'Copy');
   rbtn.onclick=()=>copyText(box.thinkText||tbody.textContent,rbtn,'Copy Think');
-  const bgrp=document.createElement('span');bgrp.style.display='flex';bgrp.style.gap='6px';
+  const bgrp=document.createElement('span');bgrp.style.display='flex';bgrp.style.gap='6px';bgrp.style.flexWrap='wrap';
   bgrp.appendChild(rbtn);bgrp.appendChild(codeBtn);bgrp.appendChild(cbtn);
   foot.appendChild(ftxt);foot.appendChild(bgrp);
-  el.appendChild(det);el.appendChild(ans);el.appendChild(foot);
+  if(pipeEl) el.appendChild(pipeEl);
+  el.appendChild(det);el.appendChild(ans);el.appendChild(mbox);el.appendChild(foot);
   chat.appendChild(el);chat.scrollTop=chat.scrollHeight;
   return box;
+}
+
+function renderMolochBadge(j,box){
+  const ph=j.phase||'';
+  const m=j.moloch||null;
+  let key=ph;
+  if(ph==='review') key+=`|${j.pf_done||0}|${j.pf_total||0}|${Math.round(j.sec||0)}`;
+  if(m&&m.has_code) key+=`|${m.verified}|${m.repaired}|${m.compile_exit}|${m.run_exit}|${(m.diagnostics||'').length}`;
+  if(box.molochKey===key) return;
+  box.molochKey=key;
+  const mbox=box.mbox;
+  mbox.innerHTML='';
+  if(ph==='verify'){
+    mbox.className='moloch-box working';
+    mbox.style.display='block';
+    const b=document.createElement('div');b.className='moloch-badge working';
+    const l=document.createElement('span');l.textContent='CompilerActor: compiling & running tests...';
+    const r=document.createElement('span');r.className='moloch-meta';r.textContent='MOLOCH';
+    b.appendChild(l);b.appendChild(r);mbox.appendChild(b);
+    return;
+  }
+  if(ph==='review'){
+    mbox.className='moloch-box working';
+    mbox.style.display='block';
+    const b=document.createElement('div');b.className='moloch-badge working';
+    const prog=(j.pf_total>0)?` (${(j.pf_done||0).toLocaleString()}/${j.pf_total.toLocaleString()} tok · ${Math.round(j.sec||0)}s)`:` (${Math.round(j.sec||0)}s)`;
+    const l=document.createElement('span');l.textContent='BigBrain (763B Teacher): reviewing Student code'+prog;
+    const r=document.createElement('span');r.className='moloch-meta';r.textContent='TinyBrain -> Compiler -> BigBrain';
+    b.appendChild(l);b.appendChild(r);mbox.appendChild(b);
+    return;
+  }
+  if(ph==='repair'){
+    mbox.className='moloch-box repair';
+    mbox.style.display='block';
+    const b=document.createElement('div');b.className='moloch-badge repair';
+    const l=document.createElement('span');l.textContent='TinyBrain (Student): rectifying with Teacher & Compiler feedback...';
+    const r=document.createElement('span');r.className='moloch-meta';r.textContent='BigBrain -> TinyBrain -> Compiler';
+    b.appendChild(l);b.appendChild(r);mbox.appendChild(b);
+    return;
+  }
+  if(m&&m.has_code){
+    const comp=m.compiler||'compiler';
+    const files=Array.isArray(m.files)?m.files:[];
+    const actors=Array.isArray(m.actors)?m.actors:[];
+    const ok=!!m.verified;
+    mbox.className='moloch-box '+(ok?'pass':'fail');
+    mbox.style.display='block';
+    const b=document.createElement('div');b.className='moloch-badge '+(ok?'pass':'fail');
+    const l=document.createElement('span');
+    if(ok){
+      const runPart=(m.run_exit===0)?' · RUN PASS':'';
+      l.textContent=m.repaired?`REPAIRED & VERIFIED · ${comp} PASS${runPart}`:`MOLOCH VERIFIED · ${comp} PASS${runPart}`;
+    }else if(m.compile_exit===0&&m.run_exit>0){
+      l.textContent=`RUNTIME FAILED (exit ${m.run_exit})`;
+    }else{
+      l.textContent=`COMPILE FAILED (exit ${m.compile_exit})`;
+    }
+    const metaParts=[];
+    if(typeof m.student_tps==='number'&&m.student_tps>0) metaParts.push(`Student ${m.student_tps.toFixed(0)} t/s`);
+    if(files.length) metaParts.push(`${files.length} file${files.length===1?'':'s'}`);
+    if(typeof m.elapsed_ms==='number'&&m.elapsed_ms>0) metaParts.push(`${Math.round(m.elapsed_ms)}ms`);
+    const r=document.createElement('span');r.className='moloch-meta';r.textContent=metaParts.join(' · ');
+    b.appendChild(l);b.appendChild(r);mbox.appendChild(b);
+
+    const lines=[];
+    if(files.length) lines.push('Files: '+files.join(', '));
+    if(m.teacher_review&&m.teacher_review.trim()) lines.push('\nBigBrain (763B Teacher) Review:\n'+m.teacher_review.trim());
+    if(m.diagnostics&&m.diagnostics.trim()) lines.push('\nCompilerActor Diagnostics:\n'+m.diagnostics.trim());
+    if(actors.length){
+      lines.push('\nActorFabric Trace:');
+      for(const a of actors){
+        const ms=typeof a.ms==='number'?`${a.ms.toFixed(1)}ms`:'';
+        lines.push(`- ${a.actor}: ${a.action}${a.detail?' ('+a.detail+')':''}${ms?' · '+ms:''}`);
+      }
+    }
+    if(lines.length){
+      const det=document.createElement('details');det.className='moloch-diag';
+      const sum=document.createElement('summary');
+      sum.textContent=ok?'Compiler & ActorFabric details (tap to expand)':'Compiler diagnostics (tap to expand)';
+      const pre=document.createElement('pre');pre.textContent=lines.join('\n');
+      det.appendChild(sum);det.appendChild(pre);mbox.appendChild(det);
+    }
+    return;
+  }
+  mbox.style.display='none';
 }
 
 function addUserMsg(text){
@@ -214,16 +330,26 @@ function renderBrainStatus(d){
     bstrip.classList.remove('show');
     bfiles.classList.remove('open');
     sTtft.textContent='—';
-    inp.placeholder=`Ask ${curModel||'OROCHI'}...`;
+    inp.placeholder=`Ask ${curModel||'MOLOCH'}...`;
   }
 }
 
 function renderJob(j,box){
   if(j.vram_gib) sVram.textContent=j.vram_gib.toFixed(2)+' GiB';
-  if(j.phase==='prefill'){
-    sSt.textContent=`PF ${j.pf_done}/${j.pf_total}`;
-    sTps.textContent='prefill';
-    box.ftxt.textContent=`Prefilling: ${j.pf_done} / ${j.pf_total} tok (cached ${j.pf_cached||0})...`;
+  if(window.OrochiOuroUI&&box.pipeEl&&j.ouro_pipeline){
+    window.OrochiOuroUI.updatePipeline(box.pipeEl,j.ouro_pipeline);
+  }
+  const pfMs=j.pf_ms||0;
+  const pfSec=(pfMs/1000).toFixed(1)+'s';
+  const pfStr=pfMs>=1000?pfSec:Math.round(pfMs)+'ms';
+  const pfTps=j.pf_tps>0?j.pf_tps:(j.pf_total>0&&pfMs>1?j.pf_total/(pfMs/1000):0);
+  if(j.phase==='prefill'&&!j.ouro_pipeline){
+    sTtft.textContent=j.pf_total>0?`${pfSec} · ${(j.pf_done||0).toLocaleString()}/${j.pf_total.toLocaleString()}`:pfSec;
+    sTps.textContent=j.pf_tps>0?`${Math.round(j.pf_tps)} t/s`:'prefill';
+    sSt.textContent=j.pf_total>0?`PF ${Math.round(100*(j.pf_done||0)/j.pf_total)}%`:'PREFILL';
+    const spd=j.pf_tps>0?` · ${j.pf_tps.toFixed(1)} t/s`:'';
+    const prog=j.pf_total>0?`${(j.pf_done||0).toLocaleString()}/${j.pf_total.toLocaleString()} tok · `:'';
+    box.ftxt.textContent=`Prefilling: ${prog}${pfSec}${spd}${j.pf_cached>0?` (${j.pf_cached.toLocaleString()} cached)`:''}...`;
     return;
   }
   const sp=splitThink(j.text||'');
@@ -239,33 +365,45 @@ function renderJob(j,box){
   box.cleanText=sp.ans||j.text||'';
   box.codeText=extractCodeBlocks(box.cleanText);
   box.codeBtn.style.display=box.codeText?'inline-block':'none';
+  if(!j.ouro_pipeline) renderMolochBadge(j,box);
   if(j.tps) sTps.textContent=j.tps.toFixed(1)+' t/s';
-  if(j.pf_ms>0){
-    const ttftStr=(j.pf_ms>=1000)?(j.pf_ms/1000).toFixed(2)+'s':Math.round(j.pf_ms)+'ms';
-    sTtft.textContent=j.pf_cached>0?`${ttftStr} · ${(j.pf_cached/1000).toFixed(1)}K hit`:ttftStr;
+  if(pfMs>0){
+    sTtft.textContent=j.pf_cached>0?`${pfStr} · ${(j.pf_cached/1000).toFixed(1)}K hit`:(pfTps>0?`${pfStr} · ${Math.round(pfTps)} t/s`:pfStr);
   }
-  sSt.textContent=done?j.phase.toUpperCase():(sp.inThink?'THINK':'STREAM');
-  const cinfo=j.pf_cached>0?` · TTFT ${(j.pf_ms/1000).toFixed(2)}s (${j.pf_cached.toLocaleString()} cached)`:'';
-  box.ftxt.textContent=`${done?j.phase.toUpperCase():'LIVE'}: ${(j.tps||0).toFixed(1)} t/s · ${j.tok||0} tok${cinfo} · ${(j.vram_gib||0).toFixed(2)} GiB`;
+  const stMap={verify:'VERIFY',review:'REVIEW',repair:'RECTIFY',ling_blueprint:'LING BLUEPRINT',ttt_train:'GPU TTT',ouro_gen:'OURO LOOP',wipe:'WIPE 0B'};
+  if(stMap[j.phase]){
+    sSt.textContent=stMap[j.phase];
+  }else{
+    sSt.textContent=done?j.phase.toUpperCase():(sp.inThink?'THINK':'STREAM');
+  }
+  const pfFoot=pfMs>0?(j.pf_cached>0?` · PF ${pfStr} (${j.pf_cached.toLocaleString()} hit)`:` · PF ${pfStr}`):'';
+  const statusLabel=stMap[j.phase]||(done?j.phase.toUpperCase():'LIVE');
+  box.ftxt.textContent=`${statusLabel}: ${(j.tps||0).toFixed(1)} t/s · ${(j.tok||0).toLocaleString()} tok${pfFoot} · ${(j.vram_gib||0).toFixed(2)} GiB`;
   chat.scrollTop=chat.scrollHeight;
 }
 
 async function pollOnce(){
   if(!activeJob||!activeBox)return;
+  let delay=100;
   try{
     const r=await fetch('/api/poll?id='+activeJob,{cache:'no-store'});
     if(!r.ok)throw new Error('HTTP '+r.status);
     const j=await r.json();
     renderJob(j,activeBox);
+    if(j.phase==='prefill'||j.phase==='verify') delay=200;
     if(j.phase==='done'||j.phase==='stopped'||j.phase==='idle'){
-      const finished=activeBox.cleanText;
-      if(finished)hist.push({role:'assistant',content:finished});
+      const finished=(j.phase==='done')?stripThinkForHist(activeBox.cleanText):'';
+      if(finished){
+        hist.push({role:'assistant',content:finished});
+      }else if(hist.length&&hist[hist.length-1].role==='user'){
+        hist.pop();
+      }
       activeJob=0;activeBox=null;localStorage.removeItem('orochi_job');setRunning(false);
       if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}
       return;
     }
   }catch(_){}
-  pollTimer=setTimeout(pollOnce,100);
+  pollTimer=setTimeout(pollOnce,delay);
 }
 
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&activeJob){if(pollTimer)clearTimeout(pollTimer);pollOnce();}});
@@ -274,7 +412,7 @@ document.getElementById('clr').onclick=async()=>{
   if(activeJob)await fetch('/api/stop',{method:'POST'}).catch(()=>{});
   activeJob=0;activeBox=null;localStorage.removeItem('orochi_job');
   if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}
-  hist=[];chat.innerHTML='';sTps.textContent='ready';sSt.textContent='FLUSH';setRunning(false);
+  hist=[];chat.innerHTML='';sTps.textContent='ready';if(!curBrain)sTtft.textContent='—';sSt.textContent='FLUSH';setRunning(false);
   await fetch('/api/brain/reset',{method:'POST'}).catch(()=>{});
   sSt.textContent=curBrain?'BRAIN READY':'IDLE';
 };
@@ -326,10 +464,12 @@ inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDef
 document.getElementById('f').addEventListener('submit',async e=>{
   e.preventDefault();const q=inp.value.trim();if(!q||activeJob)return;
   inp.value='';addUserMsg(q);hist.push({role:'user',content:q});
-  activeBox=makeAssistantBox();setRunning(true);sSt.textContent='START';
+  activeBox=makeAssistantBox();setRunning(true);sSt.textContent='PREFILL';sTps.textContent='prefill';sTtft.textContent='0.0s';
   try{
+    const cleanHist=hist.map(m=>m.role==='assistant'?{role:'assistant',content:stripThinkForHist(m.content)}:m).filter(m=>m.content&&m.content.trim().length>0);
+    const ouroOpts=window.OrochiOuroUI?window.OrochiOuroUI.getRequestOptions():{};
     const r=await fetch('/api/start',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({messages:hist,max_tokens:16384,temperature:0.6,think:thinkOn})});
+      body:JSON.stringify(Object.assign({messages:cleanHist,max_tokens:16384,temperature:0.2,think:thinkOn,verify:verifyOn},ouroOpts))});
     const d=await r.json();
     activeJob=d.job_id;
     localStorage.setItem('orochi_job',String(activeJob));
@@ -365,19 +505,21 @@ async function refreshBrains(){
 }
 
 fetch('/health').then(r=>r.json()).then(d=>{
+  if(window.OrochiOuroUI) window.OrochiOuroUI.initControls();
   curModel=d.model||'';
-  mname.textContent=`OROCHI v${d.version||'0.3.0'} · Vulkan 1.2`;
-  inp.placeholder=`Ask ${d.model}...`;
+  mname.textContent=d.ouro_ling?`OROCHI · Ouro-2.6B + Ling-3.0-Flash · Ephemeral GPU TTT`:(d.moloch?`MOLOCH v${d.moloch} · AI-on-SoC`:`OROCHI v${d.version||'0.3.0'} · Vulkan 1.2`);
+  inp.placeholder=d.ouro_ling?'Paste any coding task (single or multi-file)...':`Ask ${d.model||'MOLOCH'}...`;
   sVram.textContent=`${d.vram_gib.toFixed(2)} GiB`;
-  sSt.textContent=d.brain?'BRAIN READY':(d.dp4a?`DP4A B=${d.prefill_b||64}`:'READY');
+  sSt.textContent=d.ouro_ling?'OURO+LING':(d.brain?'BRAIN READY':(d.dp4a?`DP4A B=${d.prefill_b||64}`:'READY'));
   refreshModels();
   refreshBrains();
   const saved=Number(localStorage.getItem('orochi_job')||0);
   if(saved>0){
     fetch('/api/poll?id='+saved,{cache:'no-store'}).then(r=>r.json()).then(j=>{
-      if(j.job_id===saved&&(j.text||j.phase==='prefill'||j.phase==='stream')){
+      const busyPh=['prefill','stream','verify','repair','ling_blueprint','ttt_train','ouro_gen','wipe'];
+      if(j.job_id===saved&&(j.text||j.ouro_pipeline||busyPh.includes(j.phase))){
         activeBox=makeAssistantBox();renderJob(j,activeBox);
-        if(j.phase==='prefill'||j.phase==='stream'){activeJob=saved;setRunning(true);pollOnce();}
+        if(busyPh.includes(j.phase)){activeJob=saved;setRunning(true);pollOnce();}
       }
     }).catch(()=>{});
   }

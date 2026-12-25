@@ -1,0 +1,248 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// OROCHI Pure Vulkan 1.2 — Exact Training & Backward Elementwise/Rowwise Ops (0% CUDA, 0% PyTorch)
+// Modes:
+//   0: Exact RMSNorm backward     — A=x[B,N], B=misc(at off_b), C=dy[B,N], D=dx[B,N]; flags b0:1+w, b1:add_dx; val0=eps; WG=(B,1,1)
+//   1: Exact SwiGLU/GeGLU bwd     — A=gate[N], B=up[N], C=dz[N], D=dgate[N], E=dup[N]; flags b0:gelu; WG=((N+255)/256,1,1)
+//   2: Pack F32 -> BF16           — A[off_a + 0..N-1] -> U[off_u + 0..N/2-1]; WG=((N/2+255)/256,1,1)
+//   3: Unpack BF16 -> F32         — U[off_u + 0..N/2-1] -> D[off_d + 0..N-1]; WG=((N/2+255)/256,1,1)
+//   4: Residual Add               — D[off_d + i] += val0 * A[off_a + i]; WG=((N+255)/256,1,1)
+//   5: Full-Vocab Softmax CE Bwd  — A=logits[B,N], B=tok_weights[B], D=dlogits[B,N], E=losses[B], U=targets[B];
+//                                   val0=logit_scale, val1=softcap; WG=(B,1,1)
+//   6: Repo Energy Accumulator    — E[off_d + j] += sum_{b=0..flags-1} abs(A[b*N + j]); WG=((N+255)/256,1,1)
+//   7: Apply Repo Pruning Mask    — D[off_d + b*N + j] *= B[off_b + j] for b=0..flags-1; WG=((flags*N+255)/256,1,1)
+//   8: X-Ray Hidden Accumulator   — E[off_d + j] += sum_{b=0..flags-1} A[off_a + b*N + j]; WG=((N+255)/256,1,1)
+//   9: X-Ray CAST Live Steerer    — D[off_d + b*N + i] += val0 * A[off_a + i] if val1<=-1.5 or cos(D,B)>=val1; WG=(B,1,1)
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) readonly buffer BufA { float A[]; };
+layout(std430, binding = 1) readonly buffer BufB { float B[]; };
+layout(std430, binding = 2) readonly buffer BufC { float C[]; };
+layout(std430, binding = 3) buffer          BufD { float D[]; };
+layout(std430, binding = 4) buffer          BufE { float E[]; };
+layout(std430, binding = 5) buffer          BufU { uint  U[]; };
+
+layout(push_constant) uniform PC {
+    uint  mode;
+    uint  N;
+    uint  off_a;
+    uint  off_b;
+    uint  off_d;
+    uint  off_u;
+    uint  flags;
+    float val0;
+    float val1;
+} pc;
+
+shared float s_red[16];
+
+float wg_sum(float v) {
+    float sg = subgroupAdd(v);
+    if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
+    barrier();
+    float tot = 0.0;
+    for (uint i = 0u; i < gl_NumSubgroups; ++i) tot += s_red[i];
+    barrier();
+    return tot;
+}
+
+float wg_max(float v) {
+    float sg = subgroupMax(v);
+    if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
+    barrier();
+    float mx = -3.4e38;
+    for (uint i = 0u; i < gl_NumSubgroups; ++i) mx = max(mx, s_red[i]);
+    barrier();
+    return mx;
+}
+
+uint f32_to_bf16_bits(float x) {
+    uint bits = floatBitsToUint(x);
+    uint lsb  = (bits >> 16u) & 1u;
+    bits += 0x7FFFu + lsb;
+    return bits >> 16u;
+}
+
+void main() {
+    if (pc.mode == 0u) {
+        // Exact RMSNorm backward: 1 WG per token b
+        uint tid  = gl_LocalInvocationID.x;
+        uint base = gl_WorkGroupID.x * pc.N;
+        bool opw  = (pc.flags & 1u) != 0u;
+        bool addd = (pc.flags & 2u) != 0u;
+
+        float ss = 0.0;
+        float gx = 0.0;
+        for (uint i = tid; i < pc.N; i += 256u) {
+            float xv = A[pc.off_a + base + i];
+            float wt = B[pc.off_b + i];
+            float w  = opw ? (1.0 + wt) : wt;
+            float g  = C[base + i] * w;
+            ss = fma(xv, xv, ss);
+            gx = fma(g, xv, gx);
+        }
+        float tot_ss = wg_sum(ss);
+        float tot_gx = wg_sum(gx);
+        float inv_n  = 1.0 / float(pc.N);
+        float inv    = inversesqrt(tot_ss * inv_n + pc.val0);
+        float coeff  = (tot_gx * inv_n) * inv * inv;
+
+        for (uint i = tid; i < pc.N; i += 256u) {
+            float xv = A[pc.off_a + base + i];
+            float wt = B[pc.off_b + i];
+            float w  = opw ? (1.0 + wt) : wt;
+            float g  = C[base + i] * w;
+            float dx = inv * (g - xv * coeff);
+            uint oi  = pc.off_d + base + i;
+            if (addd) D[oi] += dx;
+            else      D[oi]  = dx;
+        }
+    } else if (pc.mode == 1u) {
+        // Exact SwiGLU / GeGLU backward
+        uint i = gl_GlobalInvocationID.x;
+        if (i >= pc.N) return;
+        float g  = A[pc.off_a + i];
+        float u  = B[pc.off_b + i];
+        float dz = C[i];
+        if ((pc.flags & 1u) == 0u) {
+            float sig   = 1.0 / (1.0 + exp(-clamp(g, -30.0, 30.0)));
+            float silu  = g * sig;
+            float dsilu = sig * (1.0 + g * (1.0 - sig));
+            D[pc.off_d + i] = dz * u * dsilu;
+            E[i]            = dz * silu;
+        } else {
+            float act, dact;
+            if (g > 10.0) { act = g; dact = 1.0; }
+            else if (g < -10.0) { act = 0.0; dact = 0.0; }
+            else {
+                const float c = 0.7978845608028654;
+                float g2 = g * g;
+                float u_t = c * (g + 0.044715 * g * g2);
+                float th = tanh(u_t);
+                float sech2 = 1.0 - th * th;
+                float du = c * (1.0 + 3.0 * 0.044715 * g2);
+                act = 0.5 * g * (1.0 + th);
+                dact = 0.5 * (1.0 + th) + 0.5 * g * sech2 * du;
+            }
+            D[pc.off_d + i] = dz * u * dact;
+            E[i]            = dz * act;
+        }
+    } else if (pc.mode == 2u) {
+        // Pack F32 -> BF16 (2 floats per thread)
+        uint pair = gl_GlobalInvocationID.x;
+        uint n_pairs = pc.N >> 1u;
+        if (pair >= n_pairs) return;
+        uint lo = f32_to_bf16_bits(A[pc.off_a + pair * 2u]);
+        uint hi = f32_to_bf16_bits(A[pc.off_a + pair * 2u + 1u]);
+        U[pc.off_u + pair] = lo | (hi << 16u);
+    } else if (pc.mode == 3u) {
+        // Unpack BF16 -> F32 (2 floats per thread)
+        uint pair = gl_GlobalInvocationID.x;
+        uint n_pairs = pc.N >> 1u;
+        if (pair >= n_pairs) return;
+        uint w = U[pc.off_u + pair];
+        D[pc.off_d + pair * 2u]      = uintBitsToFloat((w & 0xFFFFu) << 16u);
+        D[pc.off_d + pair * 2u + 1u] = uintBitsToFloat(w & 0xFFFF0000u);
+    } else if (pc.mode == 4u) {
+        uint i = gl_GlobalInvocationID.x;
+        if (i >= pc.N) return;
+        D[pc.off_d + i] += pc.val0 * A[pc.off_a + i];
+    } else if (pc.mode == 5u) {
+        // Full-Vocab Softmax Cross-Entropy Forward + Backward (1 WG per token b)
+        uint tid = gl_LocalInvocationID.x;
+        uint b   = gl_WorkGroupID.x;
+        uint tgt = U[pc.off_u + b];
+        uint base = b * pc.N;
+        if (tgt >= pc.N) {
+            // Masked (prompt) token -> zero gradient & zero loss
+            for (uint i = tid; i < pc.N; i += 256u) D[base + i] = 0.0;
+            if (tid == 0u) E[b] = 0.0;
+            return;
+        }
+        float w_tok = B[pc.off_b + b];
+        float lsc   = (pc.val0 > 0.0) ? pc.val0 : 1.0;
+        float cap   = pc.val1;
+
+        float lmax = -3.4e38;
+        for (uint i = tid; i < pc.N; i += 256u) {
+            float z = A[base + i] * lsc;
+            if (cap > 0.0) z = cap * tanh(z / cap);
+            lmax = max(lmax, z);
+        }
+        float mx = wg_max(lmax);
+
+        float lsum = 0.0;
+        for (uint i = tid; i < pc.N; i += 256u) {
+            float z = A[base + i] * lsc;
+            if (cap > 0.0) z = cap * tanh(z / cap);
+            lsum += exp(z - mx);
+        }
+        float inv_sum = 1.0 / max(wg_sum(lsum), 1e-30);
+
+        for (uint i = tid; i < pc.N; i += 256u) {
+            float z_raw = A[base + i] * lsc;
+            float z = z_raw;
+            float dcap = 1.0;
+            if (cap > 0.0) {
+                float th = tanh(z_raw / cap);
+                z = cap * th;
+                dcap = 1.0 - th * th;
+            }
+            float p = exp(z - mx) * inv_sum;
+            float g = (p - ((i == tgt) ? 1.0 : 0.0)) * w_tok * lsc * dcap;
+            D[base + i] = g;
+            if (i == tgt) {
+                E[b] = -log(max(p, 1e-30));
+            }
+        }
+    } else if (pc.mode == 6u) {
+        // Activation-guided Repo Energy Accumulator (Wanda L1 channel importance across chunk B=pc.flags)
+        uint j = gl_GlobalInvocationID.x;
+        if (j >= pc.N) return;
+        float acc = 0.0;
+        for (uint b = 0u; b < pc.flags; ++b) {
+            acc += abs(A[pc.off_a + b * pc.N + j]);
+        }
+        E[pc.off_d + j] += acc;
+    } else if (pc.mode == 7u) {
+        // Reversible Repo Pruning Mask (applies per-channel mask[off_b + j] to [B, N] activations/gradients)
+        uint idx = gl_GlobalInvocationID.x;
+        uint tot = pc.flags * pc.N;
+        if (idx >= tot) return;
+        uint j = idx % pc.N;
+        D[pc.off_d + idx] *= B[pc.off_b + j];
+    } else if (pc.mode == 8u) {
+        // Orochi X-Ray: Mean Signed Hidden-State Accumulator across chunk B=pc.flags (0 CPU-GPU sync!)
+        uint j = gl_GlobalInvocationID.x;
+        if (j >= pc.N) return;
+        float acc = 0.0;
+        for (uint b = 0u; b < pc.flags; ++b) {
+            acc += A[pc.off_a + b * pc.N + j];
+        }
+        E[pc.off_d + j] += acc;
+    } else if (pc.mode == 9u) {
+        // Orochi X-Ray: Live Conditional Activation Steering (CAST — 1 WG of 256 threads per token)
+        uint tid  = gl_LocalInvocationID.x;
+        uint base = pc.off_d + gl_WorkGroupID.x * pc.N;
+        float dot_db = 0.0;
+        float sum_d2 = 0.0;
+        float sum_b2 = 0.0;
+        for (uint i = tid; i < pc.N; i += 256u) {
+            float dv = D[base + i];
+            float bv = B[pc.off_b + i];
+            dot_db = fma(dv, bv, dot_db);
+            sum_d2 = fma(dv, dv, sum_d2);
+            sum_b2 = fma(bv, bv, sum_b2);
+        }
+        float tot_dot = wg_sum(dot_db);
+        float tot_d2  = wg_sum(sum_d2);
+        float tot_b2  = wg_sum(sum_b2);
+        float cos_sim = tot_dot / (sqrt(max(tot_d2, 1e-12)) * sqrt(max(tot_b2, 1e-12)));
+        if (pc.val1 <= -1.5 || cos_sim >= pc.val1) {
+            for (uint i = tid; i < pc.N; i += 256u) {
+                D[base + i] += pc.val0 * A[pc.off_a + i];
+            }
+        }
+    }
+}

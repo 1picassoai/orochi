@@ -23,7 +23,7 @@ layout(push_constant) uniform PC {
     float layer_scalar;
 } pc;
 
-shared float s_sg[32];
+shared float s_sg[64];
 
 void main() {
     uint tid  = gl_LocalInvocationID.x;
@@ -53,9 +53,11 @@ void main() {
         float sg1 = subgroupAdd(ss1);
         if (gl_SubgroupInvocationID == 0u) s_sg[gl_SubgroupID] = sg1;
         barrier();
-        float tot1 = 0.0;
-        if (tid < 32u) tot1 = subgroupAdd(s_sg[tid]);
-        if (tid == 0u) s_sg[0] = inversesqrt(tot1 / float(pc.N) + pc.eps1);
+        if (tid == 0u) {
+            float tot1 = 0.0;
+            for (uint i = 0u; i < gl_NumSubgroups; ++i) tot1 += s_sg[i];
+            s_sg[0] = inversesqrt(tot1 / float(pc.N) + pc.eps1);
+        }
         barrier();
         float inv1 = s_sg[0];
 
@@ -76,9 +78,11 @@ void main() {
         barrier();
         if (gl_SubgroupInvocationID == 0u) s_sg[gl_SubgroupID] = sg2;
         barrier();
-        float tot2 = 0.0;
-        if (tid < 32u) tot2 = subgroupAdd(s_sg[tid]);
-        if (tid == 0u) s_sg[0] = inversesqrt(tot2 / float(pc.N) + pc.eps2);
+        if (tid == 0u) {
+            float tot2 = 0.0;
+            for (uint i = 0u; i < gl_NumSubgroups; ++i) tot2 += s_sg[i];
+            s_sg[0] = inversesqrt(tot2 / float(pc.N) + pc.eps2);
+        }
         barrier();
         float inv2 = s_sg[0];
 
@@ -102,9 +106,11 @@ void main() {
     float sg1 = subgroupAdd(ss1);
     if (gl_SubgroupInvocationID == 0u) s_sg[gl_SubgroupID] = sg1;
     barrier();
-    float tot1 = 0.0;
-    if (tid < 32u) tot1 = subgroupAdd(s_sg[tid]);
-    if (tid == 0u) s_sg[0] = inversesqrt(tot1 / float(pc.N) + pc.eps1);
+    if (tid == 0u) {
+        float tot1 = 0.0;
+        for (uint i = 0u; i < gl_NumSubgroups; ++i) tot1 += s_sg[i];
+        s_sg[0] = inversesqrt(tot1 / float(pc.N) + pc.eps1);
+    }
     barrier();
     float inv1 = s_sg[0];
 
@@ -119,9 +125,11 @@ void main() {
     barrier();
     if (gl_SubgroupInvocationID == 0u) s_sg[gl_SubgroupID] = sg2;
     barrier();
-    float tot2 = 0.0;
-    if (tid < 32u) tot2 = subgroupAdd(s_sg[tid]);
-    if (tid == 0u) s_sg[0] = inversesqrt(tot2 / float(pc.N) + pc.eps2);
+    if (tid == 0u) {
+        float tot2 = 0.0;
+        for (uint i = 0u; i < gl_NumSubgroups; ++i) tot2 += s_sg[i];
+        s_sg[0] = inversesqrt(tot2 / float(pc.N) + pc.eps2);
+    }
     barrier();
     float inv2 = s_sg[0];
 

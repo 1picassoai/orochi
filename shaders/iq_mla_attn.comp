@@ -1,0 +1,243 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+// iq_mla_attn.comp — On-GPU Pure Vulkan 1.2 Full-Context MLA Attention (Raw Sliding-Window + Compressed KV!)
+// Fuses: RoPE(Q, KV) + KV-Cache Write + 64-Head Flash-MHA over [raw_start..pos] U [comp 0..n_vis_comp) + Sinks + De-RoPE!
+// Dispatch: (64, 1, 1) workgroups (1 WG of 128 threads per head -> 4 floats/thread).
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf  { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) buffer XBuf           { float x_buf[]; };
+layout(std430, set = 0, binding = 2) readonly buffer YBuf  { float y_buf[]; };
+layout(std430, set = 0, binding = 3) buffer KVCacheBuf     { uint kv_cache[]; };
+
+layout(push_constant) uniform PC {
+    uint q_y_off;         // offset of Q[B*64*512] in YBuf
+    uint kv_x_off;        // offset of RMSNorm'd KV[B*512] in XBuf
+    uint sinks_w_off;     // float offset of attn_sinks[64] in WBuf
+    uint kv_layer_base;   // float offset = layer * 512 * 512 in KVCacheBuf
+    uint pos;             // current token position (or pos0 in batched mode)
+    uint raw_start;       // single-tok: max(0, pos-127); batched: src_r (1 or 2)
+    uint use_comp_out;    // bit 0 = use_comp, bits 1..31 = out_x_off
+    uint comp_layer_base; // u32/float offset in KVCacheBuf for packed FP16 compressed KV (256 u32/row!)
+    uint n_vis_comp;      // 0xFFFFFFFF = batched KV-write; bit 31 = use sparse top_k=512 table at w_f32[4159488 + bt*512..]
+} pc;
+
+shared float s_kv[512];
+shared vec4  s_red4[4];
+shared vec4  s_dot4;
+
+// Power-of-2 circular raw KV ring buffer (512 >= n_swa(128) + CHUNK_B(64) = 192 -> 40 MiB total for all 40 layers at ANY max_ctx!)
+const uint RAW_RING_MASK = 511u;
+// Unified sparse top_k=512 index table base in b_aux (room for CHUNK_B=64 x 512 = 32,768 uint32s: 4159488..4192256)
+const uint TOPK_AUX_BASE = 4159488u;
+
+vec4 load_comp_fp16(uint row_idx, uint tid) {
+    uint r = pc.comp_layer_base + row_idx * 256u + (tid << 1);
+    return vec4(unpackHalf2x16(kv_cache[r]),
+                unpackHalf2x16(kv_cache[r + 1u]));
+}
+
+void apply_rope_pair(inout float x0, inout float x1, uint pair_idx, uint pos, uint use_comp, float sin_sign) {
+    float base = (use_comp != 0u) ? 160000.0 : 10000.0;
+    float theta_ex = float(pos) * pow(base, -2.0 * float(pair_idx) / 64.0);
+    float th = theta_ex;
+    if (use_comp != 0u) {
+        float y = (float(pair_idx) - 15.0) / 10.0;
+        float ramp = 1.0 - clamp(y, 0.0, 1.0);
+        th = (0.0625 * theta_ex) * (1.0 - ramp) + theta_ex * ramp;
+    }
+    float c = cos(th);
+    float s = sin(th) * sin_sign;
+    float r0 = x0 * c - x1 * s;
+    float r1 = x0 * s + x1 * c;
+    x0 = r0;
+    x1 = r1;
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint d0  = tid * 4u;
+    uint use_comp  = pc.use_comp_out & 1u;
+    uint out_x_off = pc.use_comp_out >> 1;
+
+    // Fast Batched KV-Write Mode (n_vis_comp == 0xFFFFFFFFu): (B, 1, 1) writes all B RoPE'd KV rows in 1 dispatch!
+    if (pc.n_vis_comp == 0xFFFFFFFFu) {
+        uint bt = gl_WorkGroupID.x;
+        uint pos_t = pc.pos + bt;
+        uint kb = pc.kv_x_off + bt * 512u + d0;
+        float k0 = x_buf[kb + 0u], k1 = x_buf[kb + 1u], k2 = x_buf[kb + 2u], k3 = x_buf[kb + 3u];
+        if (d0 >= 448u) {
+            uint p0 = (d0 - 448u) >> 1;
+            apply_rope_pair(k0, k1, p0,      pos_t, use_comp, 1.0);
+            apply_rope_pair(k2, k3, p0 + 1u, pos_t, use_comp, 1.0);
+        }
+        uint kw = pc.kv_layer_base + (pos_t & RAW_RING_MASK) * 512u + d0;
+        kv_cache[kw + 0u] = floatBitsToUint(k0); kv_cache[kw + 1u] = floatBitsToUint(k1);
+        kv_cache[kw + 2u] = floatBitsToUint(k2); kv_cache[kw + 3u] = floatBitsToUint(k3);
+        return;
+    }
+
+    uint h  = gl_WorkGroupID.x;
+    uint bt = gl_WorkGroupID.y;
+    bool batched = (gl_NumWorkGroups.y > 1u);
+    uint cur_pos = pc.pos + bt;
+    // DeepSeek-V4.1: ALL 40 raw KV layers use SWA-128 (layers 0..1 local-only SWA-128, layers 2..39 SWA-128 + CSA2 compressed KV)
+    uint cur_raw_start = batched ? ((cur_pos >= 128u) ? (cur_pos - 127u) : 0u) : pc.raw_start;
+
+    // 1. Load & RoPE KV[512] into shared memory (single-token mode writes KV cache; batched mode already wrote it!)
+    if (!batched) {
+        float k0 = x_buf[pc.kv_x_off + d0 + 0u];
+        float k1 = x_buf[pc.kv_x_off + d0 + 1u];
+        float k2 = x_buf[pc.kv_x_off + d0 + 2u];
+        float k3 = x_buf[pc.kv_x_off + d0 + 3u];
+        if (d0 >= 448u) {
+            uint p0 = (d0 - 448u) >> 1;
+            apply_rope_pair(k0, k1, p0,      cur_pos, use_comp, 1.0);
+            apply_rope_pair(k2, k3, p0 + 1u, cur_pos, use_comp, 1.0);
+        }
+        s_kv[d0 + 0u] = k0; s_kv[d0 + 1u] = k1; s_kv[d0 + 2u] = k2; s_kv[d0 + 3u] = k3;
+        if (h == 0u) {
+            uint kw = pc.kv_layer_base + (cur_pos & RAW_RING_MASK) * 512u + d0;
+            kv_cache[kw + 0u] = floatBitsToUint(k0); kv_cache[kw + 1u] = floatBitsToUint(k1);
+            kv_cache[kw + 2u] = floatBitsToUint(k2); kv_cache[kw + 3u] = floatBitsToUint(k3);
+        }
+    }
+
+    // 2. Load & RoPE Q[bt, h, 0..511]
+    uint qb = pc.q_y_off + bt * 32768u + h * 512u + d0;
+    float q0 = y_buf[qb + 0u], q1 = y_buf[qb + 1u], q2 = y_buf[qb + 2u], q3 = y_buf[qb + 3u];
+    if (d0 >= 448u) {
+        uint p0 = (d0 - 448u) >> 1;
+        apply_rope_pair(q0, q1, p0,      cur_pos, use_comp, 1.0);
+        apply_rope_pair(q2, q3, p0 + 1u, cur_pos, use_comp, 1.0);
+    }
+    if (!batched) barrier();
+
+    // 3. Online Flash-Softmax MHA with learnable sink logit!
+    const float kq_scale = 0.04419417382415922; // 1 / sqrt(512)
+    float m_max = uintBitsToFloat(w_u32[pc.sinks_w_off + h]);
+    float l_sum = 1.0;
+    float o0 = 0.0, o1 = 0.0, o2 = 0.0, o3 = 0.0;
+
+    // 3a. Visible Compressed KV rows (packed FP16 in KVCacheBuf: 256 u32/row = 2x less VRAM & 2x faster BW!)
+    // Supports BOTH sequential 0..n_comp-1 AND sparse Lightning Indexer top_k=512 in single-tok AND batched prefill!
+    uint n_vis_val = pc.n_vis_comp & 0x7FFFFFFFu;
+    bool idx_flag  = (pc.n_vis_comp & 0x80000000u) != 0u;
+    uint n_avail   = batched
+        ? ((pc.raw_start > 0u && cur_raw_start > 0u) ? min(n_vis_val, cur_raw_start / pc.raw_start) : 0u)
+        : n_vis_val;
+    bool use_idx   = idx_flag && (!batched || n_avail > 512u);
+    uint n_comp    = use_idx ? (batched ? 512u : n_vis_val) : n_avail;
+    uint idx_base  = TOPK_AUX_BASE + bt * 512u;
+    uint c = 0u;
+    for (; c + 3u < n_comp; c += 4u) {
+        uint i0 = use_idx ? w_u32[idx_base + c + 0u] : (c + 0u);
+        uint i1 = use_idx ? w_u32[idx_base + c + 1u] : (c + 1u);
+        uint i2 = use_idx ? w_u32[idx_base + c + 2u] : (c + 2u);
+        uint i3 = use_idx ? w_u32[idx_base + c + 3u] : (c + 3u);
+        vec4 v0 = load_comp_fp16(i0, tid);
+        vec4 v1 = load_comp_fp16(i1, tid);
+        vec4 v2 = load_comp_fp16(i2, tid);
+        vec4 v3 = load_comp_fp16(i3, tid);
+        vec4 qv = vec4(q0, q1, q2, q3);
+        vec4 part = vec4(dot(qv, v0), dot(qv, v1), dot(qv, v2), dot(qv, v3));
+        vec4 wsum = subgroupAdd(part);
+        if ((tid & 31u) == 0u) s_red4[tid >> 5] = wsum;
+        barrier();
+        if (tid == 0u) s_dot4 = ((s_red4[0] + s_red4[1]) + (s_red4[2] + s_red4[3])) * kq_scale;
+        barrier();
+        vec4 sc = s_dot4;
+        float m_blk = max(max(sc.x, sc.y), max(sc.z, sc.w));
+        float m_new = max(m_max, m_blk);
+        float alpha = exp(m_max - m_new);
+        vec4 pv = exp(sc - vec4(m_new));
+        o0 = o0 * alpha + pv.x * v0.x + pv.y * v1.x + pv.z * v2.x + pv.w * v3.x;
+        o1 = o1 * alpha + pv.x * v0.y + pv.y * v1.y + pv.z * v2.y + pv.w * v3.y;
+        o2 = o2 * alpha + pv.x * v0.z + pv.y * v1.z + pv.z * v2.z + pv.w * v3.z;
+        o3 = o3 * alpha + pv.x * v0.w + pv.y * v1.w + pv.z * v2.w + pv.w * v3.w;
+        l_sum = l_sum * alpha + (pv.x + pv.y + pv.z + pv.w);
+        m_max = m_new;
+    }
+    for (; c < n_comp; ++c) {
+        uint i0 = use_idx ? w_u32[idx_base + c] : c;
+        vec4 v0 = load_comp_fp16(i0, tid);
+        float wsum = subgroupAdd(dot(vec4(q0, q1, q2, q3), v0));
+        if ((tid & 31u) == 0u) s_red4[tid >> 5].x = wsum;
+        barrier();
+        if (tid == 0u) s_dot4.x = ((s_red4[0].x + s_red4[1].x) + (s_red4[2].x + s_red4[3].x)) * kq_scale;
+        barrier();
+        float sc = s_dot4.x;
+        float m_new = max(m_max, sc);
+        float alpha = exp(m_max - m_new);
+        float pv = exp(sc - m_new);
+        o0 = o0 * alpha + pv * v0.x; o1 = o1 * alpha + pv * v0.y;
+        o2 = o2 * alpha + pv * v0.z; o3 = o3 * alpha + pv * v0.w;
+        l_sum = l_sum * alpha + pv;
+        m_max = m_new;
+    }
+
+    // 3b. Raw KV window [cur_raw_start .. cur_pos] — 4-token unrolled for [cur_raw_start .. cur_pos-1], then cur_pos!
+    uint t = cur_raw_start;
+    for (; t + 3u < cur_pos; t += 4u) {
+        uint r0 = pc.kv_layer_base + ((t + 0u) & RAW_RING_MASK) * 512u + d0;
+        uint r1 = pc.kv_layer_base + ((t + 1u) & RAW_RING_MASK) * 512u + d0;
+        uint r2 = pc.kv_layer_base + ((t + 2u) & RAW_RING_MASK) * 512u + d0;
+        uint r3 = pc.kv_layer_base + ((t + 3u) & RAW_RING_MASK) * 512u + d0;
+        vec4 v0 = vec4(uintBitsToFloat(kv_cache[r0]), uintBitsToFloat(kv_cache[r0+1u]), uintBitsToFloat(kv_cache[r0+2u]), uintBitsToFloat(kv_cache[r0+3u]));
+        vec4 v1 = vec4(uintBitsToFloat(kv_cache[r1]), uintBitsToFloat(kv_cache[r1+1u]), uintBitsToFloat(kv_cache[r1+2u]), uintBitsToFloat(kv_cache[r1+3u]));
+        vec4 v2 = vec4(uintBitsToFloat(kv_cache[r2]), uintBitsToFloat(kv_cache[r2+1u]), uintBitsToFloat(kv_cache[r2+2u]), uintBitsToFloat(kv_cache[r2+3u]));
+        vec4 v3 = vec4(uintBitsToFloat(kv_cache[r3]), uintBitsToFloat(kv_cache[r3+1u]), uintBitsToFloat(kv_cache[r3+2u]), uintBitsToFloat(kv_cache[r3+3u]));
+        vec4 qv = vec4(q0, q1, q2, q3);
+        vec4 part = vec4(dot(qv, v0), dot(qv, v1), dot(qv, v2), dot(qv, v3));
+        vec4 wsum = subgroupAdd(part);
+        if ((tid & 31u) == 0u) s_red4[tid >> 5] = wsum;
+        barrier();
+        if (tid == 0u) s_dot4 = ((s_red4[0] + s_red4[1]) + (s_red4[2] + s_red4[3])) * kq_scale;
+        barrier();
+        vec4 sc = s_dot4;
+        float m_blk = max(max(sc.x, sc.y), max(sc.z, sc.w));
+        float m_new = max(m_max, m_blk);
+        float alpha = exp(m_max - m_new);
+        vec4 pv = exp(sc - vec4(m_new));
+        o0 = o0 * alpha + pv.x * v0.x + pv.y * v1.x + pv.z * v2.x + pv.w * v3.x;
+        o1 = o1 * alpha + pv.x * v0.y + pv.y * v1.y + pv.z * v2.y + pv.w * v3.y;
+        o2 = o2 * alpha + pv.x * v0.z + pv.y * v1.z + pv.z * v2.z + pv.w * v3.z;
+        o3 = o3 * alpha + pv.x * v0.w + pv.y * v1.w + pv.z * v2.w + pv.w * v3.w;
+        l_sum = l_sum * alpha + (pv.x + pv.y + pv.z + pv.w);
+        m_max = m_new;
+    }
+    for (; t <= cur_pos; ++t) {
+        vec4 v0;
+        if (!batched && t == cur_pos) {
+            v0 = vec4(s_kv[d0], s_kv[d0+1u], s_kv[d0+2u], s_kv[d0+3u]);
+        } else {
+            uint r0 = pc.kv_layer_base + (t & RAW_RING_MASK) * 512u + d0;
+            v0 = vec4(uintBitsToFloat(kv_cache[r0]), uintBitsToFloat(kv_cache[r0+1u]), uintBitsToFloat(kv_cache[r0+2u]), uintBitsToFloat(kv_cache[r0+3u]));
+        }
+        float wsum = subgroupAdd(dot(vec4(q0, q1, q2, q3), v0));
+        if ((tid & 31u) == 0u) s_red4[tid >> 5].x = wsum;
+        barrier();
+        if (tid == 0u) s_dot4.x = ((s_red4[0].x + s_red4[1].x) + (s_red4[2].x + s_red4[3].x)) * kq_scale;
+        barrier();
+        float sc = s_dot4.x;
+        float m_new = max(m_max, sc);
+        float alpha = exp(m_max - m_new);
+        float pv = exp(sc - m_new);
+        o0 = o0 * alpha + pv * v0.x; o1 = o1 * alpha + pv * v0.y;
+        o2 = o2 * alpha + pv * v0.z; o3 = o3 * alpha + pv * v0.w;
+        l_sum = l_sum * alpha + pv;
+        m_max = m_new;
+    }
+
+    float inv_l = 1.0 / l_sum;
+    o0 *= inv_l; o1 *= inv_l; o2 *= inv_l; o3 *= inv_l;
+
+    // 4. Inverse RoPE (De-RoPE, sin_sign = -1.0)
+    if (d0 >= 448u) {
+        uint p0 = (d0 - 448u) >> 1;
+        apply_rope_pair(o0, o1, p0,      cur_pos, use_comp, -1.0);
+        apply_rope_pair(o2, o3, p0 + 1u, cur_pos, use_comp, -1.0);
+    }
+    uint ob = out_x_off + bt * 32768u + h * 512u + d0;
+    x_buf[ob + 0u] = o0; x_buf[ob + 1u] = o1; x_buf[ob + 2u] = o2; x_buf[ob + 3u] = o3;
+}

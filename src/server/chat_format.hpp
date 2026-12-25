@@ -9,7 +9,7 @@
 
 namespace orochi {
 
-static std::string json_escape(const std::string& s) {
+inline std::string json_escape(const std::string& s) {
     std::string o; o.reserve(s.size() + 16);
     for (unsigned char c : s) {
         if (c == '"') o += "\\\"";
@@ -23,12 +23,12 @@ static std::string json_escape(const std::string& s) {
     return o;
 }
 
-static bool is_eos(const ModelConfig& C, int tok) {
+inline bool is_eos(const ModelConfig& C, int tok) {
     for (int e : C.eos_token_ids) if (e == tok) return true;
     return false;
 }
 
-static std::vector<std::pair<std::string, std::string>> parse_messages(const std::string& body) {
+inline std::vector<std::pair<std::string, std::string>> parse_messages(const std::string& body) {
     std::vector<std::pair<std::string, std::string>> msgs;
     size_t pos = 0;
     while (pos < body.size()) {
@@ -54,7 +54,7 @@ static std::vector<std::pair<std::string, std::string>> parse_messages(const std
     return msgs;
 }
 
-static std::string format_chat_msgs(const BpeTokenizer& tok, const ModelConfig& C,
+inline std::string format_chat_msgs(const BpeTokenizer& tok, const ModelConfig& C,
                                     const std::vector<std::pair<std::string, std::string>>& msgs,
                                     bool enable_think = false) {
     if (tok.token_to_id("<|im_start|>") >= 0) {
@@ -159,7 +159,7 @@ static std::string format_chat_msgs(const BpeTokenizer& tok, const ModelConfig& 
 }
 
 
-static std::string format_chat_suffix(const BpeTokenizer& tok, const ModelConfig& C,
+inline std::string format_chat_suffix(const BpeTokenizer& tok, const ModelConfig& C,
                                       const std::vector<std::pair<std::string, std::string>>& msgs,
                                       size_t start_idx, bool enable_think = false) {
     if (tok.token_to_id("<|im_start|>") >= 0) {
@@ -227,14 +227,14 @@ static std::string format_chat_suffix(const BpeTokenizer& tok, const ModelConfig
     return s + "assistant:";
 }
 
-static std::string trim_ws(const std::string& x) {
+inline std::string trim_ws(const std::string& x) {
     size_t a = 0, b = x.size();
     while (a < b && (x[a] == ' ' || x[a] == '\n' || x[a] == '\r' || x[a] == '\t')) ++a;
     while (b > a && (x[b-1] == ' ' || x[b-1] == '\n' || x[b-1] == '\r' || x[b-1] == '\t')) --b;
     return x.substr(a, b - a);
 }
 
-static std::string strip_think_block(const std::string& x) {
+inline std::string strip_think_block(const std::string& x) {
     static const char* kEnds[] = {
         "<|eom|><|start|>assistant to=user<|message|>",
         "<|start|>assistant to=user<|message|>",
@@ -249,12 +249,12 @@ static std::string strip_think_block(const std::string& x) {
     return trim_ws(x);
 }
 
-static std::string format_chat(const BpeTokenizer& tok, const ModelConfig& C, const std::string& user_msg) {
+inline std::string format_chat(const BpeTokenizer& tok, const ModelConfig& C, const std::string& user_msg) {
     return format_chat_msgs(tok, C, {{"user", user_msg}}, false);
 }
 
 // Persistent Repo Brain prefix/followup split on exact special-token boundaries (100% prefix cache hit!)
-static std::string format_brain_system_prefix(const BpeTokenizer& tok, const ModelConfig& C,
+inline std::string format_brain_system_prefix(const BpeTokenizer& tok, const ModelConfig& C,
                                               const std::string& sys_text) {
     (void)C;
     if (tok.token_to_id("<|im_start|>") >= 0) {
@@ -289,7 +289,7 @@ static std::string format_brain_system_prefix(const BpeTokenizer& tok, const Mod
     return "system: " + sys_text + "\n";
 }
 
-static std::string format_brain_followup(const BpeTokenizer& tok, const ModelConfig& C,
+inline std::string format_brain_followup(const BpeTokenizer& tok, const ModelConfig& C,
                                          const std::vector<std::pair<std::string, std::string>>& msgs,
                                          bool enable_think = false) {
     if (tok.token_to_id("<|im_start|>") >= 0) {

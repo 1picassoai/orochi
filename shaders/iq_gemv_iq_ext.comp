@@ -1,0 +1,204 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+// iq_gemv_iq_ext.comp — 2-Row/Warp + Shared-Memory Grid Pure Vulkan 1.2 GEMV for IQ1_M (qt=0), IQ2_XXS (qt=1), IQ2_XS (qt=2)!
+// Loads the exact 22.6 KB combined IQ grid into 0-latency on-chip shared memory!
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 2) buffer YBuf { float y_out[]; };
+layout(std430, set = 0, binding = 3) readonly buffer GridBuf { uvec2 grid_u64[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off;
+    uint y_off;
+    uint N;
+    uint K;
+    uint mode_qt; // low 4 bits = mode (0=store, 1=add); bits 4..7 = qt (0=IQ1_M, 1=IQ2_XXS, 2=IQ2_XS, 3=IQ2_S)
+    float scale;
+} pc;
+
+shared uvec2 s_grid[2832]; // 22.6 KB on-chip SMEM!
+
+uint get_ksign(uint idx) {
+    uvec2 p = s_grid[2816u + (idx >> 3)];
+    uint byte_in = idx & 7u;
+    uint word = (byte_in < 4u) ? p.x : p.y;
+    return (word >> ((byte_in & 3u) * 8u)) & 0xFFu;
+}
+
+float apply_signs_dot(uvec2 g, uint signs, vec4 xv0, vec4 xv1) {
+    vec4 g0 = vec4(
+        float((g.x >>  0) & 0xFFu) * (((signs &   1u) != 0u) ? -1.0 : 1.0),
+        float((g.x >>  8) & 0xFFu) * (((signs &   2u) != 0u) ? -1.0 : 1.0),
+        float((g.x >> 16) & 0xFFu) * (((signs &   4u) != 0u) ? -1.0 : 1.0),
+        float((g.x >> 24) & 0xFFu) * (((signs &   8u) != 0u) ? -1.0 : 1.0)
+    );
+    vec4 g1 = vec4(
+        float((g.y >>  0) & 0xFFu) * (((signs &  16u) != 0u) ? -1.0 : 1.0),
+        float((g.y >>  8) & 0xFFu) * (((signs &  32u) != 0u) ? -1.0 : 1.0),
+        float((g.y >> 16) & 0xFFu) * (((signs &  64u) != 0u) ? -1.0 : 1.0),
+        float((g.y >> 24) & 0xFFu) * (((signs & 128u) != 0u) ? -1.0 : 1.0)
+    );
+    return dot(g0, xv0) + dot(g1, xv1);
+}
+
+float iq1m_blk_dot(uint blk, uint ib, uint l, vec4 xv0, vec4 xv1, float sx) {
+    uint s01 = w_u32[blk + 12u];
+    uint s23 = w_u32[blk + 13u];
+    uint sc0 = s01 & 0xFFFFu, sc1 = s01 >> 16;
+    uint sc2 = s23 & 0xFFFFu, sc3 = s23 >> 16;
+    uint d_u16 = (sc0 >> 12) | ((sc1 >> 8) & 0x00F0u) | ((sc2 >> 4) & 0x0F00u) | (sc3 & 0xF000u);
+    float d = unpackHalf2x16(d_u16).x;
+    uint sc_sel = (ib < 2u) ? sc0 : ((ib < 4u) ? sc1 : ((ib < 6u) ? sc2 : sc3));
+    uint sh_sc = 6u * (ib & 1u) + ((l >= 2u) ? 3u : 0u);
+    float dl = d * float(2u * ((sc_sel >> sh_sc) & 7u) + 1u);
+
+    uint qsw = w_u32[blk + ib];
+    uint qhw_pair = w_u32[blk + 8u + (ib >> 1)];
+    uint qh16 = ((ib & 1u) == 0u) ? (qhw_pair & 0xFFFFu) : (qhw_pair >> 16);
+    uint qhb  = (l < 2u) ? (qh16 & 0xFFu) : (qh16 >> 8);
+    uint hi3  = ((l & 1u) == 0u) ? ((qhb << 8) & 0x700u) : ((qhb << 4) & 0x700u);
+    uint gidx = ((qsw >> (8u * l)) & 0xFFu) | hi3;
+    float delta = (((qhb & (((l & 1u) == 0u) ? 0x08u : 0x80u)) != 0u) ? -0.125 : 0.125);
+
+    uvec2 g = s_grid[gidx];
+    vec4 gv0 = vec4(float(bitfieldExtract(int(g.x), 0, 8)), float(bitfieldExtract(int(g.x), 8, 8)),
+                    float(bitfieldExtract(int(g.x), 16, 8)), float(bitfieldExtract(int(g.x), 24, 8)));
+    vec4 gv1 = vec4(float(bitfieldExtract(int(g.y), 0, 8)), float(bitfieldExtract(int(g.y), 8, 8)),
+                    float(bitfieldExtract(int(g.y), 16, 8)), float(bitfieldExtract(int(g.y), 24, 8)));
+    return dl * (dot(gv0, xv0) + dot(gv1, xv1) + delta * sx);
+}
+
+void main() {
+    uint qt = (pc.mode_qt >> 4) & 0xFu;
+    uint lid = gl_LocalInvocationID.y * 32u + gl_LocalInvocationID.x;
+    if (qt == 0u) {
+        for (uint i = lid; i < 2048u; i += 128u) s_grid[i] = grid_u64[i];
+    } else if (qt == 1u) {
+        // IQ2_XXS: only load 256 iq2xxs_grid + 16 ksigns_iq2xs (2.1 KB instead of 6.2 KB!)
+        for (uint i = lid; i < 256u; i += 128u) s_grid[2048u + i] = grid_u64[2048u + i];
+        if (lid < 16u) s_grid[2816u + lid] = grid_u64[2816u + lid];
+    } else if (qt == 3u) {
+        for (uint i = lid; i < 1024u; i += 128u) s_grid[i] = grid_u64[2832u + i];
+    } else {
+        for (uint i = 2304u + lid; i < 2832u; i += 128u) s_grid[i] = grid_u64[i];
+    }
+    barrier();
+
+    uint lane = gl_LocalInvocationID.x;
+    uint row0 = (gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y) * 2u;
+    if (row0 >= pc.N) return;
+    bool has1 = (row0 + 1u) < pc.N;
+
+    uint mode = pc.mode_qt & 0xFu;
+    uint nb   = pc.K >> 8;
+    uint ib = lane >> 2;
+    uint l  = lane & 3u;
+    uint x4_off = (pc.x_off >> 2) + (ib << 3) + (l << 1);
+
+    float a0 = 0.0, a1 = 0.0;
+    if (qt == 0u) {
+        uint rs = nb * 14u;
+        uint r0 = pc.w_off_u32 + row0 * rs;
+        uint r1 = r0 + rs;
+        for (uint b = 0u; b < nb; ++b) {
+            uint xb = x4_off + (b << 6);
+            vec4 xv0 = x4[xb], xv1 = x4[xb + 1u];
+            float sx = (xv0.x + xv0.y) + (xv0.z + xv0.w) + (xv1.x + xv1.y) + (xv1.z + xv1.w);
+            a0 += iq1m_blk_dot(r0 + b * 14u, ib, l, xv0, xv1, sx);
+            if (has1) a1 += iq1m_blk_dot(r1 + b * 14u, ib, l, xv0, xv1, sx);
+        }
+    } else if (qt == 1u) {
+        uint rs = nb * 17u;
+        uint r0 = pc.w_off_u32 + row0 * rs;
+        uint r1 = r0 + rs;
+        for (uint b = 0u; b < nb; ++b) {
+            uint xb = x4_off + (b << 6);
+            vec4 xv0 = x4[xb], xv1 = x4[xb + 1u];
+            uint b0 = r0 + b * 17u;
+            float d0 = uintBitsToFloat(w_u32[b0]);
+            uint aux0 = w_u32[b0 + 1u + ib * 2u];
+            uint aux1 = w_u32[b0 + 2u + ib * 2u];
+            a0 += d0 * (0.5 + float(aux1 >> 28)) * 0.25 * apply_signs_dot(s_grid[2048u + ((aux0 >> (8u * l)) & 0xFFu)], get_ksign((aux1 >> (7u * l)) & 127u), xv0, xv1);
+            if (has1) {
+                uint b1 = r1 + b * 17u;
+                float d1 = uintBitsToFloat(w_u32[b1]);
+                uint bx0 = w_u32[b1 + 1u + ib * 2u];
+                uint bx1 = w_u32[b1 + 2u + ib * 2u];
+                a1 += d1 * (0.5 + float(bx1 >> 28)) * 0.25 * apply_signs_dot(s_grid[2048u + ((bx0 >> (8u * l)) & 0xFFu)], get_ksign((bx1 >> (7u * l)) & 127u), xv0, xv1);
+            }
+        }
+    } else if (qt == 2u) {
+        uint rs = nb * 19u;
+        uint r0 = pc.w_off_u32 + row0 * rs;
+        uint r1 = r0 + rs;
+        for (uint b = 0u; b < nb; ++b) {
+            uint xb = x4_off + (b << 6);
+            vec4 xv0 = x4[xb], xv1 = x4[xb + 1u];
+            uint b0 = r0 + b * 19u;
+            float d0 = uintBitsToFloat(w_u32[b0]);
+            uint sc_w = w_u32[b0 + 17u + (ib >> 2)];
+            uint sc_b = (sc_w >> ((ib & 3u) * 8u)) & 0xFFu;
+            float db0 = d0 * (0.5 + float((l < 2u) ? (sc_b & 15u) : (sc_b >> 4))) * 0.25;
+            uint qpair = w_u32[b0 + 1u + ib * 2u + (l >> 1)];
+            uint qv = ((l & 1u) == 0u) ? (qpair & 0xFFFFu) : (qpair >> 16);
+            a0 += db0 * apply_signs_dot(s_grid[2304u + (qv & 511u)], get_ksign(qv >> 9), xv0, xv1);
+            if (has1) {
+                uint b1 = r1 + b * 19u;
+                float d1 = uintBitsToFloat(w_u32[b1]);
+                uint sw1 = w_u32[b1 + 17u + (ib >> 2)];
+                uint sb1 = (sw1 >> ((ib & 3u) * 8u)) & 0xFFu;
+                float db1 = d1 * (0.5 + float((l < 2u) ? (sb1 & 15u) : (sb1 >> 4))) * 0.25;
+                uint qp1 = w_u32[b1 + 1u + ib * 2u + (l >> 1)];
+                uint qv1 = ((l & 1u) == 0u) ? (qp1 & 0xFFFFu) : (qp1 >> 16);
+                a1 += db1 * apply_signs_dot(s_grid[2304u + (qv1 & 511u)], get_ksign(qv1 >> 9), xv0, xv1);
+            }
+        }
+    } else {
+        // qt == 3u: IQ2_S (21 u32/block: f32 d + qs[8 u32] + signs[8 u32] + qh[2 u32] + scales[2 u32])
+        uint rs = nb * 21u;
+        uint r0 = pc.w_off_u32 + row0 * rs;
+        uint r1 = r0 + rs;
+        uint qh_sh = 8u - 2u * l;
+        for (uint b = 0u; b < nb; ++b) {
+            uint xb = x4_off + (b << 6);
+            vec4 xv0 = x4[xb], xv1 = x4[xb + 1u];
+            uint b0 = r0 + b * 21u;
+            float d0 = uintBitsToFloat(w_u32[b0]);
+            uint qsw0 = w_u32[b0 + 1u + ib];
+            uint sgw0 = w_u32[b0 + 9u + ib];
+            uint qhb0 = (w_u32[b0 + 17u + (ib >> 2)] >> ((ib & 3u) * 8u)) & 0xFFu;
+            uint scb0 = (w_u32[b0 + 19u + (ib >> 2)] >> ((ib & 3u) * 8u)) & 0xFFu;
+            float db0 = d0 * (0.5 + float((l < 2u) ? (scb0 & 15u) : (scb0 >> 4))) * 0.25;
+            uint gi0  = ((qsw0 >> (8u * l)) & 0xFFu) | ((qhb0 << qh_sh) & 0x300u);
+            uint sg0  = (sgw0 >> (8u * l)) & 0xFFu;
+            a0 += db0 * apply_signs_dot(s_grid[gi0], sg0, xv0, xv1);
+            if (has1) {
+                uint b1 = r1 + b * 21u;
+                float d1 = uintBitsToFloat(w_u32[b1]);
+                uint qsw1 = w_u32[b1 + 1u + ib];
+                uint sgw1 = w_u32[b1 + 9u + ib];
+                uint qhb1 = (w_u32[b1 + 17u + (ib >> 2)] >> ((ib & 3u) * 8u)) & 0xFFu;
+                uint scb1 = (w_u32[b1 + 19u + (ib >> 2)] >> ((ib & 3u) * 8u)) & 0xFFu;
+                float db1 = d1 * (0.5 + float((l < 2u) ? (scb1 & 15u) : (scb1 >> 4))) * 0.25;
+                uint gi1  = ((qsw1 >> (8u * l)) & 0xFFu) | ((qhb1 << qh_sh) & 0x300u);
+                uint sg1  = (sgw1 >> (8u * l)) & 0xFFu;
+                a1 += db1 * apply_signs_dot(s_grid[gi1], sg1, xv0, xv1);
+            }
+        }
+    }
+
+    float v0 = subgroupAdd(a0) * pc.scale;
+    float v1 = has1 ? (subgroupAdd(a1) * pc.scale) : 0.0;
+    if (lane == 0u) {
+        if (mode == 0u) {
+            y_out[pc.y_off + row0] = v0;
+            if (has1) y_out[pc.y_off + row0 + 1u] = v1;
+        } else {
+            y_out[pc.y_off + row0] += v0;
+            if (has1) y_out[pc.y_off + row0 + 1u] += v1;
+        }
+    }
+}

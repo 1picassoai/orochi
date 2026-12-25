@@ -1,0 +1,287 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+// iq_qwen35_ops.comp — Unified Pure Vulkan 1.2 Compute Ops for Qwen3.5-397B-A17B
+// Uses exact same 4-binding layout as VkDsv41Backend dset_attn (0=Aux, 1=X, 2=Y, 3=KV/State).
+// op 0: Causal Depthwise Conv1d (K=4) + SiLU (B tokens)
+// op 1: Gated DeltaNet Recurrence + Gated RMSNorm (register-resident s_col[128], B tokens)
+// op 2: Full-Attn Q/K RMSNorm + Partial NeoX RoPE + FP16 KV Write (B tokens)
+// op 3: Full-Attn GQA Flash-Attention + Sigmoid Q-Gate (B tokens)
+// op 4: Batched RMSNorm (X or Y -> X)
+// op 5: Residual Add (X += Y * f0, or Y += Y * f0)
+// op 6: Unclamped SwiGLU (Y[src0], Y[src1] -> X[dst])
+// op 7: Shared Expert Sigmoid-Gated Add (X[b,h] += Y[b,h] * sigmoid(Y[gate+b]))
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer AuxBuf { float aux[]; };
+layout(std430, set = 0, binding = 1) buffer XBuf { float x_buf[]; };
+layout(std430, set = 0, binding = 2) buffer YBuf { float y_buf[]; };
+layout(std430, set = 0, binding = 3) buffer StateBuf { uint kv_u32[]; };
+
+layout(push_constant) uniform PC {
+    uint op;
+    uint p0;
+    uint p1;
+    uint p2;
+    uint p3;
+    uint p4;
+    uint p5;
+    uint p6;
+    float f0;
+} pc;
+
+shared float s_buf[256];
+shared float s_k[128];
+shared float s_red[4];
+
+float wg_sum_128(float v) {
+    float sg = subgroupAdd(v);
+    if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
+    barrier();
+    float tot = 0.0;
+    for (uint s = 0u; s < gl_NumSubgroups; ++s) tot += s_red[s];
+    barrier();
+    return tot;
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+
+    if (pc.op == 0u) {
+        // Conv1d (K=4) + SiLU: p0=in_y_off, p1=out_x_off, p2=w_aux_off, p3=st_kv_off, p4=C, p5=B
+        uint c = gl_GlobalInvocationID.x;
+        if (c >= pc.p4) return;
+        uint sb = pc.p3 + c * 4u;
+        uint wb = pc.p2 + c * 4u;
+        float w0 = aux[wb + 0u], w1 = aux[wb + 1u], w2 = aux[wb + 2u], w3 = aux[wb + 3u];
+        float s0 = uintBitsToFloat(kv_u32[sb + 0u]);
+        float s1 = uintBitsToFloat(kv_u32[sb + 1u]);
+        float s2 = uintBitsToFloat(kv_u32[sb + 2u]);
+        float s3 = uintBitsToFloat(kv_u32[sb + 3u]);
+        for (uint b = 0u; b < pc.p5; ++b) {
+            s0 = s1; s1 = s2; s2 = s3;
+            s3 = y_buf[pc.p0 + b * pc.p4 + c];
+            float acc = s0 * w0 + s1 * w1 + s2 * w2 + s3 * w3;
+            x_buf[pc.p1 + b * pc.p4 + c] = acc / (1.0 + exp(-acc));
+        }
+        kv_u32[sb + 0u] = floatBitsToUint(s0);
+        kv_u32[sb + 1u] = floatBitsToUint(s1);
+        kv_u32[sb + 2u] = floatBitsToUint(s2);
+        kv_u32[sb + 3u] = floatBitsToUint(s3);
+        return;
+    }
+
+    if (pc.op == 1u) {
+        // Gated DeltaNet: p0=qkv_x, p1=z_y, p2=ab_y, p3=out_x, p4=state_kv, p5=aux_pack(a|dt|norm), p6=(B<<16)|(nk<<8)|nv, f0=eps
+        uint hv = gl_WorkGroupID.x;
+        uint d  = tid;
+        uint nv = pc.p6 & 0xFFu;
+        uint nk = (pc.p6 >> 8) & 0xFFu;
+        uint B  = pc.p6 >> 16;
+        if (hv >= nv) return;
+
+        uint hk = hv % nk;
+        uint k_base = nk * 128u;
+        uint v_base = k_base * 2u;
+        uint lin_c  = v_base + nv * 128u;
+        uint z_str  = nv * 128u;
+        uint base   = pc.p4 + hv * 16384u + d;
+
+        float s_col[128];
+        for (uint r = 0u; r < 128u; ++r) s_col[r] = uintBitsToFloat(kv_u32[base + r * 128u]);
+
+        float ssm_a = aux[pc.p5 + hv];
+        float dtb   = aux[pc.p5 + nv + hv];
+        float nw    = aux[pc.p5 + 2u * nv + d];
+
+        for (uint b = 0u; b < B; ++b) {
+            float a_val = y_buf[pc.p2 + b * nv + hv];
+            float b_val = y_buf[pc.p2 + B * nv + b * nv + hv];
+            float x_sp  = a_val + dtb;
+            float sp    = (x_sp > 20.0) ? x_sp : log(1.0 + exp(x_sp));
+            float decay = exp(sp * ssm_a);
+            float beta  = 1.0 / (1.0 + exp(-b_val));
+
+            uint qb = pc.p0 + b * lin_c;
+            float qv = x_buf[qb + hk * 128u + d];
+            float kv = x_buf[qb + k_base + hk * 128u + d];
+            float q_norm2 = wg_sum_128(qv * qv);
+            float k_norm2 = wg_sum_128(kv * kv);
+            s_buf[d] = qv * inversesqrt(q_norm2 + 1e-12) * 0.08838834764831845;
+            s_k[d]   = kv * inversesqrt(k_norm2 + 1e-12);
+            barrier();
+
+            float v_d = x_buf[qb + v_base + hv * 128u + d];
+            float v_pred = 0.0;
+            for (uint r = 0u; r < 128u; ++r) {
+                s_col[r] *= decay;
+                v_pred = fma(s_col[r], s_k[r], v_pred);
+            }
+            float delta = beta * (v_d - v_pred);
+            float out_d = 0.0;
+            for (uint r = 0u; r < 128u; ++r) {
+                s_col[r] = fma(s_k[r], delta, s_col[r]);
+                out_d = fma(s_col[r], s_buf[r], out_d);
+            }
+            float o_ss = wg_sum_128(out_d * out_d);
+            float inv_rms = inversesqrt(o_ss / 128.0 + pc.f0);
+            float zv = y_buf[pc.p1 + b * z_str + hv * 128u + d];
+            float silu_z = zv / (1.0 + exp(-zv));
+            x_buf[pc.p3 + b * z_str + hv * 128u + d] = (out_d * inv_rms * nw) * silu_z;
+            barrier();
+        }
+        for (uint r = 0u; r < 128u; ++r) kv_u32[base + r * 128u] = floatBitsToUint(s_col[r]);
+        return;
+    }
+
+    if (pc.op == 2u) {
+        // Full-Attn Q/K RMSNorm + Partial NeoX RoPE + FP16 KV Write (D=256)
+        // p0=q_y, p1=kv_y, p2=aux(qn256|kn256|theta1), p3=kv_layer_u32, p4=pos0, p5=B, p6=(nq<<16)|(nkv<<8)|rot_dim, f0=eps
+        uint blk = gl_WorkGroupID.x;
+        uint b   = gl_WorkGroupID.y;
+        uint nq  = pc.p6 >> 16;
+        uint nkv = (pc.p6 >> 8) & 0xFFu;
+        uint rd  = pc.p6 & 0xFFu;
+        uint half_rd = rd >> 1;
+        uint pos = pc.p4 + b;
+        float theta = aux[pc.p2 + 512u];
+
+        if (blk < nq) {
+            uint qb = pc.p0 + b * (nq * 512u) + blk * 512u;
+            float v0 = y_buf[qb + tid];
+            float v1 = y_buf[qb + tid + 128u];
+            float ss = wg_sum_128(v0 * v0 + v1 * v1);
+            float inv = inversesqrt(ss / 256.0 + pc.f0);
+            v0 = v0 * inv * aux[pc.p2 + tid];
+            v1 = v1 * inv * aux[pc.p2 + tid + 128u];
+            s_buf[tid] = v0;
+            barrier();
+            if (tid < half_rd) {
+                float ang = float(pos) * pow(theta, -float(2u * tid) / float(rd));
+                float c = cos(ang), s = sin(ang);
+                v0 = s_buf[tid] * c - s_buf[tid + half_rd] * s;
+            } else if (tid < rd) {
+                uint dd = tid - half_rd;
+                float ang = float(pos) * pow(theta, -float(2u * dd) / float(rd));
+                float c = cos(ang), s = sin(ang);
+                v0 = s_buf[dd] * s + s_buf[dd + half_rd] * c;
+            }
+            y_buf[qb + tid]        = v0;
+            y_buf[qb + tid + 128u] = v1;
+        } else {
+            uint hk = blk - nq;
+            uint kv_tok_f = nkv * 256u;
+            uint kb = pc.p1 + b * kv_tok_f + hk * 256u;
+            uint vb = pc.p1 + pc.p5 * kv_tok_f + b * kv_tok_f + hk * 256u;
+            float k0 = y_buf[kb + tid];
+            float k1 = y_buf[kb + tid + 128u];
+            float ss = wg_sum_128(k0 * k0 + k1 * k1);
+            float inv = inversesqrt(ss / 256.0 + pc.f0);
+            k0 = k0 * inv * aux[pc.p2 + 256u + tid];
+            k1 = k1 * inv * aux[pc.p2 + 256u + tid + 128u];
+            s_buf[tid]        = k0;
+            s_buf[tid + 128u] = k1;
+            barrier();
+            if (tid < half_rd) {
+                float ang = float(pos) * pow(theta, -float(2u * tid) / float(rd));
+                float c = cos(ang), s = sin(ang);
+                float x0 = s_buf[tid], x1 = s_buf[tid + half_rd];
+                k0 = x0 * c - x1 * s;
+                k1 = x0 * s + x1 * c;
+            }
+            barrier();
+            if (tid < half_rd) {
+                s_buf[tid]           = k0;
+                s_buf[tid + half_rd] = k1;
+            }
+            barrier();
+            uint kv_dst = pc.p3 + pos * (nkv * 256u) + hk * 128u + tid;
+            kv_u32[kv_dst]              = packHalf2x16(vec2(s_buf[2u * tid], s_buf[2u * tid + 1u]));
+            kv_u32[kv_dst + nkv * 128u] = packHalf2x16(vec2(y_buf[vb + 2u * tid], y_buf[vb + 2u * tid + 1u]));
+        }
+        return;
+    }
+
+    if (pc.op == 3u) {
+        // Full-Attn GQA Flash-Attention + Sigmoid Q-Gate (D=256)
+        // p0=q_y, p1=out_x, p2=kv_layer_u32, p3=pos0, p4=B, p5=(nq<<16)|nkv, f0=attn_scale
+        uint qh  = gl_WorkGroupID.x;
+        uint b   = gl_WorkGroupID.y;
+        uint nq  = pc.p5 >> 16;
+        uint nkv = pc.p5 & 0xFFFFu;
+        uint hk  = qh / (nq / nkv);
+        uint qb  = pc.p0 + b * (nq * 512u) + qh * 512u;
+        vec2 q2  = vec2(y_buf[qb + 2u * tid], y_buf[qb + 2u * tid + 1u]);
+
+        float m_max = -1e30;
+        float l_sum = 0.0;
+        vec2 o2 = vec2(0.0);
+        uint seq_len = pc.p3 + b + 1u;
+        uint tok_u32 = nkv * 256u;
+        uint kv_off_k = pc.p2 + hk * 128u + tid;
+        uint kv_off_v = kv_off_k + nkv * 128u;
+
+        for (uint t = 0u; t < seq_len; ++t) {
+            vec2 k2 = unpackHalf2x16(kv_u32[kv_off_k + t * tok_u32]);
+            float score = wg_sum_128(dot(q2, k2)) * pc.f0;
+            float m_new = max(m_max, score);
+            float alpha = exp(m_max - m_new);
+            float p     = exp(score - m_new);
+            vec2 v2     = unpackHalf2x16(kv_u32[kv_off_v + t * tok_u32]);
+            o2    = o2 * alpha + p * v2;
+            l_sum = l_sum * alpha + p;
+            m_max = m_new;
+        }
+        o2 /= (l_sum + 1e-12);
+        float g0 = y_buf[qb + 256u + 2u * tid];
+        float g1 = y_buf[qb + 256u + 2u * tid + 1u];
+        o2.x /= (1.0 + exp(-g0));
+        o2.y /= (1.0 + exp(-g1));
+        uint ob = pc.p1 + b * (nq * 256u) + qh * 256u + 2u * tid;
+        x_buf[ob]      = o2.x;
+        x_buf[ob + 1u] = o2.y;
+        return;
+    }
+
+    if (pc.op == 4u) {
+        // Batched RMSNorm: p0=src_off, p1=dst_x_off, p2=w_aux_off, p3=H, p4=src_is_y, f0=eps
+        uint b = gl_WorkGroupID.x;
+        uint H = pc.p3;
+        uint sb = pc.p0 + b * H;
+        uint db = pc.p1 + b * H;
+        float ss = 0.0;
+        if (pc.p4 == 0u) {
+            for (uint i = tid; i < H; i += 128u) { float v = x_buf[sb + i]; ss += v * v; }
+            float inv = inversesqrt(wg_sum_128(ss) / float(H) + pc.f0);
+            for (uint i = tid; i < H; i += 128u) x_buf[db + i] = x_buf[sb + i] * inv * aux[pc.p2 + i];
+        } else {
+            for (uint i = tid; i < H; i += 128u) { float v = y_buf[sb + i]; ss += v * v; }
+            float inv = inversesqrt(wg_sum_128(ss) / float(H) + pc.f0);
+            for (uint i = tid; i < H; i += 128u) x_buf[db + i] = y_buf[sb + i] * inv * aux[pc.p2 + i];
+        }
+        return;
+    }
+
+    uint i = gl_GlobalInvocationID.x;
+    if (pc.op == 5u) {
+        // Residual Add: p0=dst_off, p1=src_off, p2=N, p3=mode(0:X+=Y*f0, 1:Y+=Y*f0, 2:X=Y, 3:Y=X, 4:X+=X*f0), f0=scale
+        if (i >= pc.p2) return;
+        if (pc.p3 == 0u)      x_buf[pc.p0 + i] += y_buf[pc.p1 + i] * pc.f0;
+        else if (pc.p3 == 1u) y_buf[pc.p0 + i] += y_buf[pc.p1 + i] * pc.f0;
+        else if (pc.p3 == 2u) x_buf[pc.p0 + i]  = y_buf[pc.p1 + i];
+        else if (pc.p3 == 3u) y_buf[pc.p0 + i]  = x_buf[pc.p1 + i];
+        else                  x_buf[pc.p0 + i] += x_buf[pc.p1 + i] * pc.f0;
+    } else if (pc.op == 6u) {
+        // Unclamped SwiGLU: p0=gate_y_off, p1=up_y_off, p2=dst_x_off, p3=N
+        if (i >= pc.p3) return;
+        float g = y_buf[pc.p0 + i];
+        float u = y_buf[pc.p1 + i];
+        x_buf[pc.p2 + i] = (g / (1.0 + exp(-g))) * u;
+    } else if (pc.op == 7u) {
+        // Shared Expert Sigmoid-Gated Add: p0=dst_x_off, p1=shexp_y_off, p2=gate_y_off, p3=H, p4=B
+        uint tot = pc.p3 * pc.p4;
+        if (i >= tot) return;
+        uint b = i / pc.p3;
+        float sg = 1.0 / (1.0 + exp(-y_buf[pc.p2 + b]));
+        x_buf[pc.p0 + i] += y_buf[pc.p1 + i] * sg;
+    }
+}

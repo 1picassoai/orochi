@@ -19,7 +19,7 @@ layout(push_constant) uniform PC {
 const float LM8[8] = float[8](-2.1519, -1.3439, -0.7560, -0.2451, 0.2451, 0.7560, 1.3439, 2.1519);
 
 shared float s_w[128];
-shared float s_red[4];
+shared float s_red[32];
 
 float bf16_to_f32(uint h) { return uintBitsToFloat(h << 16u); }
 
@@ -27,7 +27,8 @@ float wg_sum_128(float v) {
     float sg = subgroupAdd(v);
     if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
     barrier();
-    float tot = s_red[0] + s_red[1] + s_red[2] + s_red[3];
+    float tot = 0.0;
+    for (uint i = 0u; i < gl_NumSubgroups; ++i) tot += s_red[i];
     barrier();
     return tot;
 }
@@ -83,14 +84,24 @@ void main() {
     }
 
     // 4. Bit-plane pack 32 codes per subgroup into 3 uint32 words in 3 hardware instructions!
-    uint b0 = subgroupBallot((qi & 1u) != 0u).x;
-    uint b1 = subgroupBallot((qi & 2u) != 0u).x;
-    uint b2 = subgroupBallot((qi & 4u) != 0u).x;
+    uvec4 bal0 = subgroupBallot((qi & 1u) != 0u);
+    uvec4 bal1 = subgroupBallot((qi & 2u) != 0u);
+    uvec4 bal2 = subgroupBallot((qi & 4u) != 0u);
     if (gl_SubgroupInvocationID == 0u) {
-        uint o = grp * 12u + gl_SubgroupID * 3u;
-        out_q[o     ] = b0;
-        out_q[o + 1u] = b1;
-        out_q[o + 2u] = b2;
+        if (gl_SubgroupSize == 32u) {
+            uint o = grp * 12u + gl_SubgroupID * 3u;
+            out_q[o     ] = bal0.x;
+            out_q[o + 1u] = bal1.x;
+            out_q[o + 2u] = bal2.x;
+        } else if (gl_SubgroupSize == 64u) {
+            uint o = grp * 12u + gl_SubgroupID * 6u;
+            out_q[o     ] = bal0.x;
+            out_q[o + 1u] = bal1.x;
+            out_q[o + 2u] = bal2.x;
+            out_q[o + 3u] = bal0.y;
+            out_q[o + 4u] = bal1.y;
+            out_q[o + 5u] = bal2.y;
+        }
     }
     if (tid == 0u) {
         out_sc[grp] = floatBitsToUint(sc);

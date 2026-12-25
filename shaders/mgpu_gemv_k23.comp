@@ -1,0 +1,354 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+#extension GL_KHR_shader_subgroup_shuffle : enable
+// mgpu_gemv_k23.comp — Pure Vulkan 1.2 Wave32 Native GEMV for Q2_K (qt=0), Q3_K (qt=1), F16 (qt=2)
+// High-bandwidth 2 rows/warp (8 rows/WG), 100% unit-stride coalesced vec4 X & uint32 W reads,
+// hoisted has1 fast-path, 2-superblock unrolled VRAM latency hiding, branchless bitfieldExtract unpack,
+// exact GGML bit layout, Wave32 native + Wave64-safe reduction.
+// Q2_K: 21 u32/block (raw GGML 84B: scales[4 u32] + qs[16 u32] + half2(d, dmin)[1 u32])
+// Q3_K: 29 u32/block (aligned 116B: f32 d + i8_scales[4 u32] + hmask[8 u32] + qs[16 u32])
+// F16:  (K/2) u32/row (raw GGML fp16 pairs)
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 2) buffer YBuf { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off;
+    uint y_off;
+    uint N;
+    uint K;
+    uint mode_qt; // low 4 bits = mode (0=store, 1=add); bits 4..7 = qt (0=Q2_K, 1=Q3_K, 2=F16)
+    float scale;
+} pc;
+
+float reduce32(float v) {
+    if (gl_SubgroupSize == 32u) return subgroupAdd(v);
+    v += subgroupShuffleXor(v, 16u);
+    v += subgroupShuffleXor(v,  8u);
+    v += subgroupShuffleXor(v,  4u);
+    v += subgroupShuffleXor(v,  2u);
+    v += subgroupShuffleXor(v,  1u);
+    return v;
+}
+
+float q2k_block_dot(uint dm_u, uint sc_u, uint qw, uint sh0, uint sub_sh,
+                    vec4 xv0, vec4 xv1, float sx0, float sx1) {
+    vec2 dm = unpackHalf2x16(dm_u);
+    uint scw = sc_u >> sub_sh;
+    uint q0s = qw >> sh0;
+    uint q1s = q0s >> 2u;
+    vec4 q0 = vec4(
+        float(q0s & 3u),
+        float(bitfieldExtract(q0s, 8, 2)),
+        float(bitfieldExtract(q0s, 16, 2)),
+        float(bitfieldExtract(q0s, 24, 2))
+    );
+    vec4 q1 = vec4(
+        float(q1s & 3u),
+        float(bitfieldExtract(q1s, 8, 2)),
+        float(bitfieldExtract(q1s, 16, 2)),
+        float(bitfieldExtract(q1s, 24, 2))
+    );
+    float d_term = fma(float(scw & 15u), dot(q0, xv0),
+                       float(bitfieldExtract(scw, 16, 4)) * dot(q1, xv1));
+    float m_term = fma(float(bitfieldExtract(scw, 4, 4)), sx0,
+                       float(bitfieldExtract(scw, 20, 4)) * sx1);
+    return fma(dm.x, d_term, -dm.y * m_term);
+}
+
+float q3k_block_dot(uint d_u, uint sc_u, uint hm_u, uint qw, uint sh0, uint hm_sh0,
+                    int sc_sh0, int sc_sh1, vec4 xv0, vec4 xv1, float sx0, float sx1) {
+    float d_all = uintBitsToFloat(d_u);
+    float sc0 = float(bitfieldExtract(int(sc_u), sc_sh0, 8));
+    float sc1 = float(bitfieldExtract(int(sc_u), sc_sh1, 8));
+    uint q0s = qw >> sh0;
+    uint q1s = q0s >> 2u;
+    uint h0s = hm_u >> hm_sh0;
+    uint h1s = h0s >> 1u;
+    uint q0u = (q0s & 0x03030303u) | ((h0s & 0x01010101u) << 2u);
+    uint q1u = (q1s & 0x03030303u) | ((h1s & 0x01010101u) << 2u);
+    vec4 q0 = vec4(
+        float(q0u & 7u),
+        float(bitfieldExtract(q0u, 8, 3)),
+        float(bitfieldExtract(q0u, 16, 3)),
+        float(q0u >> 24u)
+    );
+    vec4 q1 = vec4(
+        float(q1u & 7u),
+        float(bitfieldExtract(q1u, 8, 3)),
+        float(bitfieldExtract(q1u, 16, 3)),
+        float(q1u >> 24u)
+    );
+    float d0 = fma(-4.0, sx0, dot(q0, xv0));
+    float d1 = fma(-4.0, sx1, dot(q1, xv1));
+    return d_all * fma(sc0, d0, sc1 * d1);
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint row0 = (gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y) * 2u;
+    if (row0 >= pc.N) return;
+    bool has1 = (row0 + 1u) < pc.N;
+
+    uint mode = pc.mode_qt & 15u;
+    uint qt   = (pc.mode_qt >> 4u) & 15u;
+    uint x4_off = pc.x_off >> 2u;
+
+    float a0 = 0.0;
+    float a1 = 0.0;
+
+    if (qt == 0u) {
+        // Q2_K: 256 weights per 84-byte (21 u32) superblock
+        // Unit-stride coalesced 32-lane mapping:
+        //   w      in 0..7 -> contiguous 32B qs read & 128B x4 read per 8 lanes
+        //   j_pair in 0..1 -> shift pair (0,2) or (4,6) sharing a single qs & scales u32
+        //   half_i in 0..1 -> 128-weight super-half
+        uint nb = pc.K >> 8u;
+        uint rs = nb * 21u;
+        uint p0 = pc.w_off_u32 + row0 * rs;
+        uint p1 = p0 + rs;
+
+        uint w      = lane & 7u;
+        uint sub    = w >> 2u;
+        uint j_pair = (lane >> 3u) & 1u;
+        uint half_i = lane >> 4u;
+
+        uint sh0    = j_pair * 4u;
+        uint sub_sh = sub * 8u;
+        uint sc_rel = half_i * 2u + j_pair;
+        uint qs_rel = 4u + half_i * 8u + w;
+        uint x4_b   = x4_off + (half_i << 5u) + (j_pair << 4u) + w;
+
+        if (has1) {
+            uint b = 0u;
+            for (; b + 1u < nb; b += 2u) {
+                // Issue 12 independent VRAM loads across 4 superblocks (r0[b], r1[b], r0[b+1], r1[b+1])
+                uint p0n = p0 + 21u;
+                uint p1n = p1 + 21u;
+                uint dm0a = w_u32[p0  + 20u]; uint sc0a = w_u32[p0  + sc_rel]; uint qw0a = w_u32[p0  + qs_rel];
+                uint dm1a = w_u32[p1  + 20u]; uint sc1a = w_u32[p1  + sc_rel]; uint qw1a = w_u32[p1  + qs_rel];
+                uint dm0b = w_u32[p0n + 20u]; uint sc0b = w_u32[p0n + sc_rel]; uint qw0b = w_u32[p0n + qs_rel];
+                uint dm1b = w_u32[p1n + 20u]; uint sc1b = w_u32[p1n + sc_rel]; uint qw1b = w_u32[p1n + qs_rel];
+
+                vec4 xv0 = x4[x4_b];
+                vec4 xv1 = x4[x4_b + 8u];
+                float sx0 = (xv0.x + xv0.y) + (xv0.z + xv0.w);
+                float sx1 = (xv1.x + xv1.y) + (xv1.z + xv1.w);
+                a0 += q2k_block_dot(dm0a, sc0a, qw0a, sh0, sub_sh, xv0, xv1, sx0, sx1);
+                a1 += q2k_block_dot(dm1a, sc1a, qw1a, sh0, sub_sh, xv0, xv1, sx0, sx1);
+
+                vec4 yv0 = x4[x4_b + 64u];
+                vec4 yv1 = x4[x4_b + 72u];
+                float sy0 = (yv0.x + yv0.y) + (yv0.z + yv0.w);
+                float sy1 = (yv1.x + yv1.y) + (yv1.z + yv1.w);
+                a0 += q2k_block_dot(dm0b, sc0b, qw0b, sh0, sub_sh, yv0, yv1, sy0, sy1);
+                a1 += q2k_block_dot(dm1b, sc1b, qw1b, sh0, sub_sh, yv0, yv1, sy0, sy1);
+
+                p0 += 42u;
+                p1 += 42u;
+                x4_b += 128u;
+            }
+            if (b < nb) {
+                uint dm0a = w_u32[p0 + 20u]; uint sc0a = w_u32[p0 + sc_rel]; uint qw0a = w_u32[p0 + qs_rel];
+                uint dm1a = w_u32[p1 + 20u]; uint sc1a = w_u32[p1 + sc_rel]; uint qw1a = w_u32[p1 + qs_rel];
+                vec4 xv0 = x4[x4_b];
+                vec4 xv1 = x4[x4_b + 8u];
+                float sx0 = (xv0.x + xv0.y) + (xv0.z + xv0.w);
+                float sx1 = (xv1.x + xv1.y) + (xv1.z + xv1.w);
+                a0 += q2k_block_dot(dm0a, sc0a, qw0a, sh0, sub_sh, xv0, xv1, sx0, sx1);
+                a1 += q2k_block_dot(dm1a, sc1a, qw1a, sh0, sub_sh, xv0, xv1, sx0, sx1);
+            }
+        } else {
+            uint b = 0u;
+            for (; b + 1u < nb; b += 2u) {
+                uint p0n = p0 + 21u;
+                uint dm0a = w_u32[p0  + 20u]; uint sc0a = w_u32[p0  + sc_rel]; uint qw0a = w_u32[p0  + qs_rel];
+                uint dm0b = w_u32[p0n + 20u]; uint sc0b = w_u32[p0n + sc_rel]; uint qw0b = w_u32[p0n + qs_rel];
+
+                vec4 xv0 = x4[x4_b];
+                vec4 xv1 = x4[x4_b + 8u];
+                float sx0 = (xv0.x + xv0.y) + (xv0.z + xv0.w);
+                float sx1 = (xv1.x + xv1.y) + (xv1.z + xv1.w);
+                a0 += q2k_block_dot(dm0a, sc0a, qw0a, sh0, sub_sh, xv0, xv1, sx0, sx1);
+
+                vec4 yv0 = x4[x4_b + 64u];
+                vec4 yv1 = x4[x4_b + 72u];
+                float sy0 = (yv0.x + yv0.y) + (yv0.z + yv0.w);
+                float sy1 = (yv1.x + yv1.y) + (yv1.z + yv1.w);
+                a0 += q2k_block_dot(dm0b, sc0b, qw0b, sh0, sub_sh, yv0, yv1, sy0, sy1);
+
+                p0 += 42u;
+                x4_b += 128u;
+            }
+            if (b < nb) {
+                uint dm0a = w_u32[p0 + 20u]; uint sc0a = w_u32[p0 + sc_rel]; uint qw0a = w_u32[p0 + qs_rel];
+                vec4 xv0 = x4[x4_b];
+                vec4 xv1 = x4[x4_b + 8u];
+                float sx0 = (xv0.x + xv0.y) + (xv0.z + xv0.w);
+                float sx1 = (xv1.x + xv1.y) + (xv1.z + xv1.w);
+                a0 += q2k_block_dot(dm0a, sc0a, qw0a, sh0, sub_sh, xv0, xv1, sx0, sx1);
+            }
+        }
+    } else if (qt == 1u) {
+        // Q3_K GPU-packed: 256 weights per 116-byte (29 u32) superblock
+        // Unit-stride coalesced 32-lane mapping: 4 VRAM loads/block/row (down from 6)
+        uint nb = pc.K >> 8u;
+        uint rs = nb * 29u;
+        uint p0 = pc.w_off_u32 + row0 * rs;
+        uint p1 = p0 + rs;
+
+        uint w      = lane & 7u;
+        uint sub    = w >> 2u;
+        uint j_pair = (lane >> 3u) & 1u;
+        uint half_i = lane >> 4u;
+
+        uint sh0    = j_pair * 4u;
+        uint hm_sh0 = half_i * 4u + j_pair * 2u;
+        uint sc_rel = 1u + half_i * 2u + j_pair;
+        int  sc_sh0 = int(sub * 8u);
+        int  sc_sh1 = sc_sh0 + 16;
+        uint hm_rel = 5u + w;
+        uint qs_rel = 13u + half_i * 8u + w;
+        uint x4_b   = x4_off + (half_i << 5u) + (j_pair << 4u) + w;
+
+        if (has1) {
+            uint b = 0u;
+            for (; b + 1u < nb; b += 2u) {
+                uint p0n = p0 + 29u;
+                uint p1n = p1 + 29u;
+                uint d0a = w_u32[p0 ]; uint s0a = w_u32[p0  + sc_rel]; uint h0a = w_u32[p0  + hm_rel]; uint q0a = w_u32[p0  + qs_rel];
+                uint d1a = w_u32[p1 ]; uint s1a = w_u32[p1  + sc_rel]; uint h1a = w_u32[p1  + hm_rel]; uint q1a = w_u32[p1  + qs_rel];
+                uint d0b = w_u32[p0n]; uint s0b = w_u32[p0n + sc_rel]; uint h0b = w_u32[p0n + hm_rel]; uint q0b = w_u32[p0n + qs_rel];
+                uint d1b = w_u32[p1n]; uint s1b = w_u32[p1n + sc_rel]; uint h1b = w_u32[p1n + hm_rel]; uint q1b = w_u32[p1n + qs_rel];
+
+                vec4 xv0 = x4[x4_b];
+                vec4 xv1 = x4[x4_b + 8u];
+                float sx0 = (xv0.x + xv0.y) + (xv0.z + xv0.w);
+                float sx1 = (xv1.x + xv1.y) + (xv1.z + xv1.w);
+                a0 += q3k_block_dot(d0a, s0a, h0a, q0a, sh0, hm_sh0, sc_sh0, sc_sh1, xv0, xv1, sx0, sx1);
+                a1 += q3k_block_dot(d1a, s1a, h1a, q1a, sh0, hm_sh0, sc_sh0, sc_sh1, xv0, xv1, sx0, sx1);
+
+                vec4 yv0 = x4[x4_b + 64u];
+                vec4 yv1 = x4[x4_b + 72u];
+                float sy0 = (yv0.x + yv0.y) + (yv0.z + yv0.w);
+                float sy1 = (yv1.x + yv1.y) + (yv1.z + yv1.w);
+                a0 += q3k_block_dot(d0b, s0b, h0b, q0b, sh0, hm_sh0, sc_sh0, sc_sh1, yv0, yv1, sy0, sy1);
+                a1 += q3k_block_dot(d1b, s1b, h1b, q1b, sh0, hm_sh0, sc_sh0, sc_sh1, yv0, yv1, sy0, sy1);
+
+                p0 += 58u;
+                p1 += 58u;
+                x4_b += 128u;
+            }
+            if (b < nb) {
+                uint d0a = w_u32[p0]; uint s0a = w_u32[p0 + sc_rel]; uint h0a = w_u32[p0 + hm_rel]; uint q0a = w_u32[p0 + qs_rel];
+                uint d1a = w_u32[p1]; uint s1a = w_u32[p1 + sc_rel]; uint h1a = w_u32[p1 + hm_rel]; uint q1a = w_u32[p1 + qs_rel];
+                vec4 xv0 = x4[x4_b];
+                vec4 xv1 = x4[x4_b + 8u];
+                float sx0 = (xv0.x + xv0.y) + (xv0.z + xv0.w);
+                float sx1 = (xv1.x + xv1.y) + (xv1.z + xv1.w);
+                a0 += q3k_block_dot(d0a, s0a, h0a, q0a, sh0, hm_sh0, sc_sh0, sc_sh1, xv0, xv1, sx0, sx1);
+                a1 += q3k_block_dot(d1a, s1a, h1a, q1a, sh0, hm_sh0, sc_sh0, sc_sh1, xv0, xv1, sx0, sx1);
+            }
+        } else {
+            uint b = 0u;
+            for (; b + 1u < nb; b += 2u) {
+                uint p0n = p0 + 29u;
+                uint d0a = w_u32[p0 ]; uint s0a = w_u32[p0  + sc_rel]; uint h0a = w_u32[p0  + hm_rel]; uint q0a = w_u32[p0  + qs_rel];
+                uint d0b = w_u32[p0n]; uint s0b = w_u32[p0n + sc_rel]; uint h0b = w_u32[p0n + hm_rel]; uint q0b = w_u32[p0n + qs_rel];
+
+                vec4 xv0 = x4[x4_b];
+                vec4 xv1 = x4[x4_b + 8u];
+                float sx0 = (xv0.x + xv0.y) + (xv0.z + xv0.w);
+                float sx1 = (xv1.x + xv1.y) + (xv1.z + xv1.w);
+                a0 += q3k_block_dot(d0a, s0a, h0a, q0a, sh0, hm_sh0, sc_sh0, sc_sh1, xv0, xv1, sx0, sx1);
+
+                vec4 yv0 = x4[x4_b + 64u];
+                vec4 yv1 = x4[x4_b + 72u];
+                float sy0 = (yv0.x + yv0.y) + (yv0.z + yv0.w);
+                float sy1 = (yv1.x + yv1.y) + (yv1.z + yv1.w);
+                a0 += q3k_block_dot(d0b, s0b, h0b, q0b, sh0, hm_sh0, sc_sh0, sc_sh1, yv0, yv1, sy0, sy1);
+
+                p0 += 58u;
+                x4_b += 128u;
+            }
+            if (b < nb) {
+                uint d0a = w_u32[p0]; uint s0a = w_u32[p0 + sc_rel]; uint h0a = w_u32[p0 + hm_rel]; uint q0a = w_u32[p0 + qs_rel];
+                vec4 xv0 = x4[x4_b];
+                vec4 xv1 = x4[x4_b + 8u];
+                float sx0 = (xv0.x + xv0.y) + (xv0.z + xv0.w);
+                float sx1 = (xv1.x + xv1.y) + (xv1.z + xv1.w);
+                a0 += q3k_block_dot(d0a, s0a, h0a, q0a, sh0, hm_sh0, sc_sh0, sc_sh1, xv0, xv1, sx0, sx1);
+            }
+        }
+    } else {
+        // F16: 2 bytes per weight -> K/2 uint32s per row, 2x unrolled with hoisted has1
+        uint n4 = pc.K >> 2u;
+        uint rs = n4 << 1u;
+        uint r0 = pc.w_off_u32 + row0 * rs;
+        uint r1 = r0 + rs;
+        if (has1) {
+            uint i = lane;
+            for (; i + 32u < n4; i += 64u) {
+                uint io0 = i << 1u;
+                uint io1 = io0 + 64u;
+                uint w00 = w_u32[r0 + io0]; uint w01 = w_u32[r0 + io0 + 1u];
+                uint w10 = w_u32[r1 + io0]; uint w11 = w_u32[r1 + io0 + 1u];
+                uint u00 = w_u32[r0 + io1]; uint u01 = w_u32[r0 + io1 + 1u];
+                uint u10 = w_u32[r1 + io1]; uint u11 = w_u32[r1 + io1 + 1u];
+
+                vec4 xv0 = x4[x4_off + i];
+                vec4 xv1 = x4[x4_off + i + 32u];
+
+                vec2 h0 = unpackHalf2x16(w00); vec2 h1 = unpackHalf2x16(w01);
+                a0 += dot(vec4(h0, h1), xv0);
+                h0 = unpackHalf2x16(w10);      h1 = unpackHalf2x16(w11);
+                a1 += dot(vec4(h0, h1), xv0);
+
+                h0 = unpackHalf2x16(u00);      h1 = unpackHalf2x16(u01);
+                a0 += dot(vec4(h0, h1), xv1);
+                h0 = unpackHalf2x16(u10);      h1 = unpackHalf2x16(u11);
+                a1 += dot(vec4(h0, h1), xv1);
+            }
+            if (i < n4) {
+                uint io = i << 1u;
+                uint w00 = w_u32[r0 + io]; uint w01 = w_u32[r0 + io + 1u];
+                uint w10 = w_u32[r1 + io]; uint w11 = w_u32[r1 + io + 1u];
+                vec4 xv = x4[x4_off + i];
+                a0 += dot(vec4(unpackHalf2x16(w00), unpackHalf2x16(w01)), xv);
+                a1 += dot(vec4(unpackHalf2x16(w10), unpackHalf2x16(w11)), xv);
+            }
+        } else {
+            uint i = lane;
+            for (; i + 32u < n4; i += 64u) {
+                uint io0 = i << 1u;
+                uint io1 = io0 + 64u;
+                uint w00 = w_u32[r0 + io0]; uint w01 = w_u32[r0 + io0 + 1u];
+                uint u00 = w_u32[r0 + io1]; uint u01 = w_u32[r0 + io1 + 1u];
+                vec4 xv0 = x4[x4_off + i];
+                vec4 xv1 = x4[x4_off + i + 32u];
+                a0 += dot(vec4(unpackHalf2x16(w00), unpackHalf2x16(w01)), xv0);
+                a0 += dot(vec4(unpackHalf2x16(u00), unpackHalf2x16(u01)), xv1);
+            }
+            if (i < n4) {
+                uint io = i << 1u;
+                vec4 xv = x4[x4_off + i];
+                a0 += dot(vec4(unpackHalf2x16(w_u32[r0 + io]), unpackHalf2x16(w_u32[r0 + io + 1u])), xv);
+            }
+        }
+    }
+
+    float v0 = reduce32(a0) * pc.scale;
+    float v1 = has1 ? (reduce32(a1) * pc.scale) : 0.0;
+    if (lane == 0u) {
+        if (mode == 0u) {
+            y_out[pc.y_off + row0] = v0;
+            if (has1) y_out[pc.y_off + row0 + 1u] = v1;
+        } else {
+            y_out[pc.y_off + row0] += v0;
+            if (has1) y_out[pc.y_off + row0 + 1u] += v1;
+        }
+    }
+}

@@ -1,0 +1,264 @@
+#version 450
+// mgpu_ops.comp — Wave32/Wave64-Agnostic Multi-GPU Transformer Elementwise, Norm, SwiGLU/GeGLU & RoPE+FP16-KV Ops
+// Zero subgroup-size assumptions (uses pure shared memory reductions -> identical on RDNA3 Wave32/64 & NVIDIA).
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer AuxBuf { float aux[]; };
+layout(std430, set = 0, binding = 1) buffer XBuf { float x_buf[]; };
+layout(std430, set = 0, binding = 2) buffer YBuf { float y_buf[]; };
+layout(std430, set = 0, binding = 3) buffer KVBuf { uint kv_u32[]; };
+
+layout(push_constant) uniform PC {
+    uint op;    // 0=RMSNorm, 1=ResAdd, 2=BiasAdd, 3=SwiGLU, 4=GeGLU, 5=RoPE_Q, 6=RoPE_KV_Write, 7=SoftcapScale, 8=QuantizeQ8_16
+    uint a_off;
+    uint b_off;
+    uint c_off;
+    uint d_off;
+    uint n0;
+    uint n1;
+    uint n2;
+    uint n3;
+    uint n4;
+    float f0;
+    float f1;
+} pc;
+
+shared float s_red[256];
+shared float s_h[512];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+
+    if (pc.op == 0u) {
+        // OP 0: RMSNorm — Grid (1, B, 1)
+        // a_off=src, b_off=dst, c_off=w_off, n0=dim, n1=src_stride, n2=dst_stride, n3=flags (bit0=src_is_y, bit1=dst_is_y), f0=eps
+        uint t = gl_WorkGroupID.y;
+        uint dim = pc.n0;
+        uint s_base = pc.a_off + t * pc.n1;
+        uint d_base = pc.b_off + t * pc.n2;
+        bool src_y = (pc.n3 & 1u) != 0u;
+        bool dst_y = (pc.n3 & 2u) != 0u;
+
+        float ss = 0.0;
+        for (uint i = tid; i < dim; i += 256u) {
+            float v = src_y ? y_buf[s_base + i] : x_buf[s_base + i];
+            ss += v * v;
+        }
+        s_red[tid] = ss;
+        barrier();
+        for (uint s = 128u; s > 0u; s >>= 1u) {
+            if (tid < s) s_red[tid] += s_red[tid + s];
+            barrier();
+        }
+        float inv = inversesqrt(s_red[0] / float(dim) + pc.f0);
+        for (uint i = tid; i < dim; i += 256u) {
+            float v = src_y ? y_buf[s_base + i] : x_buf[s_base + i];
+            float out_v = v * inv * aux[pc.c_off + i];
+            if (dst_y) y_buf[d_base + i] = out_v;
+            else       x_buf[d_base + i] = out_v;
+        }
+        return;
+    }
+
+    if (pc.op == 1u) {
+        // OP 1: Residual Add — Grid (ceil(dim/256), B, 1)
+        // x_buf[b_off + t*n2 + i] += y_buf[a_off + t*n1 + i]
+        uint i = gl_WorkGroupID.x * 256u + tid;
+        if (i >= pc.n0) return;
+        uint t = gl_WorkGroupID.y;
+        x_buf[pc.b_off + t * pc.n2 + i] += y_buf[pc.a_off + t * pc.n1 + i];
+        return;
+    }
+
+    if (pc.op == 2u) {
+        // OP 2: Bias Add on YBuf — Grid (ceil(dim/256), B, 1)
+        uint i = gl_WorkGroupID.x * 256u + tid;
+        if (i >= pc.n0) return;
+        uint t = gl_WorkGroupID.y;
+        y_buf[pc.a_off + t * pc.n1 + i] += aux[pc.c_off + i];
+        return;
+    }
+
+    if (pc.op == 3u) {
+        // OP 3: SwiGLU — Grid (ceil(FF/256), B, 1)
+        // gate=y_buf[a_off + t*n1 + i], up=y_buf[b_off + t*n1 + i] -> x_buf[c_off + t*n2 + i]
+        uint i = gl_WorkGroupID.x * 256u + tid;
+        if (i >= pc.n0) return;
+        uint t = gl_WorkGroupID.y;
+        float g = y_buf[pc.a_off + t * pc.n1 + i];
+        float u = y_buf[pc.b_off + t * pc.n1 + i];
+        x_buf[pc.c_off + t * pc.n2 + i] = (g / (1.0 + exp(-g))) * u;
+        return;
+    }
+
+    if (pc.op == 4u) {
+        // OP 4: GeGLU (Gemma tanh-GELU) — Grid (ceil(FF/256), B, 1)
+        uint i = gl_WorkGroupID.x * 256u + tid;
+        if (i >= pc.n0) return;
+        uint t = gl_WorkGroupID.y;
+        float g = y_buf[pc.a_off + t * pc.n1 + i];
+        float u = y_buf[pc.b_off + t * pc.n1 + i];
+        float inner = clamp(0.7978845608 * (g + 0.044715 * g * g * g), -15.0, 15.0);
+        float gelu = 0.5 * g * (1.0 + tanh(inner));
+        x_buf[pc.c_off + t * pc.n2 + i] = gelu * u;
+        return;
+    }
+
+    if (pc.op == 5u) {
+        // OP 5: Optional Q-Norm + RoPE on YBuf[Q] — Grid (n_heads, B, 1)
+        // a_off=q_off, c_off=rope_inv_off, d_off=qnorm_off (or 0xFFFFFFFFu)
+        // n0=head_dim, n1=rot_dim, n2=pos0, n3=is_neox, n4=q_stride, f0=rms_eps
+        uint h = gl_WorkGroupID.x;
+        uint t = gl_WorkGroupID.y;
+        uint D = pc.n0;
+        uint rot_dim = pc.n1;
+        uint pos = pc.n2 + t;
+        bool is_neox = (pc.n3 != 0u);
+        uint q_base = pc.a_off + t * pc.n4 + h * D;
+
+        float ss = 0.0;
+        for (uint d = tid; d < D; d += 256u) {
+            float v = y_buf[q_base + d];
+            s_h[d] = v;
+            ss += v * v;
+        }
+        if (pc.d_off != 0xFFFFFFFFu) {
+            s_red[tid] = ss;
+            barrier();
+            for (uint s = 128u; s > 0u; s >>= 1u) {
+                if (tid < s) s_red[tid] += s_red[tid + s];
+                barrier();
+            }
+            float inv = inversesqrt(s_red[0] / float(D) + pc.f0);
+            for (uint d = tid; d < D; d += 256u) {
+                s_h[d] *= inv * aux[pc.d_off + d];
+            }
+        }
+        barrier();
+
+        uint half_r = rot_dim >> 1u;
+        for (uint j = tid; j < half_r; j += 256u) {
+            float ang = float(pos) * aux[pc.c_off + j];
+            float c = cos(ang);
+            float s = sin(ang);
+            uint i0 = is_neox ? j : (j * 2u);
+            uint i1 = is_neox ? (j + half_r) : (j * 2u + 1u);
+            float x0 = s_h[i0];
+            float x1 = s_h[i1];
+            s_h[i0] = x0 * c - x1 * s;
+            s_h[i1] = x0 * s + x1 * c;
+        }
+        barrier();
+
+        for (uint d = tid; d < D; d += 256u) {
+            y_buf[q_base + d] = s_h[d];
+        }
+        return;
+    }
+
+    if (pc.op == 6u) {
+        // OP 6: Optional K-Norm + RoPE on K + Pack K & V to FP16 KV Cache — Grid (n_kv_heads, B, 1)
+        // a_off=k_off, b_off=v_off, c_off=rope_inv_off, d_off=kv_layer_base_u32
+        // n0 = head_dim | (rot_dim << 16), n1=kv_stride, n2=pos0
+        // n3 = knorm_off (or 0xFFFFFFFFu), n4 = max_ctx | (is_neox << 31), f0=rms_eps
+        uint kh = gl_WorkGroupID.x;
+        uint t  = gl_WorkGroupID.y;
+        uint D       = pc.n0 & 0xFFFFu;
+        uint rot_dim = pc.n0 >> 16;
+        uint pos     = pc.n2 + t;
+        uint max_ctx = pc.n4 & 0x7FFFFFFFu;
+        bool is_neox = (pc.n4 >> 31) != 0u;
+        uint k_base  = pc.a_off + t * pc.n1 + kh * D;
+        uint v_base  = pc.b_off + t * pc.n1 + kh * D;
+
+        float ss = 0.0;
+        for (uint d = tid; d < D; d += 256u) {
+            float v = y_buf[k_base + d];
+            s_h[d] = v;
+            ss += v * v;
+        }
+        if (pc.n3 != 0xFFFFFFFFu) {
+            s_red[tid] = ss;
+            barrier();
+            for (uint s = 128u; s > 0u; s >>= 1u) {
+                if (tid < s) s_red[tid] += s_red[tid + s];
+                barrier();
+            }
+            float inv = inversesqrt(s_red[0] / float(D) + pc.f0);
+            for (uint d = tid; d < D; d += 256u) {
+                s_h[d] *= inv * aux[pc.n3 + d];
+            }
+        }
+        barrier();
+
+        uint half_r = rot_dim >> 1u;
+        for (uint j = tid; j < half_r; j += 256u) {
+            float ang = float(pos) * aux[pc.c_off + j];
+            float c = cos(ang);
+            float s = sin(ang);
+            uint i0 = is_neox ? j : (j * 2u);
+            uint i1 = is_neox ? (j + half_r) : (j * 2u + 1u);
+            float x0 = s_h[i0];
+            float x1 = s_h[i1];
+            s_h[i0] = x0 * c - x1 * s;
+            s_h[i1] = x0 * s + x1 * c;
+        }
+        barrier();
+
+        uint half_d = D >> 1u;
+        uint kv_pos_u32 = pc.d_off + (kh * max_ctx + pos) * D;
+        for (uint p = tid; p < half_d; p += 256u) {
+            kv_u32[kv_pos_u32 + p] = packHalf2x16(vec2(s_h[p * 2u], s_h[p * 2u + 1u]));
+            kv_u32[kv_pos_u32 + half_d + p] = packHalf2x16(vec2(y_buf[v_base + p * 2u], y_buf[v_base + p * 2u + 1u]));
+        }
+        return;
+    }
+
+    if (pc.op == 7u) {
+        // OP 7: Logit Scale + Optional Softcap in-place on YBuf — Grid (ceil(V/256), 1, 1)
+        uint i = gl_WorkGroupID.x * 256u + tid;
+        if (i >= pc.n0) return;
+        float v = y_buf[pc.a_off + i] * pc.f1;
+        if (pc.f0 > 0.0) {
+            v = pc.f0 * tanh(clamp(v / pc.f0, -15.0, 15.0));
+        }
+        y_buf[pc.a_off + i] = v;
+        return;
+    }
+
+    if (pc.op == 8u) {
+        // OP 8: Quantize B=1 activation vector into Q8_16 blocks (6 u32 / 16 floats) — Grid (ceil(K/256), 1, 1)
+        // a_off=src_off, b_off=dst_q8_off (inside XBuf), n0=K (multiple of 16), n3=flags (bit0=src_is_y)
+        // Block layout: [0]=d_x (mx/127), [1]=sum_x (exact FP32 sum), [2..5]=4x packSnorm4x8(int8x4)
+        uint idx = gl_WorkGroupID.x * 256u + tid;
+        bool src_y = (pc.n3 & 1u) != 0u;
+        float v = (idx < pc.n0) ? (src_y ? y_buf[pc.a_off + idx] : x_buf[pc.a_off + idx]) : 0.0;
+        // Stride-17 padding inside s_h[512] eliminates SMEM bank conflicts across 16 blocks
+        s_h[(tid >> 4u) * 17u + (tid & 15u)] = v;
+        barrier();
+        if (tid < 16u) {
+            uint blk_g = gl_WorkGroupID.x * 16u + tid;
+            if (blk_g < (pc.n0 >> 4u)) {
+                uint sb = tid * 17u;
+                vec4 v0 = vec4(s_h[sb +  0u], s_h[sb +  1u], s_h[sb +  2u], s_h[sb +  3u]);
+                vec4 v1 = vec4(s_h[sb +  4u], s_h[sb +  5u], s_h[sb +  6u], s_h[sb +  7u]);
+                vec4 v2 = vec4(s_h[sb +  8u], s_h[sb +  9u], s_h[sb + 10u], s_h[sb + 11u]);
+                vec4 v3 = vec4(s_h[sb + 12u], s_h[sb + 13u], s_h[sb + 14u], s_h[sb + 15u]);
+                vec4 am = max(max(abs(v0), abs(v1)), max(abs(v2), abs(v3)));
+                float mx = max(max(am.x, am.y), max(am.z, am.w));
+                vec4 sv = (v0 + v1) + (v2 + v3);
+                float sm = (sv.x + sv.y) + (sv.z + sv.w);
+                float dx = mx * (1.0 / 127.0);
+                float inv_mx = (mx > 1e-12) ? (1.0 / mx) : 0.0;
+                uint dst = pc.b_off + blk_g * 6u;
+                x_buf[dst + 0u] = dx;
+                x_buf[dst + 1u] = sm;
+                x_buf[dst + 2u] = uintBitsToFloat(packSnorm4x8(v0 * inv_mx));
+                x_buf[dst + 3u] = uintBitsToFloat(packSnorm4x8(v1 * inv_mx));
+                x_buf[dst + 4u] = uintBitsToFloat(packSnorm4x8(v2 * inv_mx));
+                x_buf[dst + 5u] = uintBitsToFloat(packSnorm4x8(v3 * inv_mx));
+            }
+        }
+        return;
+    }
+}

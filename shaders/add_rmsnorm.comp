@@ -16,7 +16,7 @@ layout(push_constant) uniform PC {
     uint one_plus_w;
 } pc;
 
-shared float s_sg[8];
+shared float s_sg[32];
 
 void main() {
     uint tid   = gl_LocalInvocationID.x;
@@ -33,7 +33,7 @@ void main() {
     if (gl_SubgroupInvocationID == 0u) s_sg[gl_SubgroupID] = sg;
     barrier();
     float tot = 0.0;
-    for (uint i = 0u; i < 8u; ++i) tot += s_sg[i];
+    for (uint i = 0u; i < gl_NumSubgroups; ++i) tot += s_sg[i];
     float inv = inversesqrt(tot / float(pc.N) + pc.eps);
     for (uint i = tid; i < n4; i += 256u) {
         vec4 wt = w[woff4 + i];

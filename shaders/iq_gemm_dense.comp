@@ -1,0 +1,264 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+// iq_gemm_dense.comp — True Batched Pure Vulkan 1.2 Dense GEMM (Q8_0=0, BF16=1, F32=2)
+// Each warp reads 1 weight row ONCE and computes up to 8 tokens simultaneously (8x weight reuse!).
+// Grid: (ceil(N / 4), ceil(B / 8), 1)
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer YBuf { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off;
+    uint y_off;
+    uint N;
+    uint K;
+    uint B;
+    uint x_stride;
+    uint y_stride;
+    uint qtype; // 0 = Q8_0_aligned(36B), 1 = BF16, 2 = F32, 3 = Q5_K
+} pc;
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint row  = gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y;
+    uint b0   = gl_WorkGroupID.y * 8u;
+    if (row >= pc.N || b0 >= pc.B) return;
+    uint bt = min(8u, pc.B - b0);
+
+    uint xs4 = pc.x_stride >> 2;
+    uint x4_base = (pc.x_off >> 2) + b0 * xs4;
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    float a4 = 0.0, a5 = 0.0, a6 = 0.0, a7 = 0.0;
+
+    if (pc.qtype == 0u) {
+        uint nb = pc.K >> 5;
+        uint row_u32 = pc.w_off_u32 + row * nb * 9u;
+        uint w  = lane & 7u;
+        uint blk0 = lane >> 3;
+        for (uint b = blk0; b < nb; b += 4u) {
+            uint blk = row_u32 + b * 9u;
+            float d = uintBitsToFloat(w_u32[blk]);
+            uint qw = w_u32[blk + 1u + w];
+            vec4 qv = vec4(
+                float(bitfieldExtract(int(qw),  0, 8)),
+                float(bitfieldExtract(int(qw),  8, 8)),
+                float(bitfieldExtract(int(qw), 16, 8)),
+                float(bitfieldExtract(int(qw), 24, 8))
+            ) * d;
+            uint xb = x4_base + (b << 3) + w;
+            a0 += dot(qv, x4[xb]);
+            if (bt > 1u) a1 += dot(qv, x4[xb + xs4]);
+            if (bt > 2u) a2 += dot(qv, x4[xb + xs4 * 2u]);
+            if (bt > 3u) a3 += dot(qv, x4[xb + xs4 * 3u]);
+            if (bt > 4u) a4 += dot(qv, x4[xb + xs4 * 4u]);
+            if (bt > 5u) a5 += dot(qv, x4[xb + xs4 * 5u]);
+            if (bt > 6u) a6 += dot(qv, x4[xb + xs4 * 6u]);
+            if (bt > 7u) a7 += dot(qv, x4[xb + xs4 * 7u]);
+        }
+    } else if (pc.qtype == 1u) {
+        uint n4 = pc.K >> 2;
+        uint row_u32 = pc.w_off_u32 + row * (n4 << 1);
+        for (uint i = lane; i < n4; i += 32u) {
+            uint p0 = w_u32[row_u32 + (i << 1)];
+            uint p1 = w_u32[row_u32 + (i << 1) + 1u];
+            vec4 wv = vec4(
+                uintBitsToFloat((p0 & 0xFFFFu) << 16),
+                uintBitsToFloat(p0 & 0xFFFF0000u),
+                uintBitsToFloat((p1 & 0xFFFFu) << 16),
+                uintBitsToFloat(p1 & 0xFFFF0000u)
+            );
+            uint xb = x4_base + i;
+            a0 += dot(wv, x4[xb]);
+            if (bt > 1u) a1 += dot(wv, x4[xb + xs4]);
+            if (bt > 2u) a2 += dot(wv, x4[xb + xs4 * 2u]);
+            if (bt > 3u) a3 += dot(wv, x4[xb + xs4 * 3u]);
+            if (bt > 4u) a4 += dot(wv, x4[xb + xs4 * 4u]);
+            if (bt > 5u) a5 += dot(wv, x4[xb + xs4 * 5u]);
+            if (bt > 6u) a6 += dot(wv, x4[xb + xs4 * 6u]);
+            if (bt > 7u) a7 += dot(wv, x4[xb + xs4 * 7u]);
+        }
+    } else if (pc.qtype == 2u) {
+        uint n4 = pc.K >> 2;
+        uint row_u32 = pc.w_off_u32 + row * pc.K;
+        for (uint i = lane; i < n4; i += 32u) {
+            uint bp = row_u32 + (i << 2);
+            vec4 wv = vec4(
+                uintBitsToFloat(w_u32[bp]),
+                uintBitsToFloat(w_u32[bp + 1u]),
+                uintBitsToFloat(w_u32[bp + 2u]),
+                uintBitsToFloat(w_u32[bp + 3u])
+            );
+            uint xb = x4_base + i;
+            a0 += dot(wv, x4[xb]);
+            if (bt > 1u) a1 += dot(wv, x4[xb + xs4]);
+            if (bt > 2u) a2 += dot(wv, x4[xb + xs4 * 2u]);
+            if (bt > 3u) a3 += dot(wv, x4[xb + xs4 * 3u]);
+            if (bt > 4u) a4 += dot(wv, x4[xb + xs4 * 4u]);
+            if (bt > 5u) a5 += dot(wv, x4[xb + xs4 * 5u]);
+            if (bt > 6u) a6 += dot(wv, x4[xb + xs4 * 6u]);
+            if (bt > 7u) a7 += dot(wv, x4[xb + xs4 * 7u]);
+        }
+    } else if (pc.qtype == 3u) {
+        // qtype == 3u: Exact Q5_K batched GEMM (8x weight reuse per 256-weight superblock, zero double-quant loss!)
+        uint nb = pc.K >> 8;
+        uint row_u32 = pc.w_off_u32 + row * nb * 44u;
+        uint grp = lane >> 3;
+        uint w   = lane & 7u;
+        uint u1  = 1u << (2u * grp);
+        uint u2  = 2u << (2u * grp);
+        uint ql_rel = 12u + (grp << 3) + w;
+        uint qh_rel = 4u + w;
+        uint x4_rel = (grp << 4) + w;
+        for (uint b = 0u; b < nb; ++b) {
+            uint blk = row_u32 + b * 44u;
+            vec2 dm = unpackHalf2x16(w_u32[blk]);
+            uint s0 = w_u32[blk + 1u], s1 = w_u32[blk + 2u];
+            float sc1, m1, sc2, m2;
+            if (grp < 2u) {
+                uint sh = grp * 16u;
+                sc1 = float((s0 >> sh) & 63u); m1 = float((s1 >> sh) & 63u);
+                sc2 = float((s0 >> (sh + 8u)) & 63u); m2 = float((s1 >> (sh + 8u)) & 63u);
+            } else {
+                uint sh = (grp - 2u) * 16u;
+                uint s2 = w_u32[blk + 3u];
+                uint b0_hi = (s2 >> sh) & 0xFFu, b1_hi = (s2 >> (sh + 8u)) & 0xFFu;
+                sc1 = float((b0_hi & 15u) | ((((s0 >> sh) & 0xFFu) >> 6) << 4));
+                m1  = float((b0_hi >> 4)  | ((((s1 >> sh) & 0xFFu) >> 6) << 4));
+                sc2 = float((b1_hi & 15u) | ((((s0 >> (sh + 8u)) & 0xFFu) >> 6) << 4));
+                m2  = float((b1_hi >> 4)  | ((((s1 >> (sh + 8u)) & 0xFFu) >> 6) << 4));
+            }
+            uint qlw = w_u32[blk + ql_rel], qhw = w_u32[blk + qh_rel];
+            vec4 q1 = vec4(float((qlw & 15u) + (((qhw & u1) != 0u) ? 16u : 0u)),
+                           float(((qlw >> 8) & 15u) + ((((qhw >> 8) & u1) != 0u) ? 16u : 0u)),
+                           float(((qlw >> 16) & 15u) + ((((qhw >> 16) & u1) != 0u) ? 16u : 0u)),
+                           float(((qlw >> 24) & 15u) + ((((qhw >> 24) & u1) != 0u) ? 16u : 0u)));
+            vec4 q2 = vec4(float(((qlw >> 4) & 15u) + (((qhw & u2) != 0u) ? 16u : 0u)),
+                           float(((qlw >> 12) & 15u) + ((((qhw >> 8) & u2) != 0u) ? 16u : 0u)),
+                           float(((qlw >> 20) & 15u) + ((((qhw >> 16) & u2) != 0u) ? 16u : 0u)),
+                           float((qlw >> 28) + ((((qhw >> 24) & u2) != 0u) ? 16u : 0u)));
+            vec4 w1 = dm.x * sc1 * q1 - vec4(dm.y * m1);
+            vec4 w2 = dm.x * sc2 * q2 - vec4(dm.y * m2);
+            uint xb = x4_base + (b << 6) + x4_rel;
+            a0 += dot(w1, x4[xb]) + dot(w2, x4[xb + 8u]);
+            if (bt > 1u) { uint x1 = xb + xs4;        a1 += dot(w1, x4[x1]) + dot(w2, x4[x1 + 8u]); }
+            if (bt > 2u) { uint x2 = xb + xs4 * 2u;   a2 += dot(w1, x4[x2]) + dot(w2, x4[x2 + 8u]); }
+            if (bt > 3u) { uint x3 = xb + xs4 * 3u;   a3 += dot(w1, x4[x3]) + dot(w2, x4[x3 + 8u]); }
+            if (bt > 4u) { uint x4i = xb + xs4 * 4u;  a4 += dot(w1, x4[x4i]) + dot(w2, x4[x4i + 8u]); }
+            if (bt > 5u) { uint x5 = xb + xs4 * 5u;   a5 += dot(w1, x4[x5]) + dot(w2, x4[x5 + 8u]); }
+            if (bt > 6u) { uint x6 = xb + xs4 * 6u;   a6 += dot(w1, x4[x6]) + dot(w2, x4[x6 + 8u]); }
+            if (bt > 7u) { uint x7 = xb + xs4 * 7u;   a7 += dot(w1, x4[x7]) + dot(w2, x4[x7 + 8u]); }
+        }
+    } else if (pc.qtype == 4u) {
+        // qtype == 4u: Exact Q4_K batched GEMM (36 u32/block)
+        uint nb = pc.K >> 8;
+        uint row_u32 = pc.w_off_u32 + row * nb * 36u;
+        uint grp = lane >> 3;
+        uint w   = lane & 7u;
+        uint ql_rel = 4u + (grp << 3) + w;
+        uint x4_rel = (grp << 4) + w;
+        for (uint b = 0u; b < nb; ++b) {
+            uint blk = row_u32 + b * 36u;
+            vec2 dm = unpackHalf2x16(w_u32[blk]);
+            uint s0 = w_u32[blk + 1u], s1 = w_u32[blk + 2u];
+            float sc1, m1, sc2, m2;
+            if (grp < 2u) {
+                uint sh = grp * 16u;
+                sc1 = float((s0 >> sh) & 63u); m1 = float((s1 >> sh) & 63u);
+                sc2 = float((s0 >> (sh + 8u)) & 63u); m2 = float((s1 >> (sh + 8u)) & 63u);
+            } else {
+                uint sh = (grp - 2u) * 16u;
+                uint s2 = w_u32[blk + 3u];
+                uint b0_hi = (s2 >> sh) & 0xFFu, b1_hi = (s2 >> (sh + 8u)) & 0xFFu;
+                sc1 = float((b0_hi & 15u) | ((((s0 >> sh) & 0xFFu) >> 6) << 4));
+                m1  = float((b0_hi >> 4)  | ((((s1 >> sh) & 0xFFu) >> 6) << 4));
+                sc2 = float((b1_hi & 15u) | ((((s0 >> (sh + 8u)) & 0xFFu) >> 6) << 4));
+                m2  = float((b1_hi >> 4)  | ((((s1 >> (sh + 8u)) & 0xFFu) >> 6) << 4));
+            }
+            uint qlw = w_u32[blk + ql_rel];
+            vec4 q1 = vec4(float(qlw & 15u), float((qlw >> 8) & 15u), float((qlw >> 16) & 15u), float((qlw >> 24) & 15u));
+            vec4 q2 = vec4(float((qlw >> 4) & 15u), float((qlw >> 12) & 15u), float((qlw >> 20) & 15u), float(qlw >> 28));
+            vec4 w1 = dm.x * sc1 * q1 - vec4(dm.y * m1);
+            vec4 w2 = dm.x * sc2 * q2 - vec4(dm.y * m2);
+            uint xb = x4_base + (b << 6) + x4_rel;
+            a0 += dot(w1, x4[xb]) + dot(w2, x4[xb + 8u]);
+            if (bt > 1u) { uint x1 = xb + xs4;        a1 += dot(w1, x4[x1]) + dot(w2, x4[x1 + 8u]); }
+            if (bt > 2u) { uint x2 = xb + xs4 * 2u;   a2 += dot(w1, x4[x2]) + dot(w2, x4[x2 + 8u]); }
+            if (bt > 3u) { uint x3 = xb + xs4 * 3u;   a3 += dot(w1, x4[x3]) + dot(w2, x4[x3 + 8u]); }
+            if (bt > 4u) { uint x4i = xb + xs4 * 4u;  a4 += dot(w1, x4[x4i]) + dot(w2, x4[x4i + 8u]); }
+            if (bt > 5u) { uint x5 = xb + xs4 * 5u;   a5 += dot(w1, x4[x5]) + dot(w2, x4[x5 + 8u]); }
+            if (bt > 6u) { uint x6 = xb + xs4 * 6u;   a6 += dot(w1, x4[x6]) + dot(w2, x4[x6 + 8u]); }
+            if (bt > 7u) { uint x7 = xb + xs4 * 7u;   a7 += dot(w1, x4[x7]) + dot(w2, x4[x7 + 8u]); }
+        }
+    } else {
+        // qtype == 5u: Exact Q6_K batched GEMM (53 u32/block GPU-packed)
+        uint nb = pc.K >> 8;
+        uint row_u32 = pc.w_off_u32 + row * nb * 53u;
+        uint w       = lane & 7u;
+        uint half_id = (lane >> 3) & 1u;
+        uint hi_nib  = lane >> 4;
+        uint is_off  = w >> 2;
+        uint ql_rel  = 1u + half_id * 16u + w;
+        uint qh_rel  = 33u + half_id * 8u + w;
+        uint sc_rel  = 49u + half_id * 2u + hi_nib;
+        uint nib_sh  = hi_nib * 4u;
+        uint qh_sh1  = hi_nib * 4u;
+        uint qh_sh2  = hi_nib * 4u + 2u;
+        uint x4_rel  = half_id * 32u + hi_nib * 16u + w;
+        for (uint b = 0u; b < nb; ++b) {
+            uint blk = row_u32 + b * 53u;
+            float d = uintBitsToFloat(w_u32[blk]);
+            uint ql0 = w_u32[blk + ql_rel];
+            uint ql1 = w_u32[blk + ql_rel + 8u];
+            uint qhw = w_u32[blk + qh_rel];
+            uint scw = w_u32[blk + sc_rel];
+            float d1 = d * float(bitfieldExtract(int(scw), int(is_off * 8u), 8));
+            float d2 = d * float(bitfieldExtract(int(scw), int(16u + is_off * 8u), 8));
+            vec4 w1 = d1 * vec4(
+                float((((ql0 >> ( 0u + nib_sh)) & 15u) | (((qhw >> ( 0u + qh_sh1)) & 3u) << 4))) - 32.0,
+                float((((ql0 >> ( 8u + nib_sh)) & 15u) | (((qhw >> ( 8u + qh_sh1)) & 3u) << 4))) - 32.0,
+                float((((ql0 >> (16u + nib_sh)) & 15u) | (((qhw >> (16u + qh_sh1)) & 3u) << 4))) - 32.0,
+                float((((ql0 >> (24u + nib_sh)) & 15u) | (((qhw >> (24u + qh_sh1)) & 3u) << 4))) - 32.0
+            );
+            vec4 w2 = d2 * vec4(
+                float((((ql1 >> ( 0u + nib_sh)) & 15u) | (((qhw >> ( 0u + qh_sh2)) & 3u) << 4))) - 32.0,
+                float((((ql1 >> ( 8u + nib_sh)) & 15u) | (((qhw >> ( 8u + qh_sh2)) & 3u) << 4))) - 32.0,
+                float((((ql1 >> (16u + nib_sh)) & 15u) | (((qhw >> (16u + qh_sh2)) & 3u) << 4))) - 32.0,
+                float((((ql1 >> (24u + nib_sh)) & 15u) | (((qhw >> (24u + qh_sh2)) & 3u) << 4))) - 32.0
+            );
+            uint xb = x4_base + (b << 6) + x4_rel;
+            a0 += dot(w1, x4[xb]) + dot(w2, x4[xb + 8u]);
+            if (bt > 1u) { uint x1 = xb + xs4;        a1 += dot(w1, x4[x1]) + dot(w2, x4[x1 + 8u]); }
+            if (bt > 2u) { uint x2 = xb + xs4 * 2u;   a2 += dot(w1, x4[x2]) + dot(w2, x4[x2 + 8u]); }
+            if (bt > 3u) { uint x3 = xb + xs4 * 3u;   a3 += dot(w1, x4[x3]) + dot(w2, x4[x3 + 8u]); }
+            if (bt > 4u) { uint x4i = xb + xs4 * 4u;  a4 += dot(w1, x4[x4i]) + dot(w2, x4[x4i + 8u]); }
+            if (bt > 5u) { uint x5 = xb + xs4 * 5u;   a5 += dot(w1, x4[x5]) + dot(w2, x4[x5 + 8u]); }
+            if (bt > 6u) { uint x6 = xb + xs4 * 6u;   a6 += dot(w1, x4[x6]) + dot(w2, x4[x6 + 8u]); }
+            if (bt > 7u) { uint x7 = xb + xs4 * 7u;   a7 += dot(w1, x4[x7]) + dot(w2, x4[x7 + 8u]); }
+        }
+    }
+
+    float v0 = subgroupAdd(a0);
+    float v1 = (bt > 1u) ? subgroupAdd(a1) : 0.0;
+    float v2 = (bt > 2u) ? subgroupAdd(a2) : 0.0;
+    float v3 = (bt > 3u) ? subgroupAdd(a3) : 0.0;
+    float v4 = (bt > 4u) ? subgroupAdd(a4) : 0.0;
+    float v5 = (bt > 5u) ? subgroupAdd(a5) : 0.0;
+    float v6 = (bt > 6u) ? subgroupAdd(a6) : 0.0;
+    float v7 = (bt > 7u) ? subgroupAdd(a7) : 0.0;
+
+    if (lane == 0u) {
+        uint yb = pc.y_off + b0 * pc.y_stride + row;
+        y_out[yb] = v0;
+        if (bt > 1u) y_out[yb + pc.y_stride]      = v1;
+        if (bt > 2u) y_out[yb + pc.y_stride * 2u] = v2;
+        if (bt > 3u) y_out[yb + pc.y_stride * 3u] = v3;
+        if (bt > 4u) y_out[yb + pc.y_stride * 4u] = v4;
+        if (bt > 5u) y_out[yb + pc.y_stride * 5u] = v5;
+        if (bt > 6u) y_out[yb + pc.y_stride * 6u] = v6;
+        if (bt > 7u) y_out[yb + pc.y_stride * 7u] = v7;
+    }
+}

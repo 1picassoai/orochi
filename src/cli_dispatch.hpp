@@ -1,0 +1,68 @@
+#pragma once
+// cli_dispatch.hpp — Lightweight CLI options & engine entrypoint declarations (zero Vulkan/engine headers)
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace orochi {
+
+struct CliOptions {
+    std::string prog = "orochi";
+    bool is_decide_cmd = false;
+    bool is_pack_cmd = false;
+    bool run_selftest = false;
+    bool temp_set = false;
+    bool use_cache = true;
+    bool enable_spec = false;
+    int port = 0;
+    int ctx = 0;
+    int max_tok = 32768;
+    int dec_repeat = 1;
+    int pack_max_toks = 0;
+    int threads = 8;
+    float temp = 0.0f;
+    std::string spec;
+    std::string prompt;
+    std::string dec_req;
+    std::string models_dir;
+    std::string host = "0.0.0.0";
+    std::string pack_source;
+    std::string pack_out;
+    std::string brain_path;
+    std::string brains_dir;
+    std::string ple_path;
+    std::string student_path;
+    int student_ctx = 16384;
+    std::string ouro_path;
+    std::string ling_path;
+    float exit_threshold = 1.0f;
+};
+
+struct StudentEngine {
+    virtual ~StudentEngine() = default;
+    virtual std::string label() const = 0;
+    virtual double vram_gib() const = 0;
+    virtual int max_ctx() const = 0;
+    virtual void set_temp(float t) = 0;
+    virtual void reset_state() = 0;
+    virtual std::string format_msgs(const std::vector<std::pair<std::string, std::string>>& msgs, bool thinking) = 0;
+    virtual std::string generate_stream(
+        const std::string& fprompt, int max_tok,
+        std::function<bool(const std::string&, int, double)> on_piece,
+        std::function<bool(int, int)> on_pf,
+        double& pf_tps, double& dec_tps, int& gtok, int* ptok, bool* hit_eos) = 0;
+};
+
+std::unique_ptr<StudentEngine> create_student_engine(const std::string& gguf_path, int ctx, int threads, bool use_cache);
+
+int run_probe_gpu();
+int run_probe_all_gpus();
+int run_dsv41(const CliOptions& opt);
+int run_qwen35(const CliOptions& opt);
+int run_dense(const CliOptions& opt);
+int run_ouro_ling(const CliOptions& opt);
+int run_mgpu_cli(int argc, char** argv);
+
+} // namespace orochi

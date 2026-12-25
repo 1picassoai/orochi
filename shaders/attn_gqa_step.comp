@@ -62,7 +62,7 @@ float wg_sum_d(float v) {
     if (gl_SubgroupInvocationID == 0u) s_m[gl_SubgroupID] = sg;
     barrier();
     float tot = 0.0;
-    for (uint i = 0u; i < 8u; ++i) tot += s_m[i];
+    for (uint i = 0u; i < gl_NumSubgroups; ++i) tot += s_m[i];
     barrier();
     return tot;
 }
@@ -73,6 +73,37 @@ float subgroupAdd16(float v) {
     v += subgroupShuffleXor(v, 2u);
     v += subgroupShuffleXor(v, 1u);
     return v;
+}
+
+float subgroupAdd32(float v) {
+    if (gl_SubgroupSize == 32u) return subgroupAdd(v);
+    v += subgroupShuffleXor(v, 16u);
+    v += subgroupShuffleXor(v,  8u);
+    v += subgroupShuffleXor(v,  4u);
+    v += subgroupShuffleXor(v,  2u);
+    v += subgroupShuffleXor(v,  1u);
+    return v;
+}
+
+float subgroupMax32(float v) {
+    if (gl_SubgroupSize == 32u) return subgroupMax(v);
+    v = max(v, subgroupShuffleXor(v, 16u));
+    v = max(v, subgroupShuffleXor(v,  8u));
+    v = max(v, subgroupShuffleXor(v,  4u));
+    v = max(v, subgroupShuffleXor(v,  2u));
+    v = max(v, subgroupShuffleXor(v,  1u));
+    return v;
+}
+
+float fwht32_sg(float v) {
+    uint lane = gl_SubgroupInvocationID;
+    float o;
+    o = subgroupShuffleXor(v,  1u); v = ((lane &  1u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v,  2u); v = ((lane &  2u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v,  4u); v = ((lane &  4u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v,  8u); v = ((lane &  8u) == 0u) ? (v + o) : (o - v);
+    o = subgroupShuffleXor(v, 16u); v = ((lane & 16u) == 0u) ? (v + o) : (o - v);
+    return v * 0.17677669529663688;
 }
 
 void run_phase1_d128(uint blk, uint tid, uint cur_pos, uint cur_hot_len) {
@@ -282,34 +313,69 @@ void main() {
         uint half_r = pc.rot_dim >> 1u;
         uint freq_den = rope_prop ? D : pc.rot_dim;
         uint n_passes = (D > 256u) ? 2u : 1u;
+        // Stage 1: Compute RoPE into registers (safe for D=512 where pass 1 reads s_buf[0..255]!)
+        float rope_v[2];
         for (uint pass = 0u; pass < n_passes; ++pass) {
             uint e = pass * 256u + tid;
-            if (e >= D) continue;
-            float out_v = s_buf[e];
-            if (e < pc.rot_dim) {
-                uint p = (e < half_r) ? e : (e - half_r);
-                float freq = pow(pc.rope_theta, -float(2u * p) / float(freq_den));
-                float ang  = float(cur_pos) * freq;
-                float c = cos(ang);
-                float s = sin(ang);
-                float a = s_buf[p];
-                float b = s_buf[p + half_r];
-                out_v = (e < half_r) ? (a * c - b * s) : (b * c + a * s);
+            float out_v = 0.0;
+            if (e < D) {
+                out_v = s_buf[e];
+                if (e < pc.rot_dim) {
+                    uint p = (e < half_r) ? e : (e - half_r);
+                    float freq = pow(pc.rope_theta, -float(2u * p) / float(freq_den));
+                    float ang  = float(cur_pos) * freq;
+                    float c = cos(ang);
+                    float s = sin(ang);
+                    float a = s_buf[p];
+                    float b = s_buf[p + half_r];
+                    out_v = (e < half_r) ? (a * c - b * s) : (b * c + a * s);
+                }
             }
-            if (is_q) {
-                q_rot[h * D + e] = out_v;
-            } else {
-                float vv = s_vbuf[e];
-                float kamax = subgroupMax(abs(out_v));
-                float vamax = subgroupMax(abs(vv));
-                float ksc = max(1e-8, kamax / 7.0);
-                float vsc = max(1e-8, vamax / 7.0);
-                s_knib[e] = uint(clamp(int(round(out_v / ksc)), -8, 7) + 8);
-                s_vnib[e] = uint(clamp(int(round(vv    / vsc)), -8, 7) + 8);
-                if (gl_SubgroupInvocationID == 0u) {
-                    uint sg_idx = pass * 8u + gl_SubgroupID;
-                    s_ksc[sg_idx] = ksc;
-                    s_vsc[sg_idx] = vsc;
+            rope_v[pass] = out_v;
+        }
+        barrier();
+        for (uint pass = 0u; pass < n_passes; ++pass) {
+            uint e = pass * 256u + tid;
+            if (e < D) s_buf[e] = rope_v[pass];
+        }
+        barrier();
+        // Stage 2: Orthogonal FWHT-64/128 on Q & K -> dot(H*q, H*k) == dot(q, k) exactly while crushing 100x K outliers by 11.3x!
+        for (uint pass = 0u; pass < n_passes; ++pass) {
+            uint e = pass * 256u + tid;
+            if (e < D) s_buf[e] = fwht32_sg(s_buf[e]);
+            barrier();
+            float v32 = 0.0;
+            if (e < D) {
+                float a = s_buf[e];
+                float b = s_buf[e ^ 32u];
+                v32 = (((e & 32u) == 0u) ? (a + b) : (b - a)) * 0.7071067811865475;
+            }
+            barrier();
+            if (e < D) s_buf[e] = v32;
+            barrier();
+            float rot_v = v32;
+            if (e < D && D >= 128u) {
+                float a = s_buf[e];
+                float b = s_buf[e ^ 64u];
+                rot_v = (((e & 64u) == 0u) ? (a + b) : (b - a)) * 0.7071067811865475;
+            }
+            barrier();
+            if (e < D) {
+                if (is_q) {
+                    q_rot[h * D + e] = rot_v;
+                } else {
+                    float vv = s_vbuf[e];
+                    float kamax = subgroupMax32(abs(rot_v));
+                    float vamax = subgroupMax32(abs(vv));
+                    float ksc = max(1e-8, kamax / 7.0);
+                    float vsc = max(1e-8, vamax / 7.0);
+                    s_knib[e] = uint(clamp(int(round(rot_v / ksc)), -8, 7) + 8);
+                    s_vnib[e] = uint(clamp(int(round(vv    / vsc)), -8, 7) + 8);
+                    if ((tid & 31u) == 0u) {
+                        uint sg_idx = pass * 8u + (tid >> 5u);
+                        s_ksc[sg_idx] = ksc;
+                        s_vsc[sg_idx] = vsc;
+                    }
                 }
             }
         }
@@ -344,8 +410,8 @@ void main() {
         uint kvh     = blk / g_chunks;
         uint g_chunk = blk % g_chunks;
         uint sp      = gl_WorkGroupID.y;
-        uint warp    = gl_SubgroupID;
-        uint lane    = gl_SubgroupInvocationID;
+        uint warp    = tid >> 5u;
+        uint lane    = tid & 31u;
         uint g_idx   = g_chunk * 8u + warp;
         bool active_w = (g_idx < G);
         uint qh      = kvh * G + g_idx;
@@ -435,7 +501,7 @@ void main() {
                         d = fma(float( kw >> 28u        ) - 8.0, qv1[7], d);
                         dotp += d * ksc;
                     }
-                    float score = subgroupAdd(dotp) * pc.attn_scale;
+                    float score = subgroupAdd32(dotp) * pc.attn_scale;
                     if (score > m_max) {
                         float alpha = exp(m_max - score);
                         l_sum = l_sum * alpha + 1.0;

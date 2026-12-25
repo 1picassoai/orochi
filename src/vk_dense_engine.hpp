@@ -15,10 +15,12 @@
 //   forward_batch.inc        - Batched prefill, snapshot/restore, speculative verify
 //   bidir_encoder.inc        - Bidirectional encoder & decision-model candidate scorer
 #include "engine/vk_types.hpp"
+#include "engine/vk_probe.hpp"
 #include "engine/cpu_pool.hpp"
 #include "engine/simd_kernels.hpp"
 #include "engine/kv_vault.hpp"
 #include "engine/kv_brain.hpp"
+#include "ouro/ephemeral_ttt.hpp"
 
 namespace orochi {
 
@@ -38,13 +40,20 @@ public:
     uint32_t cached_dec_ns_slide = 0u, cached_dec_ns_glob = 0u;
     VkPhysicalDeviceMemoryProperties mem_props{};
     std::string gpu_name;
+    std::string driver_name;
     uint64_t total_vram_bytes = 0;
     uint64_t total_vram_hw_bytes = 0;
     double measured_bw_gbs = 0.0;
     double vram_used_gib = 0.0;
     bool has_dp4a = false;
+    bool has_coopmat = false;
+    bool has_subgroup_size_control = false;
+    bool has_compute_full_subgroups = false;
+    uint32_t min_subgroup_size = 0;
+    uint32_t max_subgroup_size = 0;
+    VkShaderStageFlags required_subgroup_size_stages = 0;
     bool enable_ngram_spec = false; // Zero-tax lossless suffix N-gram speculative decode (--spec)
-    static constexpr int MAX_PREFILL_B = 64;
+    static constexpr int MAX_PREFILL_B = 1024;
     int batch_cap_b = 16;
 
     // GPU buffers (4-bit S4 + 3-Tier GPU 2-bit OLS across 2 slabs!)
@@ -134,7 +143,7 @@ public:
     VkCommandBuffer cmd_lm_h = VK_NULL_HANDLE;
     uint32_t cached_hyb_ns_slide = 0u, cached_hyb_ns_glob = 0u;
     VkBuf b_slab_attn_s3, b_aout_rot, b_aout_rot_b, b_qx_xn, b_qx_h, b_qx_aout;
-    VkPipe p_s3_q, p_s3_o, p_s3_qb, p_s3_ob, p_fwht128_aout, p_fwht128_aoutb;
+    VkPipe p_s3_q, p_s3_o, p_s3_qb, p_s3_ob, p_s3_q_gemm, p_s3_o_gemm, p_fwht128_aout, p_fwht128_aoutb;
     VkPipe p_fwht128_q8_xn, p_fwht128_q8_h, p_fwht128_q8_g2h, p_fwht128_q8_aout;
     std::vector<S2Matrix> gpu_s3_wq, gpu_s3_wo;
 
@@ -192,7 +201,7 @@ public:
     bool use_cold_s2 = false;  // Optional 2-bit Cold MLP (default OFF: pure 4-bit S4 3-stage contiguous cascade is faster & higher quality!)
     int  spec_draft_skip_mlp = 0; // Optional draft-only low-delta MLP skip count (OROCHI_DRAFT_SKIP_MLP, 0% quality loss!)
     std::vector<uint8_t> draft_skip_mlp_mask; // [L] 1 = skip MLP in draft only (verify ALWAYS runs 100% of all L layers!)
-    std::vector<uint8_t> cold_s2_g, cold_s2_ud;
+    ByteSlab cold_s2_g, cold_s2_ud;
     std::vector<uint64_t> cold_s2_g_off, cold_s2_ud_off;
     size_t s2_row_qb = 0, s2_row_bytes = 0, s2_g_stride = 0, s2_ud_off_d = 0, s2_ud_stride = 0;
     std::vector<uint8_t> cold_s3_gu, cold_s3_d;
@@ -271,8 +280,92 @@ public:
     // Cooperative cancellation flag for aborting long prefills cleanly between layers
     std::atomic<bool> cancel_requested{false};
 
+    // Live Pure-Vulkan JIT Side-Brain Trainer (lazy-initialized on /v1/jit/train, <= 64 MB VRAM)
+    orochi::ttt::EphemeralTTT jit_ttt;
+    bool jit_ttt_init = false;
+    bool jit_capture_hidden = false;
+    int jit_steps_total = 0;
+    float jit_last_loss_before = 0.0f;
+    float jit_last_loss_after = 0.0f;
+    double jit_last_train_ms = 0.0;
+    std::vector<float> jit_delta_h, jit_h_adapt;
+    std::vector<uint16_t> jit_last_h_bf16;
+
+    // ONI-JIT v4: Pure-Vulkan 36-Layer Attention-Driven (W_q, W_v, W_o) + MLP LISA-LoRA + Activation-Guided Repo Pruning
+    static constexpr int LORA_TR_B = 64;
+    static constexpr int LORA_MAX_ACT_SLOTS = 16;
+    bool   lora_init = false;
+    bool   lora_enabled = false;
+    bool   lora_capture_acts = false;
+    bool   repo_prune_active = false;
+    bool   repo_profile_energy = false;
+    float  repo_prune_ratio = 0.0f;
+    int    repo_pruned_channels = 0;
+    int    repo_total_channels = 0;
+    float  repo_energy_retained = 100.0f;
+    int    lora_rank = 16;
+    float  lora_alpha = 32.0f;
+    size_t lora_layer_floats = 0;
+    size_t lora_total_floats = 0;
+    uint32_t tr_act_u32_aout = 0, tr_act_u32_h = 0, tr_act_u32_i = 0, tr_act_layer_u32 = 0, tr_act_xfinal_u32 = 0;
+    int    lora_steps_total = 0;
+    int    lora_last_gamma = 0;
+    float  lora_last_loss_before = 0.0f, lora_last_loss_after = 0.0f;
+    double lora_last_train_ms = 0.0, lora_vram_mb = 0.0;
+    float  lora_early_shift = 0.0f, lora_mid_shift = 0.0f, lora_late_shift = 0.0f;
+    float  lora_attn_shift = 0.0f, lora_mlp_shift = 0.0f;
+    std::atomic<bool>  lora_is_training{false};
+    std::atomic<int>   lora_cur_step{0};
+    std::atomic<int>   lora_tot_steps{0};
+    std::atomic<float> lora_start_loss{0.0f};
+    std::atomic<float> lora_cur_loss{0.0f};
+    std::vector<int> lora_act_slot;
+    std::vector<int> lora_layer_adam_step;
+    VkBuf  b_lora_p, b_lora_g, b_lora_m, b_lora_v, b_lora_t1, b_lora_tb;
+    VkBuf  b_tr_lm_own, b_tr_acts, b_tr_logits, b_tr_dlogits;
+    VkBuf  b_tr_gx, b_tr_gxn, b_tr_gz, b_tr_ggate, b_tr_gup;
+    VkBuf  b_tr_gaout, b_tr_gq, b_tr_gv, b_tr_pchunk;
+    VkBuf  b_tr_act_h, b_tr_act_g, b_tr_act_u, b_tr_act_z, b_tr_act_qpre, b_tr_act_qrot, b_tr_tmp_r, b_tr_dt_r;
+    VkBuf  b_tr_tgts, b_tr_w, b_tr_losses;
+    VkBuf  b_repo_mask, b_repo_energy;
+    VkPipe p_lg1_a_aout, p_lg1_a_xn, p_lg1_a_h, p_lg1_b_sub, p_lg1_b_gate, p_lg1_b_up, p_lg1_b_q, p_lg1_b_v;
+    VkPipe p_lgb_a_aout, p_lgb_a_xn, p_lgb_a_h, p_lgb_b_sub, p_lgb_b_gate, p_lgb_b_up, p_lgb_b_q, p_lgb_b_v;
+    VkPipe p_pack_aout, p_pack_x, p_pack_xn, p_pack_gate, p_pack_up, p_pack_z, p_pack_qpre, p_pack_qrot;
+    VkPipe p_unpk_h, p_unpk_g, p_unpk_u, p_unpk_z, p_unpk_qpre, p_unpk_qrot;
+    VkPipe p_bwd_rms_fin, p_bwd_rms_mlp, p_bwd_swiglu, p_bwd_ce;
+    VkPipe p_tr_lm_fwd, p_tr_lm_bwd;
+    VkPipe p_tr_s4_down[4], p_tr_s4_gate[4], p_tr_s4_up[4], p_tr_s4_wo[4];
+    VkPipe p_tr_attn_bwd;
+    VkPipe p_tr_fwd_z_a, p_tr_db_gx, p_tr_dt_gx, p_tr_da_z, p_tr_dx_gz;
+    VkPipe p_tr_fwd_h_a, p_tr_db_ggate, p_tr_dt_ggate, p_tr_db_gup, p_tr_dt_gup, p_tr_da_h, p_tr_dx_gxn;
+    VkPipe p_tr_db_gq, p_tr_dt_gq, p_tr_db_gv, p_tr_dt_gv;
+    VkPipe p_tr_adamw;
+    VkPipe p_repo_energy_acc, p_repo_mask_b, p_repo_mask_1, p_repo_mask_gz;
+
+    // Orochi X-Ray: Pure-Vulkan Neuron Hot-Path Profiler & Live Conditional Activation Steerer (CAST)
+    bool xray_init = false;
+    bool xray_profile_h = false;
+    bool xray_steer_active = false;
+    int  xray_steer_lo = 12;
+    int  xray_steer_hi = 24;
+    float xray_steer_alpha = 0.0f;
+    float xray_steer_thresh = -2.0f;
+    std::string xray_active_contrast;
+    std::string xray_active_pin_profile;
+    float xray_pin_keep_pct = 100.0f;
+    bool  xray_pin_invert = false;
+    VkBuf  b_xray_h_acc, b_xray_steer, b_xray_cond;
+    VkPipe p_xray_h_acc, p_xray_steer_1, p_xray_steer_b;
+    struct XrayProfile {
+        std::string name;
+        int tokens = 0;
+        std::vector<float> energy;
+        std::vector<float> h_mean;
+    };
+    std::unordered_map<std::string, XrayProfile> xray_profiles;
+
     inline int prefill_batch_size() const { return all_gpu_batch_active ? batch_cap_b : MAX_SPEC_B; }
-    inline bool spec_enabled() const { return enable_ngram_spec || (dual_brain_active && spec_k > 0); }
+    inline bool spec_enabled() const { return !jit_active() && !lora_active() && (enable_ngram_spec || (dual_brain_active && spec_k > 0)); }
 
     // Modular engine implementation units (zero virtual-call overhead)
     #include "engine/vk_context.inc"
@@ -287,6 +380,9 @@ public:
     #include "engine/forward_step.inc"
     #include "engine/forward_batch.inc"
     #include "engine/bidir_encoder.inc"
+    #include "engine/jit_sidebrain.inc"
+    #include "engine/lisa_lora_trainer.inc"
+    #include "engine/neuron_xray.inc"
 };
 
 } // namespace orochi

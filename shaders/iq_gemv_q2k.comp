@@ -1,0 +1,145 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+#extension GL_KHR_shader_subgroup_shuffle : enable
+// iq_gemv_q2k.comp — Native Zero-Requant Pure Vulkan 1.2 GGML Q2_K GEMV
+// Block layout (84 bytes = 21 uint32 per 256 weights, zero repacking):
+//   w_u32[0..3]  : scales[16] (low 4b = scale, high 4b = min for each 16-weight sub-block)
+//   w_u32[4..19] : qs[64]     (256 x 2-bit quants; two 128-weight halves x 32 bytes)
+//   w_u32[20]    : fp16 d (lo16) | fp16 dmin (hi16)
+// 2 rows/warp (8 rows/WG), 100% coalesced vec4 X & uint32 W reads, Wave32 native + Wave64-safe reduction.
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 2) buffer YBuf { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off;
+    uint y_off;
+    uint N;
+    uint K;
+    uint mode;
+    float scale;
+} pc;
+
+float reduce32(float v) {
+    if (gl_SubgroupSize == 32u) return subgroupAdd(v);
+    v += subgroupShuffleXor(v, 16u);
+    v += subgroupShuffleXor(v,  8u);
+    v += subgroupShuffleXor(v,  4u);
+    v += subgroupShuffleXor(v,  2u);
+    v += subgroupShuffleXor(v,  1u);
+    return v;
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint row0 = (gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y) * 2u;
+    if (row0 >= pc.N) return;
+    bool has1 = (row0 + 1u) < pc.N;
+
+    uint g    = gl_WorkGroupID.y;
+    uint nb   = pc.K >> 8u;
+    uint mode = pc.mode & 15u;
+
+    uint rs     = nb * 21u;
+    uint w_base = pc.w_off_u32 + g * (pc.N * rs);
+    uint r0     = w_base + row0 * rs;
+    uint r1     = r0 + rs;
+
+    // 32 lanes cover 256 weights = 64 vec4s (2 vec4s per lane):
+    //   half   in {0, 1}   (128-weight super-half)
+    //   j_pair in {0, 1}   (0 -> shifts 0,2; 1 -> shifts 4,6)
+    //   w      in {0..7}   (4-byte word within 32-byte half of qs; sub = w >> 2 selects 16-weight scale)
+    uint w      = lane & 7u;
+    uint sub    = w >> 2u;
+    uint j_pair = (lane >> 3u) & 1u;
+    uint half_i = lane >> 4u;
+
+    uint sh0     = j_pair * 4u;
+    uint sh1     = sh0 + 2u;
+    uint sc_rel  = half_i * 2u + j_pair;
+    uint qs_rel  = 4u + half_i * 8u + w;
+    uint sc_sh0  = sub * 8u;
+    uint sc_sh1  = (2u + sub) * 8u;
+    uint x4_base = ((pc.x_off + g * pc.K) >> 2u) + (half_i << 5u) + (j_pair << 4u) + w;
+
+    float a0 = 0.0;
+    float a1 = 0.0;
+
+    for (uint b = 0u; b < nb; ++b) {
+        uint x4_b = x4_base + (b << 6u);
+        vec4 xv0  = x4[x4_b];
+        vec4 xv1  = x4[x4_b + 8u];
+        float sx0 = (xv0.x + xv0.y) + (xv0.z + xv0.w);
+        float sx1 = (xv1.x + xv1.y) + (xv1.z + xv1.w);
+        uint bo   = b * 21u;
+
+        {
+            uint blk  = r0 + bo;
+            vec2 dm   = unpackHalf2x16(w_u32[blk + 20u]);
+            uint scw  = w_u32[blk + sc_rel];
+            uint qw   = w_u32[blk + qs_rel];
+            uint sc0b = (scw >> sc_sh0) & 0xFFu;
+            uint sc1b = (scw >> sc_sh1) & 0xFFu;
+            float dl0 = dm.x * float(sc0b & 15u);
+            float ml0 = dm.y * float(sc0b >> 4u);
+            float dl1 = dm.x * float(sc1b & 15u);
+            float ml1 = dm.y * float(sc1b >> 4u);
+            vec4 q0 = vec4(
+                float((qw >> ( 0u + sh0)) & 3u),
+                float((qw >> ( 8u + sh0)) & 3u),
+                float((qw >> (16u + sh0)) & 3u),
+                float((qw >> (24u + sh0)) & 3u)
+            );
+            vec4 q1 = vec4(
+                float((qw >> ( 0u + sh1)) & 3u),
+                float((qw >> ( 8u + sh1)) & 3u),
+                float((qw >> (16u + sh1)) & 3u),
+                float((qw >> (24u + sh1)) & 3u)
+            );
+            a0 += (dl0 * dot(q0, xv0) - ml0 * sx0)
+                + (dl1 * dot(q1, xv1) - ml1 * sx1);
+        }
+        if (has1) {
+            uint blk  = r1 + bo;
+            vec2 dm   = unpackHalf2x16(w_u32[blk + 20u]);
+            uint scw  = w_u32[blk + sc_rel];
+            uint qw   = w_u32[blk + qs_rel];
+            uint sc0b = (scw >> sc_sh0) & 0xFFu;
+            uint sc1b = (scw >> sc_sh1) & 0xFFu;
+            float dl0 = dm.x * float(sc0b & 15u);
+            float ml0 = dm.y * float(sc0b >> 4u);
+            float dl1 = dm.x * float(sc1b & 15u);
+            float ml1 = dm.y * float(sc1b >> 4u);
+            vec4 q0 = vec4(
+                float((qw >> ( 0u + sh0)) & 3u),
+                float((qw >> ( 8u + sh0)) & 3u),
+                float((qw >> (16u + sh0)) & 3u),
+                float((qw >> (24u + sh0)) & 3u)
+            );
+            vec4 q1 = vec4(
+                float((qw >> ( 0u + sh1)) & 3u),
+                float((qw >> ( 8u + sh1)) & 3u),
+                float((qw >> (16u + sh1)) & 3u),
+                float((qw >> (24u + sh1)) & 3u)
+            );
+            a1 += (dl0 * dot(q0, xv0) - ml0 * sx0)
+                + (dl1 * dot(q1, xv1) - ml1 * sx1);
+        }
+    }
+
+    float v0 = reduce32(a0) * pc.scale;
+    float v1 = has1 ? (reduce32(a1) * pc.scale) : 0.0;
+    if (lane == 0u) {
+        uint y_base = pc.y_off + g * pc.N;
+        if (mode == 0u) {
+            y_out[y_base + row0] = v0;
+            if (has1) y_out[y_base + row0 + 1u] = v1;
+        } else {
+            y_out[y_base + row0] += v0;
+            if (has1) y_out[y_base + row0 + 1u] += v1;
+        }
+    }
+}

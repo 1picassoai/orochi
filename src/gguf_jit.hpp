@@ -971,27 +971,58 @@ static bool jit_load_gguf(const std::string& spec, uint64_t vram_budget_bytes,
     std::string arch_s = idx.get_s("general.architecture", "");
     bool gguf_rope_norm = (arch_s == "llama" || arch_s == "muse-glimmer" || arch_s == "deepseek2" || arch_s == "cohere2");
 
-    // Dense Split-Neuron staging (for 8 GB GPU dense GGUFs like Qwen3.8-27B / Gemma-4-31B!)
-    std::vector<uint8_t> tmp_dense_slab;
-    std::vector<S4Matrix> cpu_dgate, cpu_dup, cpu_ddownT;
+    // Dense Split-Neuron per-layer staging (streams 1 layer = ~370 MiB peak instead of 30 GiB all-layers buffer for 70B+!)
+    std::vector<std::vector<uint8_t>> tmp_g_buf, tmp_u_buf, tmp_d_buf;
+    std::vector<uint8_t> tmp_l_mask;
     std::unordered_map<std::string, int> dense_hot_gate_l, dense_hot_up_l, dense_hot_down_l;
     std::vector<std::vector<float>> gn_sal, un_sal, dn_sal;
-    uint64_t cur_tmp = 0;
-    auto alloc_tmp = [&](int M, int K) -> S4Matrix {
-        S4Matrix m{}; m.M = M; m.K = K; m.fmt = FMT_S4;
-        uint64_t qb = ((uint64_t)M * (K / 2) + 15ULL) & ~15ULL;
-        uint64_t sb = s4_scale_bytes(M, K);
-        m.slab_id = -2; m.off_q = cur_tmp; m.off_s = cur_tmp + qb; cur_tmp += qb + sb;
-        return m;
-    };
+    const uint64_t dense_mat_qb = ((uint64_t)I * (H / 2) + 15ULL) & ~15ULL;
+    const uint64_t dense_mat_sb = s4_scale_bytes(I, H);
+    const uint64_t dense_mat_tot = dense_mat_qb + dense_mat_sb;
     if (dense_hot_mode) {
-        cpu_dgate.resize(C.num_hidden_layers);
-        cpu_dup.resize(C.num_hidden_layers);
-        cpu_ddownT.resize(C.num_hidden_layers);
+        tmp_g_buf.resize(C.num_hidden_layers);
+        tmp_u_buf.resize(C.num_hidden_layers);
+        tmp_d_buf.resize(C.num_hidden_layers);
+        tmp_l_mask.assign(C.num_hidden_layers, 0);
         gn_sal.assign(C.num_hidden_layers, std::vector<float>(I, 1.0f));
         un_sal.assign(C.num_hidden_layers, std::vector<float>(I, 1.0f));
         dn_sal.assign(C.num_hidden_layers, std::vector<float>(I, 1.0f));
     }
+    auto flush_dense_layer = [&](int li) {
+        if (tmp_l_mask[li] != 7) return;
+        const auto& L = out.layers[li];
+        int kh = L.gpu_hot_experts, kc = I - kh;
+        size_t row_qb = (size_t)(H / 2);
+        size_t row_sb = s4_row_s16_stride(H) * 2;
+        std::vector<std::pair<float, int>> sc(I);
+        for (int j = 0; j < I; ++j) sc[j] = {gn_sal[li][j] * un_sal[li][j] * dn_sal[li][j], j};
+        std::nth_element(sc.begin(), sc.begin() + kh, sc.end(), [](const auto& a, const auto& b){ return a.first > b.first; });
+        std::vector<int> perm(I);
+        for (int k = 0; k < I; ++k) perm[k] = sc[k].second;
+        std::sort(perm.begin(), perm.begin() + kh);
+        std::sort(perm.begin() + kh, perm.end());
+        auto copy_perm = [&](const std::vector<uint8_t>& src_b, const S4Matrix& dst_m, int src_start, int count) {
+            uint8_t* dslab = out.gpu_slab_ptr(dst_m.slab_id);
+            const uint8_t* sq = src_b.data();
+            const uint8_t* ss = src_b.data() + dense_mat_qb;
+            uint8_t* dq = dslab + dst_m.off_q;
+            uint8_t* ds = dslab + dst_m.off_s;
+            for (int k = 0; k < count; ++k) {
+                int j = perm[src_start + k];
+                std::memcpy(dq + (size_t)k * row_qb, sq + (size_t)j * row_qb, row_qb);
+                std::memcpy(ds + (size_t)k * row_sb, ss + (size_t)j * row_sb, row_sb);
+            }
+        };
+        copy_perm(tmp_g_buf[li], L.wgate,          0,  I);
+        copy_perm(tmp_u_buf[li], L.wup,            0,  kh);
+        copy_perm(tmp_d_buf[li], L.wdown,          0,  kh);
+        copy_perm(tmp_u_buf[li], L.cpu_cold_up,    kh, kc);
+        copy_perm(tmp_d_buf[li], L.cpu_cold_downT, kh, kc);
+        std::vector<uint8_t>().swap(tmp_g_buf[li]);
+        std::vector<uint8_t>().swap(tmp_u_buf[li]);
+        std::vector<uint8_t>().swap(tmp_d_buf[li]);
+        tmp_l_mask[li] = 8;
+    };
 
     int l_cnt = 0, f_cnt = 0;
     for (int li = 0; li < C.num_hidden_layers; ++li) {
@@ -1103,9 +1134,6 @@ static bool jit_load_gguf(const std::string& spec, uint64_t vram_budget_bytes,
             L.mlp_on_gpu = true;
             L.gpu_hot_experts = dense_k_hot;
             L.gpu_exp_slab = 2;
-            cpu_dgate[li]  = alloc_tmp(I, H);
-            cpu_dup[li]    = alloc_tmp(I, H);
-            cpu_ddownT[li] = alloc_tmp(I, H);
             L.wgate = dense_gate_in_cpu ? alloc_cpu(I, H) : alloc_gpu(I, H);
             L.wup   = dense_gate_in_cpu ? alloc_cpu(dense_k_hot, H) : alloc_gpu(dense_k_hot, H);
             L.wdown = dense_gate_in_cpu ? alloc_cpu(dense_k_hot, H) : alloc_gpu(dense_k_hot, H);
@@ -1159,7 +1187,6 @@ static bool jit_load_gguf(const std::string& spec, uint64_t vram_budget_bytes,
     out.gpu_slab2.assign(std::max<uint64_t>(256, cur2), 0);
     out.gpu_slab3.assign(std::max<uint64_t>(256, cur3), 0);
     out.cpu_slab.assign(std::max<uint64_t>(256, curc), 0);
-    if (dense_hot_mode) tmp_dense_slab.assign(std::max<uint64_t>(256, cur_tmp), 0);
 
     printf("[OROCHI GGUF PLAN] Probed %s (%s) | %.2f GB GGUF | L=%d (%d DeltaNet + %d FullAttn) | H=%d\n",
            idx.get_s("general.name", C.model_type).c_str(), C.model_type.c_str(),
@@ -1381,16 +1408,20 @@ static bool jit_load_gguf(const std::string& spec, uint64_t vram_budget_bytes,
             for (auto& th : ths) th.join();
         } else if (auto itdg = dense_hot_gate_l.find(name); itdg != dense_hot_gate_l.end()) {
             int li = itdg->second;
-            const S4Matrix& m = cpu_dgate[li];
-            repack_s4_rows(gt, I, H, tmp_dense_slab.data() + m.off_q, tmp_dense_slab.data() + m.off_s, 0, &gn_sal[li]);
+            tmp_g_buf[li].assign(dense_mat_tot, 0);
+            repack_s4_rows(gt, I, H, tmp_g_buf[li].data(), tmp_g_buf[li].data() + dense_mat_qb, 0, &gn_sal[li]);
+            tmp_l_mask[li] |= 1;
+            flush_dense_layer(li);
         } else if (auto itdu = dense_hot_up_l.find(name); itdu != dense_hot_up_l.end()) {
             int li = itdu->second;
-            const S4Matrix& m = cpu_dup[li];
-            repack_s4_rows(gt, I, H, tmp_dense_slab.data() + m.off_q, tmp_dense_slab.data() + m.off_s, 0, &un_sal[li]);
+            tmp_u_buf[li].assign(dense_mat_tot, 0);
+            repack_s4_rows(gt, I, H, tmp_u_buf[li].data(), tmp_u_buf[li].data() + dense_mat_qb, 0, &un_sal[li]);
+            tmp_l_mask[li] |= 2;
+            flush_dense_layer(li);
         } else if (auto itdd = dense_hot_down_l.find(name); itdd != dense_hot_down_l.end()) {
             // Dequantize [H, I] rows into float buffer and transpose -> neuron-major [I, H] S4!
             int li = itdd->second;
-            const S4Matrix& m = cpu_ddownT[li];
+            tmp_d_buf[li].assign(dense_mat_tot, 0);
             std::vector<float> mat_f((size_t)H * I);
             size_t rb = ggml_row_bytes(gt.type, I);
             {
@@ -1411,8 +1442,8 @@ static bool jit_load_gguf(const std::string& spec, uint64_t vram_budget_bytes,
                 }
                 for (auto& th : ths) th.join();
             }
-            uint32_t* q_dst = (uint32_t*)(tmp_dense_slab.data() + m.off_q);
-            uint16_t* s_dst = (uint16_t*)(tmp_dense_slab.data() + m.off_s);
+            uint32_t* q_dst = (uint32_t*)(tmp_d_buf[li].data());
+            uint16_t* s_dst = (uint16_t*)(tmp_d_buf[li].data() + dense_mat_qb);
             size_t s_str = s4_row_s16_stride(H);
             int ng128 = H >> 7;
             std::vector<std::thread> ths;
@@ -1435,6 +1466,8 @@ static bool jit_load_gguf(const std::string& spec, uint64_t vram_budget_bytes,
                 });
             }
             for (auto& th : ths) th.join();
+            tmp_l_mask[li] |= 4;
+            flush_dense_layer(li);
         } else if (auto itm = misc_targets.find(name); itm != misc_targets.end()) {
             int64_t K = (int64_t)gt.dims[0];
             int64_t rows = 1;
@@ -1509,41 +1542,11 @@ static bool jit_load_gguf(const std::string& spec, uint64_t vram_budget_bytes,
     }
 
     if (dense_hot_mode) {
-        size_t row_qb = (size_t)(H / 2);
-        size_t row_sb = s4_row_s16_stride(H) * 2;
-        for (int li = 0; li < C.num_hidden_layers; ++li) {
-            const auto& L = out.layers[li];
-            int kh = L.gpu_hot_experts, kc = I - kh;
-            std::vector<std::pair<float, int>> sc(I);
-            for (int j = 0; j < I; ++j) sc[j] = {gn_sal[li][j] * un_sal[li][j] * dn_sal[li][j], j};
-            std::nth_element(sc.begin(), sc.begin() + kh, sc.end(), [](const auto& a, const auto& b){ return a.first > b.first; });
-            std::vector<int> perm(I);
-            for (int k = 0; k < I; ++k) perm[k] = sc[k].second;
-            std::sort(perm.begin(), perm.begin() + kh);
-            std::sort(perm.begin() + kh, perm.end());
-            auto copy_perm = [&](const S4Matrix& src_m, const S4Matrix& dst_m, int src_start, int count) {
-                uint8_t* dslab = out.gpu_slab_ptr(dst_m.slab_id);
-                const uint8_t* sq = tmp_dense_slab.data() + src_m.off_q;
-                const uint8_t* ss = tmp_dense_slab.data() + src_m.off_s;
-                uint8_t* dq = dslab + dst_m.off_q;
-                uint8_t* ds = dslab + dst_m.off_s;
-                for (int k = 0; k < count; ++k) {
-                    int j = perm[src_start + k];
-                    std::memcpy(dq + (size_t)k * row_qb, sq + (size_t)j * row_qb, row_qb);
-                    std::memcpy(ds + (size_t)k * row_sb, ss + (size_t)j * row_sb, row_sb);
-                }
-            };
-            copy_perm(cpu_dgate[li],  L.wgate,          0,  I);
-            copy_perm(cpu_dup[li],    L.wup,            0,  kh);
-            copy_perm(cpu_ddownT[li], L.wdown,          0,  kh);
-            copy_perm(cpu_dup[li],    L.cpu_cold_up,    kh, kc);
-            copy_perm(cpu_ddownT[li], L.cpu_cold_downT, kh, kc);
-        }
-        std::vector<uint8_t>().swap(tmp_dense_slab);
+        for (int li = 0; li < C.num_hidden_layers; ++li) flush_dense_layer(li);
     }
 
-    // Build fast Column-Major INT8 lm_head [H, V] in RAM (0 MiB VRAM!)
-    {
+    // Build fast Column-Major INT8 lm_head [H, V] in RAM (skip >1 GiB table on 70B+ where GPU LM Head is always used!)
+    if ((uint64_t)H * (uint64_t)C.vocab_size < 1000000000ULL) {
         const uint16_t* lmp = out.lm_bf16_ptr();
         int V = C.vocab_size;
         out.lm_col_i8.resize((size_t)H * V);

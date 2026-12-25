@@ -1,0 +1,94 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+// dsv41_gemv_q1_0.comp — ZERO-SPILL Pure Vulkan 1.2 1-bit Q1_0 Hot-Expert GEMV
+// Eliminates LUT16 local-memory spill: pure 1-cycle sign-flip FSEL + 2 rows/warp (shared x loads!)
+// Block layout (20 bytes = 5 uint32s per 128 weights): u32[0]=float d; u32[1..4]=128 bits (1->+d, 0->-d)
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 2) buffer YBuf { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off; // in floats (always multiple of 4)
+    uint y_off;
+    uint N;
+    uint K;
+    uint mode;  // 0 = store, 1 = accumulate (y += val)
+    float scale;
+} pc;
+
+float dot_bits32(uint bits, uint x4_base) {
+    float s = 0.0;
+    for (uint g = 0u; g < 8u; ++g) {
+        vec4 xv = x4[x4_base + g];
+        uint b4 = (bits >> (g * 4u)) & 15u;
+        vec4 sv = vec4(
+            ((b4 & 1u) != 0u) ? xv.x : -xv.x,
+            ((b4 & 2u) != 0u) ? xv.y : -xv.y,
+            ((b4 & 4u) != 0u) ? xv.z : -xv.z,
+            ((b4 & 8u) != 0u) ? xv.w : -xv.w
+        );
+        s += (sv.x + sv.y) + (sv.z + sv.w);
+    }
+    return s;
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x; // 0..31
+    uint row0 = (gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y) * 2u;
+    if (row0 >= pc.N) return;
+    bool has1 = (row0 + 1u) < pc.N;
+
+    uint nb = pc.K >> 7;
+    uint row_stride = nb * 5u;
+    uint r0_u32 = pc.w_off_u32 + row0 * row_stride;
+    uint r1_u32 = r0_u32 + row_stride;
+
+    // 4 lanes per 128-elem block -> 8 blocks in flight per warp!
+    uint word_idx = lane & 3u;
+    uint b0       = lane >> 2;
+    uint x4_off   = pc.x_off >> 2;
+
+    float acc0 = 0.0;
+    float acc1 = 0.0;
+    for (uint b = b0; b < nb; b += 8u) {
+        uint x4_base = x4_off + (b << 5) + (word_idx << 3);
+        uint blk0 = r0_u32 + b * 5u;
+        float d0 = uintBitsToFloat(w_u32[blk0]);
+        uint bits0 = w_u32[blk0 + 1u + word_idx];
+
+        if (has1) {
+            uint blk1 = r1_u32 + b * 5u;
+            float d1 = uintBitsToFloat(w_u32[blk1]);
+            uint bits1 = w_u32[blk1 + 1u + word_idx];
+            float s0 = 0.0, s1 = 0.0;
+            for (uint g = 0u; g < 8u; ++g) {
+                vec4 xv = x4[x4_base + g];
+                uint a4 = (bits0 >> (g * 4u)) & 15u;
+                uint c4 = (bits1 >> (g * 4u)) & 15u;
+                s0 += (((a4 & 1u) != 0u) ? xv.x : -xv.x) + (((a4 & 2u) != 0u) ? xv.y : -xv.y)
+                    + (((a4 & 4u) != 0u) ? xv.z : -xv.z) + (((a4 & 8u) != 0u) ? xv.w : -xv.w);
+                s1 += (((c4 & 1u) != 0u) ? xv.x : -xv.x) + (((c4 & 2u) != 0u) ? xv.y : -xv.y)
+                    + (((c4 & 4u) != 0u) ? xv.z : -xv.z) + (((c4 & 8u) != 0u) ? xv.w : -xv.w);
+            }
+            acc0 += d0 * s0;
+            acc1 += d1 * s1;
+        } else {
+            acc0 += d0 * dot_bits32(bits0, x4_base);
+        }
+    }
+
+    float v0 = subgroupAdd(acc0) * pc.scale;
+    float v1 = has1 ? (subgroupAdd(acc1) * pc.scale) : 0.0;
+    if (lane == 0u) {
+        if (pc.mode == 0u) {
+            y_out[pc.y_off + row0] = v0;
+            if (has1) y_out[pc.y_off + row0 + 1u] = v1;
+        } else {
+            y_out[pc.y_off + row0] += v0;
+            if (has1) y_out[pc.y_off + row0 + 1u] += v1;
+        }
+    }
+}

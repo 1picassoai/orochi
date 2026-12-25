@@ -89,6 +89,10 @@
                 if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
             }
             barrier_compute();
+            if (lora_active() && !C.has_q_gate && !L.k_eq_v) {
+                emit_lora_decode_1tok(p_lg1_a_xn, p_lg1_b_q, lora_off_Aq(li), lora_off_Bq(li), (uint32_t)L.wq.M, (uint32_t)H);
+                emit_lora_decode_1tok(p_lg1_a_xn, p_lg1_b_v, lora_off_Av(li), lora_off_Bv(li), (uint32_t)L.wv.M, (uint32_t)H);
+            }
 
             uint32_t lhd  = (uint32_t)(L.head_dim > 0 ? L.head_dim : C.head_dim);
             uint32_t lnkv = (uint32_t)(L.n_kv > 0 ? L.n_kv : C.num_key_value_heads);
@@ -131,6 +135,9 @@
                 emit_s4(p_sl_o, L.wo);
             }
             barrier_compute();
+            if (lora_active()) {
+                emit_lora_decode_1tok(p_lg1_a_aout, p_lg1_b_sub, lora_off_Ao(li), lora_off_Bo(li), (uint32_t)H, lora_aout_dim());
+            }
 
             if (L.has_post_norms) {
                 if ((H & 3) == 0 && (L.post_ln_off & 3u) == 0u && (L.pre_ff_ln_off & 3u) == 0u) {
@@ -245,7 +252,7 @@
                     dispatch(p_s2_d[md.slab_id], &pd2, sizeof(pd2), use_q8_dp4a ? (((uint32_t)md.M + 7u) / 8u) : (((uint32_t)md.M + 15u) / 16u));
                 }
                 barrier_compute();
-            } else if (L.wgate.slab_id == L.wup.slab_id && L.wgate.M == L.wup.M && L.wgate.K == L.wup.K) {
+            } else if (!lora_active() && !repo_prune_active && L.wgate.slab_id == L.wup.slab_id && L.wgate.M == L.wup.M && L.wgate.K == L.wup.K) {
                 struct GemvGuPC { uint32_t gq, gs, uq, us, M, K, act; float sc; };
                 GemvGuPC gupc{(uint32_t)(L.wgate.off_q >> 4), (uint32_t)(L.wgate.off_s >> 2),
                               (uint32_t)(L.wup.off_q >> 4),   (uint32_t)(L.wup.off_s >> 2),
@@ -258,16 +265,29 @@
                 emit_s4(p_sl_g, L.wgate);
                 emit_s4(p_sl_u, L.wup);
                 barrier_compute();
+                if (lora_active()) {
+                    emit_lora_decode_1tok(p_lg1_a_xn, p_lg1_b_gate, lora_off_Ag(li), lora_off_Bg(li), (uint32_t)L.wgate.M, (uint32_t)H);
+                    emit_lora_decode_1tok(p_lg1_a_xn, p_lg1_b_up,   lora_off_Au(li), lora_off_Bu(li), (uint32_t)L.wup.M,   (uint32_t)H);
+                }
                 VecPC vsw{act_mode, (uint32_t)L.wgate.M, 1.0f, 0};
                 dispatch(p_swiglu, &vsw, sizeof(vsw), ((uint32_t)L.wgate.M + 255u) / 256u);
                 barrier_compute();
+                if (repo_prune_active && lora_init) {
+                    LoraOpsPC rmp{7u, (uint32_t)L.wgate.M, 0u, (uint32_t)((size_t)li * (size_t)C.intermediate_size), 0u, 0u, 1u, 0.0f, 0.0f};
+                    dispatch(p_repo_mask_1, &rmp, sizeof(rmp), ((uint32_t)L.wgate.M + 255u) / 256u);
+                    barrier_compute();
+                }
                 emit_s4(p_sl_d, L.wdown);
                 barrier_compute();
+                if (lora_active()) {
+                    emit_lora_decode_1tok(p_lg1_a_h, p_lg1_b_sub, lora_off_Ad(li), lora_off_Bd(li), (uint32_t)H, (uint32_t)L.wdown.K);
+                }
             }
 
+            const bool do_steer_l = (xray_steer_active && xray_init && li >= xray_steer_lo && li <= xray_steer_hi);
             if (L.has_post_norms) {
                 uint32_t next_norm_off = (li + 1 < C.num_hidden_layers) ? model.layers[li + 1].in_ln_off : model.final_norm_off;
-                if ((H & 3) == 0 && (L.post_ff_ln_off & 3u) == 0u && (next_norm_off & 3u) == 0u) {
+                if (!do_steer_l && (H & 3) == 0 && (L.post_ff_ln_off & 3u) == 0u && (next_norm_off & 3u) == 0u) {
                     bool do_q8 = fuse_pn_q8 && ((li + 1 < C.num_hidden_layers && attn_qo_s3) || (li + 1 == C.num_hidden_layers && gpu_lm_active && gpu_lm_is_s2));
                     struct PostNormPC { uint32_t w1, w2, N, flags; float eps1, eps2, cold_sc, lsc; };
                     PostNormPC ppc{L.post_ff_ln_off, next_norm_off, (uint32_t)H, opw | (do_q8 ? 4u : 0u), post_eps, C.rms_norm_eps, 1.0f, L.layer_scalar};
@@ -286,8 +306,24 @@
                         dispatch(p_scale_x, &vls, sizeof(vls), ((uint32_t)H + 255u) / 256u);
                     }
                     barrier_compute();
+                    if (do_steer_l) {
+                        LoraOpsPC xsp{9u, (uint32_t)H, (uint32_t)((size_t)li * (size_t)H), (uint32_t)((size_t)li * (size_t)H),
+                                      0u, 0u, 0u, xray_steer_alpha, xray_steer_thresh};
+                        dispatch(p_xray_steer_1, &xsp, sizeof(xsp), 1u);
+                        barrier_compute();
+                    }
+                    xn_ready = false;
                     qx_xn_ready = false;
                 }
+            } else if (do_steer_l) {
+                dispatch(p_add_sub, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
+                barrier_compute();
+                LoraOpsPC xsp{9u, (uint32_t)H, (uint32_t)((size_t)li * (size_t)H), (uint32_t)((size_t)li * (size_t)H),
+                              0u, 0u, 0u, xray_steer_alpha, xray_steer_thresh};
+                dispatch(p_xray_steer_1, &xsp, sizeof(xsp), 1u);
+                barrier_compute();
+                xn_ready = false;
+                qx_xn_ready = false;
             } else {
                 // Fuse b_x += b_sub with NEXT layer's in_ln_off OR final_norm_off (saves 52 more dispatches + 52 barriers!)
                 uint32_t next_norm_off = (li + 1 < C.num_hidden_layers) ? model.layers[li + 1].in_ln_off : model.final_norm_off;
@@ -438,6 +474,10 @@
                 if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
             }
             barrier_compute();
+            if (lora_active() && !C.has_q_gate && !L.k_eq_v) {
+                emit_lora_decode_1tok(p_lg1_a_xn, p_lg1_b_q, lora_off_Aq(li), lora_off_Bq(li), (uint32_t)L.wq.M, (uint32_t)H);
+                emit_lora_decode_1tok(p_lg1_a_xn, p_lg1_b_v, lora_off_Av(li), lora_off_Bv(li), (uint32_t)L.wv.M, (uint32_t)H);
+            }
 
             uint32_t lhd  = (uint32_t)(L.head_dim > 0 ? L.head_dim : C.head_dim);
             uint32_t lnkv = (uint32_t)(L.n_kv > 0 ? L.n_kv : C.num_key_value_heads);
@@ -479,6 +519,9 @@
                 emit_s4(p_sl_o, L.wo);
             }
             barrier_compute();
+            if (lora_active()) {
+                emit_lora_decode_1tok(p_lg1_a_aout, p_lg1_b_sub, lora_off_Ao(li), lora_off_Bo(li), (uint32_t)H, lora_aout_dim());
+            }
             if (L.has_post_norms) {
                 if ((H & 3) == 0 && (L.post_ln_off & 3u) == 0u && (L.pre_ff_ln_off & 3u) == 0u) {
                     PostNormPC ppc{L.post_ln_off, L.pre_ff_ln_off, (uint32_t)H, opw,
@@ -666,7 +709,7 @@
         if (kv_vault.active && !skip_lm && (all_gpu_batch_active || all_s2_zero_tail) && !kv_vault.has_vault_pages()) {
             kv_vault_flush_if_needed(1u);
         }
-        if (!skip_lm && (all_gpu_batch_active || all_s2_zero_tail) && !kv_vault.has_vault_pages() && !profile_dense && !collect_heatmap && !in_spec_draft && !probe_prompt_hm) {
+        if ((!skip_lm || jit_capture_hidden || jit_active()) && (all_gpu_batch_active || all_s2_zero_tail) && !kv_vault.has_vault_pages() && !profile_dense && !collect_heatmap && !in_spec_draft && !probe_prompt_hm) {
             float* io = (float*)b_io.mapped;
             const uint16_t* erow = model.embed_bf16.data() + (size_t)tok_id * H;
             const float esc = C.embed_scale;
@@ -706,6 +749,20 @@
             submit_and_wait_existing(cmd_decode);
             auto ts1 = std::chrono::steady_clock::now();
             if (kv_vault.active) kv_vault.hot_len = (uint32_t)pos + 1u;
+            if (jit_capture_hidden) {
+                const float* h_ptr = (const float*)b_rb.mapped;
+                if ((int)jit_last_h_bf16.size() < H) jit_last_h_bf16.resize((size_t)H);
+                for (int i = 0; i < H; ++i) jit_last_h_bf16[i] = orochi::ttt::f32_to_bf16_bits(h_ptr[i]);
+                return 0;
+            }
+            if (jit_active()) {
+                const float* h_base = (const float*)b_rb.mapped;
+                if (pos == 0) jit_ttt.reset_live_kv();
+                jit_ttt.forward_step_live(h_base, pos, jit_delta_h.data());
+                if (skip_lm) return 0;
+                for (int i = 0; i < H; ++i) jit_h_adapt[i] = h_base[i] + jit_delta_h[i];
+                return cpu_lm_sample(jit_h_adapt.data(), nullptr);
+            }
             int tok_out = cpu_lm_sample((const float*)b_rb.mapped, gpu_lm_active ? (const float*)b_lm_rb.mapped : nullptr);
             if (std::getenv("OROCHI_PROF_STEP")) {
                 static int pc = 0; static double sg = 0, sl = 0;
@@ -717,7 +774,7 @@
         }
 
         // Zero-re-record Static Per-Layer Hybrid 3-Tier Fast Path (0 per-token Vulkan recording, fused add_io!)
-        bool can_static_hyb = (!skip_lm && !all_gpu_batch_active && !all_s2_zero_tail && gpu_s2_active &&
+        bool can_static_hyb = ((!skip_lm || jit_capture_hidden || jit_active()) && !all_gpu_batch_active && !all_s2_zero_tail && gpu_s2_active &&
                                !C.is_moe && !C.has_deltanet && !kv_vault.has_vault_pages() &&
                                !collect_heatmap && !in_spec_draft && !probe_prompt_hm &&
                                dense_cold_k > 0 && !std::getenv("OROCHI_NO_STATIC_HYB"));
@@ -797,6 +854,20 @@
             submit_and_wait_existing(cmd_lm_h);
             auto tlm1 = std::chrono::steady_clock::now();
             if (kv_vault.active) kv_vault.hot_len = kv_hlen;
+            if (jit_capture_hidden) {
+                const float* h_ptr = (const float*)b_rb.mapped;
+                if ((int)jit_last_h_bf16.size() < H) jit_last_h_bf16.resize((size_t)H);
+                for (int i = 0; i < H; ++i) jit_last_h_bf16[i] = orochi::ttt::f32_to_bf16_bits(h_ptr[i]);
+                return 0;
+            }
+            if (jit_active()) {
+                const float* h_base = (const float*)b_rb.mapped;
+                if (pos == 0) jit_ttt.reset_live_kv();
+                jit_ttt.forward_step_live(h_base, pos, jit_delta_h.data());
+                if (skip_lm) return 0;
+                for (int i = 0; i < H; ++i) jit_h_adapt[i] = h_base[i] + jit_delta_h[i];
+                return cpu_lm_sample(jit_h_adapt.data(), nullptr);
+            }
             int tok_out = cpu_lm_sample((const float*)b_rb.mapped, gpu_lm_active ? (const float*)b_lm_rb.mapped : nullptr);
             auto tlm2 = std::chrono::steady_clock::now();
             if (profile_dense) {
@@ -962,6 +1033,9 @@
                 }
             }
             barrier_compute();
+            if (lora_active()) {
+                emit_lora_decode_1tok(p_lg1_a_aout, p_lg1_b_sub, lora_off_Ao(li), lora_off_Bo(li), (uint32_t)H, (uint32_t)L.wo.K);
+            }
             VecPC va{1, (uint32_t)H, 1.0f, 0};
             if (L.has_post_norms) {
                 RmsPC rpa{L.post_ln_off, (uint32_t)H, post_eps, opw};
@@ -1472,9 +1546,18 @@
                 emit_s4(p_sl_g, L.wgate);
                 emit_s4(p_sl_u, L.wup);
                 barrier();
+                if (lora_active()) {
+                    emit_lora_decode_1tok(p_lg1_a_xn, p_lg1_b_gate, lora_off_Ag(li), lora_off_Bg(li), act_i, (uint32_t)H);
+                    emit_lora_decode_1tok(p_lg1_a_xn, p_lg1_b_up,   lora_off_Au(li), lora_off_Bu(li), act_i, (uint32_t)H);
+                }
                 VecPC vsw{act_mode, act_i, 1.0f, 0};
                 dispatch(p_swiglu, &vsw, sizeof(vsw), (act_i + 255u) / 256u);
                 barrier();
+                if (repo_prune_active && lora_init) {
+                    LoraOpsPC rmp{7u, act_i, 0u, (uint32_t)((size_t)li * (size_t)C.intermediate_size), 0u, 0u, 1u, 0.0f, 0.0f};
+                    dispatch(p_repo_mask_1, &rmp, sizeof(rmp), (act_i + 255u) / 256u);
+                    barrier();
+                }
                 if (L.gpu_exp_slab == 1) {
                     float msc = (!layer_mlp_scale.empty()) ? layer_mlp_scale[li] : 1.0f;
                     GemvS4PC dpc{(uint32_t)(L.wdown.off_q >> 4), (uint32_t)(L.wdown.off_s >> 2), 0u, 0u, (uint32_t)L.wdown.M, (uint32_t)L.wdown.K, 0u, msc};
@@ -1483,6 +1566,9 @@
                     emit_s4(p_sl_d, L.wdown);
                 }
                 barrier();
+                if (lora_active()) {
+                    emit_lora_decode_1tok(p_lg1_a_h, p_lg1_b_sub, lora_off_Ad(li), lora_off_Bd(li), (uint32_t)H, act_i);
+                }
                 if (L.has_post_norms) {
                     RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, post_eps, opw};
                     dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);
@@ -1505,6 +1591,12 @@
                 std::memcpy(io, cpu_sub.data(), (size_t)H * 4);
                 begin_cmd();
                 dispatch(p_add_io, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
+                barrier();
+            }
+            if (xray_steer_active && xray_init && li >= xray_steer_lo && li <= xray_steer_hi) {
+                LoraOpsPC xsp{9u, (uint32_t)H, (uint32_t)((size_t)li * (size_t)H), (uint32_t)((size_t)li * (size_t)H),
+                              0u, 0u, 0u, xray_steer_alpha, xray_steer_thresh};
+                dispatch(p_xray_steer_1, &xsp, sizeof(xsp), 1u);
                 barrier();
             }
         }
@@ -1559,7 +1651,7 @@
                 if (!skip_lm) kv_vault.fresh_decode_tokens++;
             }
         }
-        if (skip_lm) {
+        if (skip_lm && !jit_capture_hidden && !jit_active()) {
             submit_and_wait();
             return 0;
         }
@@ -1568,7 +1660,15 @@
         barrier();
         VkBufferCopy c_out{0, 0, (VkDeviceSize)H * 4};
         vkCmdCopyBuffer(cmd, b_xn.buf, b_rb.buf, 1, &c_out);
-        if (gpu_lm_active) {
+        if (jit_capture_hidden) {
+            submit_and_wait();
+            const float* h_ptr = (const float*)b_rb.mapped;
+            if ((int)jit_last_h_bf16.size() < H) jit_last_h_bf16.resize((size_t)H);
+            for (int i = 0; i < H; ++i) jit_last_h_bf16[i] = orochi::ttt::f32_to_bf16_bits(h_ptr[i]);
+            return 0;
+        }
+        const bool use_jit_live = jit_active();
+        if (gpu_lm_active && !use_jit_live && !skip_lm) {
             if (gpu_lm_is_s2) {
                 if (s2_use_fwht || use_q8_dp4a) {
                     struct FwhtPC { uint32_t N, H, s_off, mode; };
@@ -1589,6 +1689,14 @@
         auto ts0 = std::chrono::steady_clock::now();
         submit_and_wait();
         auto ts1 = std::chrono::steady_clock::now();
+        if (use_jit_live) {
+            const float* h_base = (const float*)b_rb.mapped;
+            if (pos == 0) jit_ttt.reset_live_kv();
+            jit_ttt.forward_step_live(h_base, pos, jit_delta_h.data());
+            if (skip_lm) return 0;
+            for (int i = 0; i < H; ++i) jit_h_adapt[i] = h_base[i] + jit_delta_h[i];
+            return cpu_lm_sample(jit_h_adapt.data(), nullptr);
+        }
         int tok_out = cpu_lm_sample((const float*)b_rb.mapped, gpu_lm_active ? (const float*)b_lm_rb.mapped : nullptr);
         if (std::getenv("OROCHI_PROF_STEP")) {
             static int pc = 0; static double sg = 0, sl = 0;

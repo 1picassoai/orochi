@@ -44,6 +44,7 @@ vkGetFenceStatus
 vkGetPhysicalDeviceFeatures2
 vkGetPhysicalDeviceMemoryProperties
 vkGetPhysicalDeviceProperties
+vkGetPhysicalDeviceProperties2
 vkGetPhysicalDeviceQueueFamilyProperties
 vkMapMemory
 vkQueueSubmit

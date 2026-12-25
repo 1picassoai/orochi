@@ -36,8 +36,10 @@ static inline int madvise(void*, size_t, int) { return 0; }
 #include <functional>
 #include <mutex>
 #include <random>
+#include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #define ORO_VK_CHECK(call) do { \

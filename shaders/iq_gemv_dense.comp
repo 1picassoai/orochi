@@ -1,0 +1,152 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+// iq_gemv_dense.comp — Dual-Mode High-Bandwidth Vulkan 1.2 GEMV for Q8_0 (36B), BF16, F32
+// Mode A (qtype bit 4 == 0, N >= 128: wq_a, wkv, router): 4 rows/warp (16 rows/WG), 4x X reuse, ZERO SMEM barriers!
+// Mode B (qtype bit 4 != 0, N < 128: hc_attn_fn, hc_ffn_fn): 1 row/WG (128 threads), saturates all SMs!
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer YBuf { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off;
+    uint y_off;
+    uint N;
+    uint K;
+    uint qtype; // bits 0..3: 0=Q8_0(36B), 1=BF16, 2=F32; bit 4: 0=16-rows/WG (4/warp), 1=1-row/WG (128T)
+    float scale;
+} pc;
+
+shared float s_red[4];
+
+float dot_q8_word(uint qw, vec4 xv) {
+    vec4 qv = vec4(
+        float(bitfieldExtract(int(qw),  0, 8)),
+        float(bitfieldExtract(int(qw),  8, 8)),
+        float(bitfieldExtract(int(qw), 16, 8)),
+        float(bitfieldExtract(int(qw), 24, 8))
+    );
+    return dot(qv, xv);
+}
+
+float dot_bf16_pair(uint p0, uint p1, vec4 xv) {
+    vec4 wv = vec4(
+        uintBitsToFloat((p0 & 0xFFFFu) << 16),
+        uintBitsToFloat(p0 & 0xFFFF0000u),
+        uintBitsToFloat((p1 & 0xFFFFu) << 16),
+        uintBitsToFloat(p1 & 0xFFFF0000u)
+    );
+    return dot(wv, xv);
+}
+
+void main() {
+    uint qt = pc.qtype & 15u;
+    uint x4_off = pc.x_off >> 2;
+
+    if ((pc.qtype & 16u) != 0u) {
+        // Small-N mode: 128 threads/row (e.g. N=24 mHC projection, K=20480)
+        uint tid = gl_LocalInvocationID.y * 32u + gl_LocalInvocationID.x;
+        uint row = gl_WorkGroupID.x;
+        if (row >= pc.N) return;
+        float acc = 0.0;
+        if (qt == 0u) {
+            uint nb = pc.K >> 5;
+            uint row_u32 = pc.w_off_u32 + row * nb * 9u;
+            uint w = tid & 7u;
+            uint b0 = tid >> 3;
+            for (uint b = b0; b < nb; b += 16u) {
+                uint blk = row_u32 + b * 9u;
+                acc += uintBitsToFloat(w_u32[blk]) * dot_q8_word(w_u32[blk + 1u + w], x4[x4_off + (b << 3) + w]);
+            }
+        } else if (qt == 1u) {
+            uint n4 = pc.K >> 2;
+            uint row_u32 = pc.w_off_u32 + row * (n4 << 1);
+            for (uint i = tid; i < n4; i += 128u) {
+                uint b = row_u32 + (i << 1);
+                acc += dot_bf16_pair(w_u32[b], w_u32[b + 1u], x4[x4_off + i]);
+            }
+        } else {
+            uint n4 = pc.K >> 2;
+            uint row_u32 = pc.w_off_u32 + row * pc.K;
+            for (uint i = tid; i < n4; i += 128u) {
+                uint b = row_u32 + (i << 2);
+                vec4 wv = vec4(uintBitsToFloat(w_u32[b]), uintBitsToFloat(w_u32[b + 1u]),
+                               uintBitsToFloat(w_u32[b + 2u]), uintBitsToFloat(w_u32[b + 3u]));
+                acc += dot(wv, x4[x4_off + i]);
+            }
+        }
+        float wsum = subgroupAdd(acc);
+        if (gl_LocalInvocationID.x == 0u) s_red[gl_LocalInvocationID.y] = wsum;
+        barrier();
+        if (tid == 0u) {
+            y_out[pc.y_off + row] = ((s_red[0] + s_red[1]) + (s_red[2] + s_red[3])) * pc.scale;
+        }
+        return;
+    }
+
+    // Large-N mode: 4 rows/warp (16 rows/WG), 4x X reuse, ZERO shared-memory barriers!
+    uint lane = gl_LocalInvocationID.x;
+    uint row0 = (gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y) * 4u;
+    if (row0 >= pc.N) return;
+    bool has1 = (row0 + 1u) < pc.N;
+    bool has2 = (row0 + 2u) < pc.N;
+    bool has3 = (row0 + 3u) < pc.N;
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    if (qt == 0u) {
+        uint nb = pc.K >> 5;
+        uint rs = nb * 9u;
+        uint r0 = pc.w_off_u32 + row0 * rs;
+        uint r1 = r0 + rs, r2 = r1 + rs, r3 = r2 + rs;
+        uint w  = lane & 7u;
+        uint b0 = lane >> 3;
+        for (uint b = b0; b < nb; b += 4u) {
+            vec4 xv = x4[x4_off + (b << 3) + w];
+            uint bo = b * 9u;
+            uint k0 = r0 + bo; a0 += uintBitsToFloat(w_u32[k0]) * dot_q8_word(w_u32[k0 + 1u + w], xv);
+            if (has1) { uint k1 = r1 + bo; a1 += uintBitsToFloat(w_u32[k1]) * dot_q8_word(w_u32[k1 + 1u + w], xv); }
+            if (has2) { uint k2 = r2 + bo; a2 += uintBitsToFloat(w_u32[k2]) * dot_q8_word(w_u32[k2 + 1u + w], xv); }
+            if (has3) { uint k3 = r3 + bo; a3 += uintBitsToFloat(w_u32[k3]) * dot_q8_word(w_u32[k3 + 1u + w], xv); }
+        }
+    } else if (qt == 1u) {
+        uint n4 = pc.K >> 2;
+        uint rs = n4 << 1;
+        uint r0 = pc.w_off_u32 + row0 * rs;
+        uint r1 = r0 + rs, r2 = r1 + rs, r3 = r2 + rs;
+        for (uint i = lane; i < n4; i += 32u) {
+            vec4 xv = x4[x4_off + i];
+            uint io = i << 1;
+            uint k0 = r0 + io; a0 += dot_bf16_pair(w_u32[k0], w_u32[k0 + 1u], xv);
+            if (has1) { uint k1 = r1 + io; a1 += dot_bf16_pair(w_u32[k1], w_u32[k1 + 1u], xv); }
+            if (has2) { uint k2 = r2 + io; a2 += dot_bf16_pair(w_u32[k2], w_u32[k2 + 1u], xv); }
+            if (has3) { uint k3 = r3 + io; a3 += dot_bf16_pair(w_u32[k3], w_u32[k3 + 1u], xv); }
+        }
+    } else {
+        uint n4 = pc.K >> 2;
+        uint rs = pc.K;
+        uint r0 = pc.w_off_u32 + row0 * rs;
+        uint r1 = r0 + rs, r2 = r1 + rs, r3 = r2 + rs;
+        for (uint i = lane; i < n4; i += 32u) {
+            vec4 xv = x4[x4_off + i];
+            uint io = i << 2;
+            uint k0 = r0 + io;
+            a0 += dot(vec4(uintBitsToFloat(w_u32[k0]), uintBitsToFloat(w_u32[k0+1u]), uintBitsToFloat(w_u32[k0+2u]), uintBitsToFloat(w_u32[k0+3u])), xv);
+            if (has1) { uint k1 = r1 + io; a1 += dot(vec4(uintBitsToFloat(w_u32[k1]), uintBitsToFloat(w_u32[k1+1u]), uintBitsToFloat(w_u32[k1+2u]), uintBitsToFloat(w_u32[k1+3u])), xv); }
+            if (has2) { uint k2 = r2 + io; a2 += dot(vec4(uintBitsToFloat(w_u32[k2]), uintBitsToFloat(w_u32[k2+1u]), uintBitsToFloat(w_u32[k2+2u]), uintBitsToFloat(w_u32[k2+3u])), xv); }
+            if (has3) { uint k3 = r3 + io; a3 += dot(vec4(uintBitsToFloat(w_u32[k3]), uintBitsToFloat(w_u32[k3+1u]), uintBitsToFloat(w_u32[k3+2u]), uintBitsToFloat(w_u32[k3+3u])), xv); }
+        }
+    }
+
+    float v0 = subgroupAdd(a0) * pc.scale;
+    float v1 = has1 ? (subgroupAdd(a1) * pc.scale) : 0.0;
+    float v2 = has2 ? (subgroupAdd(a2) * pc.scale) : 0.0;
+    float v3 = has3 ? (subgroupAdd(a3) * pc.scale) : 0.0;
+    if (lane == 0u) {
+        y_out[pc.y_off + row0] = v0;
+        if (has1) y_out[pc.y_off + row0 + 1u] = v1;
+        if (has2) y_out[pc.y_off + row0 + 2u] = v2;
+        if (has3) y_out[pc.y_off + row0 + 3u] = v3;
+    }
+}

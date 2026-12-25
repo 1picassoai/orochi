@@ -1,0 +1,133 @@
+#version 450
+// mgpu_attn_gqa.comp — Wave32/Wave64-Agnostic FP16 KV-Cache Flash Online-Softmax GQA Attention
+// Handles BOTH Decode (B=1) and Batched Causal Prefill (B>1), any GQA ratio, head_dim <= 512,
+// optional sliding window, and optional Gemma-2 attention logit softcapping.
+// Grid: (n_heads, B, 1), local_size_x = 128
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer AuxBuf { float aux[]; };
+layout(std430, set = 0, binding = 1) buffer XBuf { float x_buf[]; };
+layout(std430, set = 0, binding = 2) readonly buffer YBuf { float y_buf[]; };
+layout(std430, set = 0, binding = 3) readonly buffer KVBuf { uint kv_u32[]; };
+
+layout(push_constant) uniform PC {
+    uint q_off;
+    uint out_off;
+    uint kv_layer_base_u32;
+    uint heads_packed;      // low 16 = n_heads, high 16 = n_kv_heads
+    uint head_dim;
+    uint q_stride;
+    uint out_stride;
+    uint pos0;
+    uint max_ctx;
+    uint sliding_window;    // 0 = full causal
+    float attn_scale;       // 1.0 / sqrt(head_dim)
+    float attn_softcap;     // 0.0 = disabled
+} pc;
+
+shared float s_q[512];
+shared float s_score[128];
+shared float s_prob[128];
+shared float s_red[128];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    uint h   = gl_WorkGroupID.x;
+    uint t   = gl_WorkGroupID.y;
+
+    uint n_heads    = pc.heads_packed & 0xFFFFu;
+    uint n_kv_heads = pc.heads_packed >> 16;
+    uint D          = pc.head_dim;
+    uint half_d     = D >> 1u;
+    uint gqa        = max(1u, n_heads / max(1u, n_kv_heads));
+    uint kh         = h / gqa;
+
+    uint q_base = pc.q_off + t * pc.q_stride + h * D;
+    for (uint d = tid; d < D; d += 128u) {
+        s_q[d] = y_buf[q_base + d];
+    }
+    barrier();
+
+    uint cur_pos = pc.pos0 + t;
+    uint k_end   = cur_pos + 1u;
+    uint k_start = (pc.sliding_window > 0u && cur_pos >= pc.sliding_window)
+                   ? (cur_pos + 1u - pc.sliding_window) : 0u;
+
+    uint kv_head_base = pc.kv_layer_base_u32 + kh * pc.max_ctx * D;
+    uint n_passes = (D + 127u) >> 7u;
+
+    float acc[4];
+    acc[0] = 0.0; acc[1] = 0.0; acc[2] = 0.0; acc[3] = 0.0;
+    float m_max = -1e30;
+    float l_sum = 0.0;
+
+    for (uint kp_base = k_start; kp_base < k_end; kp_base += 128u) {
+        uint tile_len = min(128u, k_end - kp_base);
+        uint kp = kp_base + tid;
+
+        float sc = -1e30;
+        if (kp < k_end) {
+            uint k_off = kv_head_base + kp * D;
+            float dot_qk = 0.0;
+            for (uint i = 0u; i < half_d; ++i) {
+                vec2 kv2 = unpackHalf2x16(kv_u32[k_off + i]);
+                dot_qk += s_q[i * 2u] * kv2.x + s_q[i * 2u + 1u] * kv2.y;
+            }
+            sc = dot_qk * pc.attn_scale;
+            if (pc.attn_softcap > 0.0) {
+                sc = pc.attn_softcap * tanh(clamp(sc / pc.attn_softcap, -15.0, 15.0));
+            }
+        }
+        s_score[tid] = sc;
+        s_red[tid]   = sc;
+        barrier();
+
+        for (uint s = 64u; s > 0u; s >>= 1u) {
+            if (tid < s) s_red[tid] = max(s_red[tid], s_red[tid + s]);
+            barrier();
+        }
+        float tile_max = s_red[0];
+        float new_max  = max(m_max, tile_max);
+        float alpha    = (m_max < -1e20) ? 0.0 : exp(m_max - new_max);
+
+        float p = (kp < k_end) ? exp(s_score[tid] - new_max) : 0.0;
+        s_prob[tid] = p;
+        s_red[tid]  = p;
+        barrier();
+
+        for (uint s = 64u; s > 0u; s >>= 1u) {
+            if (tid < s) s_red[tid] += s_red[tid + s];
+            barrier();
+        }
+        float tile_sum = s_red[0];
+
+        for (uint pass = 0u; pass < n_passes; ++pass) {
+            acc[pass] *= alpha;
+        }
+        for (uint j = 0u; j < tile_len; ++j) {
+            float pj = s_prob[j];
+            uint v_off = kv_head_base + (kp_base + j) * D + half_d;
+            for (uint pass = 0u; pass < n_passes; ++pass) {
+                uint d = pass * 128u + tid;
+                if (d < D) {
+                    vec2 vv2 = unpackHalf2x16(kv_u32[v_off + (d >> 1u)]);
+                    float vv = ((d & 1u) == 0u) ? vv2.x : vv2.y;
+                    acc[pass] += pj * vv;
+                }
+            }
+        }
+
+        m_max = new_max;
+        l_sum = l_sum * alpha + tile_sum;
+        barrier();
+    }
+
+    float inv_l = (l_sum > 0.0) ? (1.0 / l_sum) : 0.0;
+    uint out_base = pc.out_off + t * pc.out_stride + h * D;
+    for (uint pass = 0u; pass < n_passes; ++pass) {
+        uint d = pass * 128u + tid;
+        if (d < D) {
+            x_buf[out_base + d] = acc[pass] * inv_l;
+        }
+    }
+}

@@ -18,7 +18,7 @@ layout(push_constant) uniform PC {
 shared float s_w[128];
 shared vec4  s_lut[256];
 shared float s_lut_n2[256];
-shared float s_red[4];
+shared float s_red[32];
 shared uint  s_code[32];
 
 float bf16_to_f32(uint h) { return uintBitsToFloat(h << 16u); }
@@ -27,7 +27,8 @@ float wg_sum_128(float v) {
     float sg = subgroupAdd(v);
     if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
     barrier();
-    float tot = s_red[0] + s_red[1] + s_red[2] + s_red[3];
+    float tot = 0.0;
+    for (uint i = 0u; i < gl_NumSubgroups; ++i) tot += s_red[i];
     barrier();
     return tot;
 }

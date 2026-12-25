@@ -1,0 +1,121 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+#extension GL_KHR_shader_subgroup_shuffle : enable
+// iq_gemm_q3k.comp — Native Zero-Requant Pure Vulkan 1.2 Batched GGML Q3_K Prefill GEMM
+// Each warp decodes 1 GPU-aligned Q3_K row (28 u32/block) ONCE and computes up to 8 tokens simultaneously (8x weight reuse!).
+// Grid: (ceil(N / 4), ceil(B / 8), 1)
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer YBuf { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off;
+    uint y_off;
+    uint N;
+    uint K;
+    uint B;
+    uint x_stride;
+    uint y_stride;
+    uint qt;
+} pc;
+
+float reduce32(float v) {
+    if (gl_SubgroupSize == 32u) return subgroupAdd(v);
+    v += subgroupShuffleXor(v, 16u);
+    v += subgroupShuffleXor(v,  8u);
+    v += subgroupShuffleXor(v,  4u);
+    v += subgroupShuffleXor(v,  2u);
+    v += subgroupShuffleXor(v,  1u);
+    return v;
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint row  = gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y;
+    uint b0   = gl_WorkGroupID.y * 8u;
+    if (row >= pc.N || b0 >= pc.B) return;
+    uint bt = min(8u, pc.B - b0);
+
+    uint nb      = pc.K >> 8u;
+    uint row_u32 = pc.w_off_u32 + row * nb * 28u;
+    uint xs4     = pc.x_stride >> 2u;
+
+    uint w      = lane & 7u;
+    uint sub    = w >> 2u;
+    uint j_pair = (lane >> 3u) & 1u;
+    uint half_i = lane >> 4u;
+
+    uint sh0     = j_pair * 4u;
+    uint sh1     = sh0 + 2u;
+    uint m0      = 1u << (half_i * 4u + j_pair * 2u);
+    uint m1      = m0 << 1u;
+    uint hm_rel  = 1u + w;
+    uint qs_rel  = 9u + half_i * 8u + w;
+    uint sc_lo_r = 25u + j_pair;
+    uint lo_sh   = half_i * 4u;
+    uint hi_sh   = (half_i * 2u + j_pair) * 2u;
+    uint sc_sh0  = sub * 8u;
+    uint sc_sh1  = (2u + sub) * 8u;
+    uint x4_base = (pc.x_off >> 2u) + b0 * xs4 + (half_i << 5u) + (j_pair << 4u) + w;
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    float a4 = 0.0, a5 = 0.0, a6 = 0.0, a7 = 0.0;
+
+    for (uint b = 0u; b < nb; ++b) {
+        uint blk   = row_u32 + b * 28u;
+        float d    = uintBitsToFloat(w_u32[blk]);
+        uint hmw   = w_u32[blk + hm_rel];
+        uint qw    = w_u32[blk + qs_rel];
+        uint rawlo = w_u32[blk + sc_lo_r];
+        uint rawhi = w_u32[blk + 27u];
+        uint au    = ((rawlo >> lo_sh) & 0x0f0f0f0fu) | (((rawhi >> hi_sh) & 0x03030303u) << 4u);
+        float d0   = d * float(int((au >> sc_sh0) & 0xFFu) - 32);
+        float d1   = d * float(int((au >> sc_sh1) & 0xFFu) - 32);
+        vec4 w0 = d0 * vec4(
+            float(int((qw >> ( 0u + sh0)) & 3u) - (((hmw & (m0 <<  0u)) != 0u) ? 0 : 4)),
+            float(int((qw >> ( 8u + sh0)) & 3u) - (((hmw & (m0 <<  8u)) != 0u) ? 0 : 4)),
+            float(int((qw >> (16u + sh0)) & 3u) - (((hmw & (m0 << 16u)) != 0u) ? 0 : 4)),
+            float(int((qw >> (24u + sh0)) & 3u) - (((hmw & (m0 << 24u)) != 0u) ? 0 : 4))
+        );
+        vec4 w1 = d1 * vec4(
+            float(int((qw >> ( 0u + sh1)) & 3u) - (((hmw & (m1 <<  0u)) != 0u) ? 0 : 4)),
+            float(int((qw >> ( 8u + sh1)) & 3u) - (((hmw & (m1 <<  8u)) != 0u) ? 0 : 4)),
+            float(int((qw >> (16u + sh1)) & 3u) - (((hmw & (m1 << 16u)) != 0u) ? 0 : 4)),
+            float(int((qw >> (24u + sh1)) & 3u) - (((hmw & (m1 << 24u)) != 0u) ? 0 : 4))
+        );
+
+        uint xb = x4_base + (b << 6u);
+        a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 8u]);
+        if (bt > 1u) { uint x1 = xb + xs4;        a1 += dot(w0, x4[x1]) + dot(w1, x4[x1 + 8u]); }
+        if (bt > 2u) { uint x2 = xb + xs4 * 2u;   a2 += dot(w0, x4[x2]) + dot(w1, x4[x2 + 8u]); }
+        if (bt > 3u) { uint x3 = xb + xs4 * 3u;   a3 += dot(w0, x4[x3]) + dot(w1, x4[x3 + 8u]); }
+        if (bt > 4u) { uint x4i = xb + xs4 * 4u;  a4 += dot(w0, x4[x4i]) + dot(w1, x4[x4i + 8u]); }
+        if (bt > 5u) { uint x5 = xb + xs4 * 5u;   a5 += dot(w0, x4[x5]) + dot(w1, x4[x5 + 8u]); }
+        if (bt > 6u) { uint x6 = xb + xs4 * 6u;   a6 += dot(w0, x4[x6]) + dot(w1, x4[x6 + 8u]); }
+        if (bt > 7u) { uint x7 = xb + xs4 * 7u;   a7 += dot(w0, x4[x7]) + dot(w1, x4[x7 + 8u]); }
+    }
+
+    float v0 = reduce32(a0);
+    float v1 = (bt > 1u) ? reduce32(a1) : 0.0;
+    float v2 = (bt > 2u) ? reduce32(a2) : 0.0;
+    float v3 = (bt > 3u) ? reduce32(a3) : 0.0;
+    float v4 = (bt > 4u) ? reduce32(a4) : 0.0;
+    float v5 = (bt > 5u) ? reduce32(a5) : 0.0;
+    float v6 = (bt > 6u) ? reduce32(a6) : 0.0;
+    float v7 = (bt > 7u) ? reduce32(a7) : 0.0;
+
+    if (lane == 0u) {
+        uint yb = pc.y_off + b0 * pc.y_stride + row;
+        y_out[yb] = v0;
+        if (bt > 1u) y_out[yb + pc.y_stride]      = v1;
+        if (bt > 2u) y_out[yb + pc.y_stride * 2u] = v2;
+        if (bt > 3u) y_out[yb + pc.y_stride * 3u] = v3;
+        if (bt > 4u) y_out[yb + pc.y_stride * 4u] = v4;
+        if (bt > 5u) y_out[yb + pc.y_stride * 5u] = v5;
+        if (bt > 6u) y_out[yb + pc.y_stride * 6u] = v6;
+        if (bt > 7u) y_out[yb + pc.y_stride * 7u] = v7;
+    }
+}

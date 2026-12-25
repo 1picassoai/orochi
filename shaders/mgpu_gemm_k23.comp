@@ -1,0 +1,482 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+#extension GL_KHR_shader_subgroup_shuffle : enable
+// mgpu_gemm_k23.comp — Pure Vulkan 1.2 Wave32 Batched GEMM for Q2_K (qt=0), Q3_K (qt=1), F16 (qt=2)
+// Each warp decodes 1 weight row ONCE per block, software-pipelines next-block VRAM loads during FMA,
+// and reuses dequantized weights across up to 8 tokens in registers (8x weight reuse for prefill & B=7..9 spec-verify!).
+// 100% unit-stride coalesced X & W reads, branchless bt==8/bt==7/bt==1 fast paths, Wave32 native + Wave64-safe.
+// Grid: (ceil(N / 4), ceil(B / 8), 1)
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer YBuf { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off;
+    uint y_off;
+    uint N;
+    uint K;
+    uint B;
+    uint x_stride;
+    uint y_stride;
+    uint qtype; // 0=Q2_K, 1=Q3_K, 2=F16
+} pc;
+
+float reduce32(float v) {
+    if (gl_SubgroupSize == 32u) return subgroupAdd(v);
+    v += subgroupShuffleXor(v, 16u);
+    v += subgroupShuffleXor(v,  8u);
+    v += subgroupShuffleXor(v,  4u);
+    v += subgroupShuffleXor(v,  2u);
+    v += subgroupShuffleXor(v,  1u);
+    return v;
+}
+
+void q2k_dequant(uint dm_u, uint sc_u, uint qw, uint sh0, uint sub_sh, out vec4 w0, out vec4 w1) {
+    vec2 dm = unpackHalf2x16(dm_u);
+    uint scw = sc_u >> sub_sh;
+    float dl0 = dm.x * float(scw & 15u);
+    float ml0 = dm.y * float(bitfieldExtract(scw, 4, 4));
+    float dl1 = dm.x * float(bitfieldExtract(scw, 16, 4));
+    float ml1 = dm.y * float(bitfieldExtract(scw, 20, 4));
+    uint q0s = qw >> sh0;
+    uint q1s = q0s >> 2u;
+    vec4 q0 = vec4(
+        float(q0s & 3u),
+        float(bitfieldExtract(q0s, 8, 2)),
+        float(bitfieldExtract(q0s, 16, 2)),
+        float(bitfieldExtract(q0s, 24, 2))
+    );
+    vec4 q1 = vec4(
+        float(q1s & 3u),
+        float(bitfieldExtract(q1s, 8, 2)),
+        float(bitfieldExtract(q1s, 16, 2)),
+        float(bitfieldExtract(q1s, 24, 2))
+    );
+    w0 = fma(q0, vec4(dl0), vec4(-ml0));
+    w1 = fma(q1, vec4(dl1), vec4(-ml1));
+}
+
+void q3k_dequant(uint d_u, uint sc_u, uint hm_u, uint qw, uint sh0, uint hm_sh0,
+                 int sc_sh0, int sc_sh1, out vec4 w0, out vec4 w1) {
+    float d_all = uintBitsToFloat(d_u);
+    float d0 = d_all * float(bitfieldExtract(int(sc_u), sc_sh0, 8));
+    float d1 = d_all * float(bitfieldExtract(int(sc_u), sc_sh1, 8));
+    uint q0s = qw >> sh0;
+    uint q1s = q0s >> 2u;
+    uint h0s = hm_u >> hm_sh0;
+    uint h1s = h0s >> 1u;
+    uint q0u = (q0s & 0x03030303u) | ((h0s & 0x01010101u) << 2u);
+    uint q1u = (q1s & 0x03030303u) | ((h1s & 0x01010101u) << 2u);
+    vec4 q0 = vec4(
+        float(q0u & 7u),
+        float(bitfieldExtract(q0u, 8, 3)),
+        float(bitfieldExtract(q0u, 16, 3)),
+        float(q0u >> 24u)
+    );
+    vec4 q1 = vec4(
+        float(q1u & 7u),
+        float(bitfieldExtract(q1u, 8, 3)),
+        float(bitfieldExtract(q1u, 16, 3)),
+        float(q1u >> 24u)
+    );
+    w0 = fma(q0, vec4(d0), vec4(-4.0 * d0));
+    w1 = fma(q1, vec4(d1), vec4(-4.0 * d1));
+}
+
+void accum2_t8(vec4 w0, vec4 w1, uint xb, uint xs4,
+               inout float a0, inout float a1, inout float a2, inout float a3,
+               inout float a4, inout float a5, inout float a6, inout float a7) {
+    uint xt = xb;
+    vec4 t0a = x4[xt]; vec4 t0b = x4[xt + 8u]; xt += xs4;
+    vec4 t1a = x4[xt]; vec4 t1b = x4[xt + 8u]; xt += xs4;
+    a0 += dot(w0, t0a) + dot(w1, t0b);
+    a1 += dot(w0, t1a) + dot(w1, t1b);
+
+    t0a = x4[xt];      t0b = x4[xt + 8u];      xt += xs4;
+    t1a = x4[xt];      t1b = x4[xt + 8u];      xt += xs4;
+    a2 += dot(w0, t0a) + dot(w1, t0b);
+    a3 += dot(w0, t1a) + dot(w1, t1b);
+
+    t0a = x4[xt];      t0b = x4[xt + 8u];      xt += xs4;
+    t1a = x4[xt];      t1b = x4[xt + 8u];      xt += xs4;
+    a4 += dot(w0, t0a) + dot(w1, t0b);
+    a5 += dot(w0, t1a) + dot(w1, t1b);
+
+    t0a = x4[xt];      t0b = x4[xt + 8u];      xt += xs4;
+    t1a = x4[xt];      t1b = x4[xt + 8u];
+    a6 += dot(w0, t0a) + dot(w1, t0b);
+    a7 += dot(w0, t1a) + dot(w1, t1b);
+}
+
+void accum2_t7(vec4 w0, vec4 w1, uint xb, uint xs4,
+               inout float a0, inout float a1, inout float a2, inout float a3,
+               inout float a4, inout float a5, inout float a6) {
+    uint xt = xb;
+    vec4 t0a = x4[xt]; vec4 t0b = x4[xt + 8u]; xt += xs4;
+    vec4 t1a = x4[xt]; vec4 t1b = x4[xt + 8u]; xt += xs4;
+    a0 += dot(w0, t0a) + dot(w1, t0b);
+    a1 += dot(w0, t1a) + dot(w1, t1b);
+
+    t0a = x4[xt];      t0b = x4[xt + 8u];      xt += xs4;
+    t1a = x4[xt];      t1b = x4[xt + 8u];      xt += xs4;
+    a2 += dot(w0, t0a) + dot(w1, t0b);
+    a3 += dot(w0, t1a) + dot(w1, t1b);
+
+    t0a = x4[xt];      t0b = x4[xt + 8u];      xt += xs4;
+    t1a = x4[xt];      t1b = x4[xt + 8u];      xt += xs4;
+    a4 += dot(w0, t0a) + dot(w1, t0b);
+    a5 += dot(w0, t1a) + dot(w1, t1b);
+
+    t0a = x4[xt];      t0b = x4[xt + 8u];
+    a6 += dot(w0, t0a) + dot(w1, t0b);
+}
+
+void accum2_tn(vec4 w0, vec4 w1, uint xb, uint xs4, uint bt,
+               inout float a0, inout float a1, inout float a2, inout float a3,
+               inout float a4, inout float a5) {
+    uint xt = xb;
+    vec4 t0a = x4[xt]; vec4 t0b = x4[xt + 8u]; xt += xs4;
+    vec4 t1a = x4[xt]; vec4 t1b = x4[xt + 8u]; xt += xs4;
+    a0 += dot(w0, t0a) + dot(w1, t0b);
+    a1 += dot(w0, t1a) + dot(w1, t1b);
+    if (bt > 2u) { a2 += dot(w0, x4[xt]) + dot(w1, x4[xt + 8u]); xt += xs4; }
+    if (bt > 3u) { a3 += dot(w0, x4[xt]) + dot(w1, x4[xt + 8u]); xt += xs4; }
+    if (bt > 4u) { a4 += dot(w0, x4[xt]) + dot(w1, x4[xt + 8u]); xt += xs4; }
+    if (bt > 5u) { a5 += dot(w0, x4[xt]) + dot(w1, x4[xt + 8u]); }
+}
+
+void accum1_t8(vec4 wv, uint xb, uint xs4,
+               inout float a0, inout float a1, inout float a2, inout float a3,
+               inout float a4, inout float a5, inout float a6, inout float a7) {
+    uint xt = xb;
+    vec4 t0 = x4[xt]; xt += xs4;
+    vec4 t1 = x4[xt]; xt += xs4;
+    vec4 t2 = x4[xt]; xt += xs4;
+    vec4 t3 = x4[xt]; xt += xs4;
+    a0 += dot(wv, t0);
+    a1 += dot(wv, t1);
+    a2 += dot(wv, t2);
+    a3 += dot(wv, t3);
+
+    t0 = x4[xt]; xt += xs4;
+    t1 = x4[xt]; xt += xs4;
+    t2 = x4[xt]; xt += xs4;
+    t3 = x4[xt];
+    a4 += dot(wv, t0);
+    a5 += dot(wv, t1);
+    a6 += dot(wv, t2);
+    a7 += dot(wv, t3);
+}
+
+void accum1_t7(vec4 wv, uint xb, uint xs4,
+               inout float a0, inout float a1, inout float a2, inout float a3,
+               inout float a4, inout float a5, inout float a6) {
+    uint xt = xb;
+    vec4 t0 = x4[xt]; xt += xs4;
+    vec4 t1 = x4[xt]; xt += xs4;
+    vec4 t2 = x4[xt]; xt += xs4;
+    vec4 t3 = x4[xt]; xt += xs4;
+    a0 += dot(wv, t0);
+    a1 += dot(wv, t1);
+    a2 += dot(wv, t2);
+    a3 += dot(wv, t3);
+
+    t0 = x4[xt]; xt += xs4;
+    t1 = x4[xt]; xt += xs4;
+    t2 = x4[xt];
+    a4 += dot(wv, t0);
+    a5 += dot(wv, t1);
+    a6 += dot(wv, t2);
+}
+
+void accum1_tn(vec4 wv, uint xb, uint xs4, uint bt,
+               inout float a0, inout float a1, inout float a2, inout float a3,
+               inout float a4, inout float a5) {
+    uint xt = xb;
+    vec4 t0 = x4[xt]; xt += xs4;
+    vec4 t1 = x4[xt]; xt += xs4;
+    a0 += dot(wv, t0);
+    a1 += dot(wv, t1);
+    if (bt > 2u) { a2 += dot(wv, x4[xt]); xt += xs4; }
+    if (bt > 3u) { a3 += dot(wv, x4[xt]); xt += xs4; }
+    if (bt > 4u) { a4 += dot(wv, x4[xt]); xt += xs4; }
+    if (bt > 5u) { a5 += dot(wv, x4[xt]); }
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint row  = gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y;
+    uint b0   = gl_WorkGroupID.y * 8u;
+    if (row >= pc.N || b0 >= pc.B) return;
+    uint bt = min(8u, pc.B - b0);
+
+    uint xs4 = pc.x_stride >> 2u;
+    uint x4_base = (pc.x_off >> 2u) + b0 * xs4;
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    float a4 = 0.0, a5 = 0.0, a6 = 0.0, a7 = 0.0;
+
+    if (pc.qtype == 0u) {
+        // Q2_K: 21 u32 / 256 weights — unit-stride coalesced X & W, software-pipelined W prefetch
+        uint nb = pc.K >> 8u;
+        if (nb > 0u) {
+            uint blk = pc.w_off_u32 + row * nb * 21u;
+            uint w      = lane & 7u;
+            uint sub    = w >> 2u;
+            uint j_pair = (lane >> 3u) & 1u;
+            uint half_i = lane >> 4u;
+
+            uint sh0    = j_pair * 4u;
+            uint sub_sh = sub * 8u;
+            uint sc_rel = half_i * 2u + j_pair;
+            uint qs_rel = 4u + half_i * 8u + w;
+            uint xb     = x4_base + (half_i << 5u) + (j_pair << 4u) + w;
+
+            if (bt == 8u) {
+                uint dm_u = w_u32[blk + 20u];
+                uint sc_u = w_u32[blk + sc_rel];
+                uint qw_u = w_u32[blk + qs_rel];
+                for (uint b = 0u; b + 1u < nb; ++b) {
+                    vec4 w0, w1;
+                    q2k_dequant(dm_u, sc_u, qw_u, sh0, sub_sh, w0, w1);
+                    blk += 21u;
+                    dm_u = w_u32[blk + 20u];
+                    sc_u = w_u32[blk + sc_rel];
+                    qw_u = w_u32[blk + qs_rel];
+                    accum2_t8(w0, w1, xb, xs4, a0, a1, a2, a3, a4, a5, a6, a7);
+                    xb += 64u;
+                }
+                vec4 w0, w1;
+                q2k_dequant(dm_u, sc_u, qw_u, sh0, sub_sh, w0, w1);
+                accum2_t8(w0, w1, xb, xs4, a0, a1, a2, a3, a4, a5, a6, a7);
+            } else if (bt == 7u) {
+                uint dm_u = w_u32[blk + 20u];
+                uint sc_u = w_u32[blk + sc_rel];
+                uint qw_u = w_u32[blk + qs_rel];
+                for (uint b = 0u; b + 1u < nb; ++b) {
+                    vec4 w0, w1;
+                    q2k_dequant(dm_u, sc_u, qw_u, sh0, sub_sh, w0, w1);
+                    blk += 21u;
+                    dm_u = w_u32[blk + 20u];
+                    sc_u = w_u32[blk + sc_rel];
+                    qw_u = w_u32[blk + qs_rel];
+                    accum2_t7(w0, w1, xb, xs4, a0, a1, a2, a3, a4, a5, a6);
+                    xb += 64u;
+                }
+                vec4 w0, w1;
+                q2k_dequant(dm_u, sc_u, qw_u, sh0, sub_sh, w0, w1);
+                accum2_t7(w0, w1, xb, xs4, a0, a1, a2, a3, a4, a5, a6);
+            } else if (bt == 1u) {
+                uint b = 0u;
+                for (; b + 1u < nb; b += 2u) {
+                    uint blkn = blk + 21u;
+                    uint dm0 = w_u32[blk  + 20u]; uint sc0 = w_u32[blk  + sc_rel]; uint qw0 = w_u32[blk  + qs_rel];
+                    uint dm1 = w_u32[blkn + 20u]; uint sc1 = w_u32[blkn + sc_rel]; uint qw1 = w_u32[blkn + qs_rel];
+                    vec4 w0, w1;
+                    q2k_dequant(dm0, sc0, qw0, sh0, sub_sh, w0, w1);
+                    a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 8u]);
+                    q2k_dequant(dm1, sc1, qw1, sh0, sub_sh, w0, w1);
+                    a0 += dot(w0, x4[xb + 64u]) + dot(w1, x4[xb + 72u]);
+                    blk += 42u;
+                    xb += 128u;
+                }
+                if (b < nb) {
+                    vec4 w0, w1;
+                    q2k_dequant(w_u32[blk + 20u], w_u32[blk + sc_rel], w_u32[blk + qs_rel], sh0, sub_sh, w0, w1);
+                    a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 8u]);
+                }
+            } else {
+                uint dm_u = w_u32[blk + 20u];
+                uint sc_u = w_u32[blk + sc_rel];
+                uint qw_u = w_u32[blk + qs_rel];
+                for (uint b = 0u; b + 1u < nb; ++b) {
+                    vec4 w0, w1;
+                    q2k_dequant(dm_u, sc_u, qw_u, sh0, sub_sh, w0, w1);
+                    blk += 21u;
+                    dm_u = w_u32[blk + 20u];
+                    sc_u = w_u32[blk + sc_rel];
+                    qw_u = w_u32[blk + qs_rel];
+                    accum2_tn(w0, w1, xb, xs4, bt, a0, a1, a2, a3, a4, a5);
+                    xb += 64u;
+                }
+                vec4 w0, w1;
+                q2k_dequant(dm_u, sc_u, qw_u, sh0, sub_sh, w0, w1);
+                accum2_tn(w0, w1, xb, xs4, bt, a0, a1, a2, a3, a4, a5);
+            }
+        }
+    } else if (pc.qtype == 1u) {
+        // Q3_K GPU-packed: 29 u32 / 256 weights — unit-stride coalesced X & W, software-pipelined W prefetch
+        uint nb = pc.K >> 8u;
+        if (nb > 0u) {
+            uint blk = pc.w_off_u32 + row * nb * 29u;
+            uint w      = lane & 7u;
+            uint sub    = w >> 2u;
+            uint j_pair = (lane >> 3u) & 1u;
+            uint half_i = lane >> 4u;
+
+            uint sh0    = j_pair * 4u;
+            uint hm_sh0 = half_i * 4u + j_pair * 2u;
+            uint sc_rel = 1u + half_i * 2u + j_pair;
+            int  sc_sh0 = int(sub * 8u);
+            int  sc_sh1 = sc_sh0 + 16;
+            uint hm_rel = 5u + w;
+            uint qs_rel = 13u + half_i * 8u + w;
+            uint xb     = x4_base + (half_i << 5u) + (j_pair << 4u) + w;
+
+            if (bt == 8u) {
+                uint d_u  = w_u32[blk];
+                uint sc_u = w_u32[blk + sc_rel];
+                uint hm_u = w_u32[blk + hm_rel];
+                uint qw_u = w_u32[blk + qs_rel];
+                for (uint b = 0u; b + 1u < nb; ++b) {
+                    vec4 w0, w1;
+                    q3k_dequant(d_u, sc_u, hm_u, qw_u, sh0, hm_sh0, sc_sh0, sc_sh1, w0, w1);
+                    blk += 29u;
+                    d_u  = w_u32[blk];
+                    sc_u = w_u32[blk + sc_rel];
+                    hm_u = w_u32[blk + hm_rel];
+                    qw_u = w_u32[blk + qs_rel];
+                    accum2_t8(w0, w1, xb, xs4, a0, a1, a2, a3, a4, a5, a6, a7);
+                    xb += 64u;
+                }
+                vec4 w0, w1;
+                q3k_dequant(d_u, sc_u, hm_u, qw_u, sh0, hm_sh0, sc_sh0, sc_sh1, w0, w1);
+                accum2_t8(w0, w1, xb, xs4, a0, a1, a2, a3, a4, a5, a6, a7);
+            } else if (bt == 7u) {
+                uint d_u  = w_u32[blk];
+                uint sc_u = w_u32[blk + sc_rel];
+                uint hm_u = w_u32[blk + hm_rel];
+                uint qw_u = w_u32[blk + qs_rel];
+                for (uint b = 0u; b + 1u < nb; ++b) {
+                    vec4 w0, w1;
+                    q3k_dequant(d_u, sc_u, hm_u, qw_u, sh0, hm_sh0, sc_sh0, sc_sh1, w0, w1);
+                    blk += 29u;
+                    d_u  = w_u32[blk];
+                    sc_u = w_u32[blk + sc_rel];
+                    hm_u = w_u32[blk + hm_rel];
+                    qw_u = w_u32[blk + qs_rel];
+                    accum2_t7(w0, w1, xb, xs4, a0, a1, a2, a3, a4, a5, a6);
+                    xb += 64u;
+                }
+                vec4 w0, w1;
+                q3k_dequant(d_u, sc_u, hm_u, qw_u, sh0, hm_sh0, sc_sh0, sc_sh1, w0, w1);
+                accum2_t7(w0, w1, xb, xs4, a0, a1, a2, a3, a4, a5, a6);
+            } else if (bt == 1u) {
+                uint b = 0u;
+                for (; b + 1u < nb; b += 2u) {
+                    uint blkn = blk + 29u;
+                    uint d0 = w_u32[blk ]; uint s0 = w_u32[blk  + sc_rel]; uint h0 = w_u32[blk  + hm_rel]; uint q0 = w_u32[blk  + qs_rel];
+                    uint d1 = w_u32[blkn]; uint s1 = w_u32[blkn + sc_rel]; uint h1 = w_u32[blkn + hm_rel]; uint q1 = w_u32[blkn + qs_rel];
+                    vec4 w0, w1;
+                    q3k_dequant(d0, s0, h0, q0, sh0, hm_sh0, sc_sh0, sc_sh1, w0, w1);
+                    a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 8u]);
+                    q3k_dequant(d1, s1, h1, q1, sh0, hm_sh0, sc_sh0, sc_sh1, w0, w1);
+                    a0 += dot(w0, x4[xb + 64u]) + dot(w1, x4[xb + 72u]);
+                    blk += 58u;
+                    xb += 128u;
+                }
+                if (b < nb) {
+                    vec4 w0, w1;
+                    q3k_dequant(w_u32[blk], w_u32[blk + sc_rel], w_u32[blk + hm_rel], w_u32[blk + qs_rel],
+                                sh0, hm_sh0, sc_sh0, sc_sh1, w0, w1);
+                    a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 8u]);
+                }
+            } else {
+                uint d_u  = w_u32[blk];
+                uint sc_u = w_u32[blk + sc_rel];
+                uint hm_u = w_u32[blk + hm_rel];
+                uint qw_u = w_u32[blk + qs_rel];
+                for (uint b = 0u; b + 1u < nb; ++b) {
+                    vec4 w0, w1;
+                    q3k_dequant(d_u, sc_u, hm_u, qw_u, sh0, hm_sh0, sc_sh0, sc_sh1, w0, w1);
+                    blk += 29u;
+                    d_u  = w_u32[blk];
+                    sc_u = w_u32[blk + sc_rel];
+                    hm_u = w_u32[blk + hm_rel];
+                    qw_u = w_u32[blk + qs_rel];
+                    accum2_tn(w0, w1, xb, xs4, bt, a0, a1, a2, a3, a4, a5);
+                    xb += 64u;
+                }
+                vec4 w0, w1;
+                q3k_dequant(d_u, sc_u, hm_u, qw_u, sh0, hm_sh0, sc_sh0, sc_sh1, w0, w1);
+                accum2_tn(w0, w1, xb, xs4, bt, a0, a1, a2, a3, a4, a5);
+            }
+        }
+    } else {
+        // F16: 2 bytes per weight -> K/2 uint32s per row, software-pipelined W prefetch
+        uint n4 = pc.K >> 2u;
+        if (lane < n4) {
+            uint row_u32 = pc.w_off_u32 + row * (n4 << 1u);
+            uint i = lane;
+            uint p = row_u32 + (i << 1u);
+            uint h0_u = w_u32[p];
+            uint h1_u = w_u32[p + 1u];
+
+            if (bt == 8u) {
+                for (; i + 32u < n4; i += 32u) {
+                    vec4 wv = vec4(unpackHalf2x16(h0_u), unpackHalf2x16(h1_u));
+                    p += 64u;
+                    h0_u = w_u32[p];
+                    h1_u = w_u32[p + 1u];
+                    accum1_t8(wv, x4_base + i, xs4, a0, a1, a2, a3, a4, a5, a6, a7);
+                }
+                vec4 wv = vec4(unpackHalf2x16(h0_u), unpackHalf2x16(h1_u));
+                accum1_t8(wv, x4_base + i, xs4, a0, a1, a2, a3, a4, a5, a6, a7);
+            } else if (bt == 7u) {
+                for (; i + 32u < n4; i += 32u) {
+                    vec4 wv = vec4(unpackHalf2x16(h0_u), unpackHalf2x16(h1_u));
+                    p += 64u;
+                    h0_u = w_u32[p];
+                    h1_u = w_u32[p + 1u];
+                    accum1_t7(wv, x4_base + i, xs4, a0, a1, a2, a3, a4, a5, a6);
+                }
+                vec4 wv = vec4(unpackHalf2x16(h0_u), unpackHalf2x16(h1_u));
+                accum1_t7(wv, x4_base + i, xs4, a0, a1, a2, a3, a4, a5, a6);
+            } else if (bt == 1u) {
+                for (; i + 32u < n4; i += 32u) {
+                    vec4 wv = vec4(unpackHalf2x16(h0_u), unpackHalf2x16(h1_u));
+                    p += 64u;
+                    h0_u = w_u32[p];
+                    h1_u = w_u32[p + 1u];
+                    a0 += dot(wv, x4[x4_base + i]);
+                }
+                vec4 wv = vec4(unpackHalf2x16(h0_u), unpackHalf2x16(h1_u));
+                a0 += dot(wv, x4[x4_base + i]);
+            } else {
+                for (; i + 32u < n4; i += 32u) {
+                    vec4 wv = vec4(unpackHalf2x16(h0_u), unpackHalf2x16(h1_u));
+                    p += 64u;
+                    h0_u = w_u32[p];
+                    h1_u = w_u32[p + 1u];
+                    accum1_tn(wv, x4_base + i, xs4, bt, a0, a1, a2, a3, a4, a5);
+                }
+                vec4 wv = vec4(unpackHalf2x16(h0_u), unpackHalf2x16(h1_u));
+                accum1_tn(wv, x4_base + i, xs4, bt, a0, a1, a2, a3, a4, a5);
+            }
+        }
+    }
+
+    float v0 = reduce32(a0);
+    float v1 = (bt > 1u) ? reduce32(a1) : 0.0;
+    float v2 = (bt > 2u) ? reduce32(a2) : 0.0;
+    float v3 = (bt > 3u) ? reduce32(a3) : 0.0;
+    float v4 = (bt > 4u) ? reduce32(a4) : 0.0;
+    float v5 = (bt > 5u) ? reduce32(a5) : 0.0;
+    float v6 = (bt > 6u) ? reduce32(a6) : 0.0;
+    float v7 = (bt > 7u) ? reduce32(a7) : 0.0;
+
+    if (lane == 0u) {
+        uint yb = pc.y_off + b0 * pc.y_stride + row;
+        y_out[yb] = v0;
+        if (bt > 1u) y_out[yb + pc.y_stride]      = v1;
+        if (bt > 2u) y_out[yb + pc.y_stride * 2u] = v2;
+        if (bt > 3u) y_out[yb + pc.y_stride * 3u] = v3;
+        if (bt > 4u) y_out[yb + pc.y_stride * 4u] = v4;
+        if (bt > 5u) y_out[yb + pc.y_stride * 5u] = v5;
+        if (bt > 6u) y_out[yb + pc.y_stride * 6u] = v6;
+        if (bt > 7u) y_out[yb + pc.y_stride * 7u] = v7;
+    }
+}

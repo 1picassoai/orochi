@@ -1,0 +1,807 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+#extension GL_KHR_shader_subgroup_ballot : enable
+// ouro_ops.comp — Pure Vulkan 1.2 Unified Compute Shader for Ouro-2.6B LoopLM (0% CUDA · 0% Python)
+// Specialization Constants (KERNEL_OP, local_size_x_id, local_size_y_id, SHMEM_LEN) compile 1 SPIR-V into 10 pipelines:
+//   0: OP_GEMV_Q4_1        (32x4 WG, SHMEM=1,   4 rows/warp, 20B/32 asymmetric Q4_1 GEMV)
+//   1: OP_GEMM_Q4_1        (16x16 WG, SHMEM=4096, 64x64x32 bank-conflict-free interleaved tiled Q4_1 GEMM)
+//   2: OP_RMSNORM          (256x1 WG, SHMEM=32, pre-norm, sandwich post-norm+add, fused post+add+next-pre, final norm+tap+gate)
+//   3: OP_SWIGLU           (256x1 WG, SHMEM=1,  silu(gate) * up from fused GateUp buffer)
+//   4: OP_ROPE_KV_STORE    (64x1 WG, SHMEM=320, Llama rotate_half RoPE on Q,K + quantize K(Q8_Snorm/Q4_1) & V(Q4_1) into 4D UT KV)
+//   5: OP_ATTN_DECODE      (32x4 WG, SHMEM=544, Split-K FlashDecoding over Q8_Snorm/Q4_1 K + Q4_1 V)
+//   6: OP_ATTN_PREFILL     (32x4 WG, SHMEM=1,   4-tok/warp causal FlashAttention prefill — 4x KV reuse!)
+//   7: OP_KV_COPY_UT       (64x1 WG, SHMEM=1,   fast early-exit KV carry-over from ut_exit to ut_exit+1..total_ut-1)
+//   8: OP_ATTN_REDUCE      (32x1 WG, SHMEM=1,   FlashDecoding Split-K online log-sum-exp reducer)
+//   9: OP_GEMV_SWIGLU_Q4_1 (32x4 WG, SHMEM=1,   fused Gate+Up Q4_1 GEMV + SwiGLU activation)
+
+layout(local_size_x_id = 1, local_size_y_id = 2, local_size_z = 1) in;
+layout(constant_id = 0) const uint KERNEL_OP = 0u;
+layout(constant_id = 3) const uint SHMEM_LEN = 544u;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer AuxBuf { float aux_f[]; };
+layout(std430, set = 0, binding = 2) buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 3) buffer YBuf { float y_f[]; };
+layout(std430, set = 0, binding = 4) buffer KBuf { uint k_u32[]; };
+layout(std430, set = 0, binding = 5) buffer VBuf { uint v_u32[]; };
+layout(std430, set = 0, binding = 6) buffer OutBuf { float tap_out[]; };
+
+layout(push_constant) uniform PC {
+    uint p0;
+    uint p1;
+    uint p2;
+    uint p3;
+    uint p4;
+    uint p5;
+    uint p6;
+    uint p7;
+    uint p8;
+    float f0;
+    float f1;
+    uint p9;
+} pc;
+
+// Per-pipeline exact shared memory size via specialization constant SHMEM_LEN!
+shared float sh_f[SHMEM_LEN];
+
+// Helper: dot 8 unsigned 4-bit nibbles in qw with xv0, xv1 using zero-I2F FP16 magic trick!
+float dot_q4_1_8(vec2 dm, uint qw, vec4 xv0, vec4 xv1, float s8) {
+    const uint MAGIC = 0x64006400u;
+    const vec2 C1024 = vec2(1024.0);
+    vec2 a = unpackHalf2x16(( qw         & 0x000F000Fu) | MAGIC) - C1024;
+    vec2 b = unpackHalf2x16(((qw >>  4u) & 0x000F000Fu) | MAGIC) - C1024;
+    vec2 c = unpackHalf2x16(((qw >>  8u) & 0x000F000Fu) | MAGIC) - C1024;
+    vec2 d = unpackHalf2x16(((qw >> 12u) & 0x000F000Fu) | MAGIC) - C1024;
+    vec4 q0 = vec4(a.x, b.x, c.x, d.x);
+    vec4 q1 = vec4(a.y, b.y, c.y, d.y);
+    return dm.x * (dot(q0, xv0) + dot(q1, xv1)) + dm.y * s8;
+}
+
+// ============================================================================
+// OP 0: Q4_1 GEMV (4 rows per 32-lane warp, 4 warps per WG = 16 rows/WG)
+//   p0 = w_off_u32, p1 = x_off (float, mult 4), p2 = y_off (float), p3 = N, p4 = K (mult 32)
+// ============================================================================
+void op_gemv_q4_1() {
+    uint lane = gl_LocalInvocationID.x;
+    uint row0 = (gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y) * 4u;
+    if (row0 >= pc.p3) return;
+    bool has1 = (row0 + 1u) < pc.p3;
+    bool has2 = (row0 + 2u) < pc.p3;
+    bool has3 = (row0 + 3u) < pc.p3;
+
+    uint nb = pc.p4 >> 5;
+    uint rs = nb * 5u;
+    uint r0 = pc.p0 + row0 * rs;
+    uint r1 = r0 + rs;
+    uint r2 = r1 + rs;
+    uint r3 = r2 + rs;
+
+    uint wi = lane & 3u;
+    uint b0 = lane >> 2;
+    uint x4_off = (pc.p1 >> 2) + (wi << 1);
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    for (uint b = b0; b < nb; b += 8u) {
+        uint xb = x4_off + (b << 3);
+        vec4 xv0 = x4[xb];
+        vec4 xv1 = x4[xb + 1u];
+        float s8 = (xv0.x + xv0.y) + (xv0.z + xv0.w) + (xv1.x + xv1.y) + (xv1.z + xv1.w);
+        uint bo = b * 5u;
+
+        uint blk0 = r0 + bo;
+        a0 += dot_q4_1_8(unpackHalf2x16(w_u32[blk0]), w_u32[blk0 + 1u + wi], xv0, xv1, s8);
+        if (has1) {
+            uint blk1 = r1 + bo;
+            a1 += dot_q4_1_8(unpackHalf2x16(w_u32[blk1]), w_u32[blk1 + 1u + wi], xv0, xv1, s8);
+        }
+        if (has2) {
+            uint blk2 = r2 + bo;
+            a2 += dot_q4_1_8(unpackHalf2x16(w_u32[blk2]), w_u32[blk2 + 1u + wi], xv0, xv1, s8);
+        }
+        if (has3) {
+            uint blk3 = r3 + bo;
+            a3 += dot_q4_1_8(unpackHalf2x16(w_u32[blk3]), w_u32[blk3 + 1u + wi], xv0, xv1, s8);
+        }
+    }
+
+    float v0 = subgroupAdd(a0);
+    float v1 = has1 ? subgroupAdd(a1) : 0.0;
+    float v2 = has2 ? subgroupAdd(a2) : 0.0;
+    float v3 = has3 ? subgroupAdd(a3) : 0.0;
+    if (lane == 0u) {
+        y_f[pc.p2 + row0] = v0;
+        if (has1) y_f[pc.p2 + row0 + 1u] = v1;
+        if (has2) y_f[pc.p2 + row0 + 2u] = v2;
+        if (has3) y_f[pc.p2 + row0 + 3u] = v3;
+    }
+}
+
+// ============================================================================
+// OP 1: High-Throughput BM=128 x BN=64 x BK=32 8x4 LDS.128 Tiled Q4_1 GEMM
+//   local_size = (16, 16, 1), SHMEM_LEN = 6144 (s_W[32][128] at 0..4095, s_X[32][64] at 4096..6143)
+//   Grid: (ceil(N / 128), ceil(B / 64), 1)
+//   8 rows x 4 tokens = 8 vec4 accumulators (32 FMAs per 3 LDS.128 loads = 10.7x AI!)
+//   p0 = w_off_u32, p1 = x_off (mult 4), p2 = y_off, p3 = N, p4 = K (mult 32),
+//   p5 = B, p6 = x_stride (mult 4), p7 = y_stride
+// ============================================================================
+void unpack8_q4_1_col(uint r, uint k0, uint qw, vec2 dm) {
+    const uint MAGIC = 0x64006400u;
+    vec2 sc   = vec2(dm.x);
+    vec2 bias = vec2(dm.y - 1024.0 * dm.x);
+    vec2 a = fma(unpackHalf2x16(( qw         & 0x000F000Fu) | MAGIC), sc, bias);
+    vec2 b = fma(unpackHalf2x16(((qw >>  4u) & 0x000F000Fu) | MAGIC), sc, bias);
+    vec2 c = fma(unpackHalf2x16(((qw >>  8u) & 0x000F000Fu) | MAGIC), sc, bias);
+    vec2 d = fma(unpackHalf2x16(((qw >> 12u) & 0x000F000Fu) | MAGIC), sc, bias);
+    sh_f[(k0 + 0u) * 128u + r] = a.x;
+    sh_f[(k0 + 1u) * 128u + r] = b.x;
+    sh_f[(k0 + 2u) * 128u + r] = c.x;
+    sh_f[(k0 + 3u) * 128u + r] = d.x;
+    sh_f[(k0 + 4u) * 128u + r] = a.y;
+    sh_f[(k0 + 5u) * 128u + r] = b.y;
+    sh_f[(k0 + 6u) * 128u + r] = c.y;
+    sh_f[(k0 + 7u) * 128u + r] = d.y;
+}
+
+void op_gemm_q4_1() {
+    uint tx  = gl_LocalInvocationID.x; // 0..15 -> 4 tokens (n0 = tx*4 .. +3)
+    uint ty  = gl_LocalInvocationID.y; // 0..15 -> 8 rows   (r0 = ty*4 .. +3, r1 = 64 + r0)
+    uint tid = ty * 16u + tx;          // 0..255
+
+    uint m0 = gl_WorkGroupID.x * 128u;
+    uint b0 = gl_WorkGroupID.y * 64u;
+    uint nb = pc.p4 >> 5;
+    uint rs = nb * 5u;
+    uint xs4 = pc.p6 >> 2;
+    uint x4_off = pc.p1 >> 2;
+
+    vec4 c0 = vec4(0.0), c1 = vec4(0.0), c2 = vec4(0.0), c3 = vec4(0.0);
+    vec4 c4 = vec4(0.0), c5 = vec4(0.0), c6 = vec4(0.0), c7 = vec4(0.0);
+
+    // W load: 256 threads load 128 rows x 4 words -> 2 words/thread
+    uint w_r0   = tid >> 2u;   // 0..63
+    uint w_r1   = w_r0 + 64u;  // 64..127
+    uint w_sub  = tid & 3u;    // 0..3 -> k0 = w_sub * 8
+    uint w_k0   = w_sub << 3u;
+    uint w_row0 = m0 + w_r0;
+    uint w_row1 = m0 + w_r1;
+    bool w_ok0  = (w_row0 < pc.p3);
+    bool w_ok1  = (w_row1 < pc.p3);
+    uint w_b0   = pc.p0 + w_row0 * rs;
+    uint w_b1   = pc.p0 + w_row1 * rs;
+
+    // X load: 256 threads load 64 tokens x 8 vec4 -> 2 vec4/thread (100% coalesced!)
+    uint x_t0   = tid >> 3u;   // 0..31
+    uint x_v    = tid & 7u;    // 0..7
+    uint x_t1   = x_t0 + 32u;  // 32..63
+    uint tok0   = b0 + x_t0;
+    uint tok1   = b0 + x_t1;
+    bool x_ok0  = (tok0 < pc.p5);
+    bool x_ok1  = (tok1 < pc.p5);
+    uint x_off0 = x4_off + tok0 * xs4 + x_v;
+    uint x_off1 = x4_off + tok1 * xs4 + x_v;
+    uint xk     = x_v << 2u;
+
+    uint r0 = ty * 4u;
+    uint r1 = r0 + 64u;
+    uint n0 = tx * 4u;
+
+    for (uint g = 0u; g < nb; ++g) {
+        uint go = g * 5u;
+        if (w_ok0) {
+            uint bp = w_b0 + go;
+            unpack8_q4_1_col(w_r0, w_k0, w_u32[bp + 1u + w_sub], unpackHalf2x16(w_u32[bp]));
+        } else {
+            for (uint j = 0u; j < 8u; ++j) sh_f[(w_k0 + j) * 128u + w_r0] = 0.0;
+        }
+        if (w_ok1) {
+            uint bp = w_b1 + go;
+            unpack8_q4_1_col(w_r1, w_k0, w_u32[bp + 1u + w_sub], unpackHalf2x16(w_u32[bp]));
+        } else {
+            for (uint j = 0u; j < 8u; ++j) sh_f[(w_k0 + j) * 128u + w_r1] = 0.0;
+        }
+
+        uint g8 = g << 3u;
+        vec4 xv0 = x_ok0 ? x4[x_off0 + g8] : vec4(0.0);
+        vec4 xv1 = x_ok1 ? x4[x_off1 + g8] : vec4(0.0);
+        sh_f[4096u + (xk + 0u) * 64u + x_t0] = xv0.x;
+        sh_f[4096u + (xk + 1u) * 64u + x_t0] = xv0.y;
+        sh_f[4096u + (xk + 2u) * 64u + x_t0] = xv0.z;
+        sh_f[4096u + (xk + 3u) * 64u + x_t0] = xv0.w;
+        sh_f[4096u + (xk + 0u) * 64u + x_t1] = xv1.x;
+        sh_f[4096u + (xk + 1u) * 64u + x_t1] = xv1.y;
+        sh_f[4096u + (xk + 2u) * 64u + x_t1] = xv1.z;
+        sh_f[4096u + (xk + 3u) * 64u + x_t1] = xv1.w;
+
+        barrier();
+
+        for (uint k = 0u; k < 32u; ++k) {
+            uint xb = 4096u + k * 64u + n0;
+            vec4 rx = vec4(sh_f[xb], sh_f[xb + 1u], sh_f[xb + 2u], sh_f[xb + 3u]);
+
+            uint wb0 = k * 128u + r0;
+            c0 = fma(vec4(sh_f[wb0 + 0u]), rx, c0);
+            c1 = fma(vec4(sh_f[wb0 + 1u]), rx, c1);
+            c2 = fma(vec4(sh_f[wb0 + 2u]), rx, c2);
+            c3 = fma(vec4(sh_f[wb0 + 3u]), rx, c3);
+
+            uint wb1 = k * 128u + r1;
+            c4 = fma(vec4(sh_f[wb1 + 0u]), rx, c4);
+            c5 = fma(vec4(sh_f[wb1 + 1u]), rx, c5);
+            c6 = fma(vec4(sh_f[wb1 + 2u]), rx, c6);
+            c7 = fma(vec4(sh_f[wb1 + 3u]), rx, c7);
+        }
+
+        barrier();
+    }
+
+    uint gr0 = m0 + r0;
+    uint gr1 = m0 + r1;
+    uint gb0 = b0 + n0;
+
+    #define STORE_ROW_OURO(ROW, CV) \
+        if ((ROW) < pc.p3) { \
+            if (gb0 + 0u < pc.p5) y_f[pc.p2 + (gb0 + 0u) * pc.p7 + (ROW)] = (CV).x; \
+            if (gb0 + 1u < pc.p5) y_f[pc.p2 + (gb0 + 1u) * pc.p7 + (ROW)] = (CV).y; \
+            if (gb0 + 2u < pc.p5) y_f[pc.p2 + (gb0 + 2u) * pc.p7 + (ROW)] = (CV).z; \
+            if (gb0 + 3u < pc.p5) y_f[pc.p2 + (gb0 + 3u) * pc.p7 + (ROW)] = (CV).w; \
+        }
+
+    STORE_ROW_OURO(gr0 + 0u, c0)
+    STORE_ROW_OURO(gr0 + 1u, c1)
+    STORE_ROW_OURO(gr0 + 2u, c2)
+    STORE_ROW_OURO(gr0 + 3u, c3)
+    STORE_ROW_OURO(gr1 + 0u, c4)
+    STORE_ROW_OURO(gr1 + 1u, c5)
+    STORE_ROW_OURO(gr1 + 2u, c6)
+    STORE_ROW_OURO(gr1 + 3u, c7)
+    #undef STORE_ROW_OURO
+}
+
+// ============================================================================
+// OP 2: Ouro Sandwich RMSNorm (H = 2048, local_size = 256x1, Grid = (B, 1, 1))
+// ============================================================================
+void op_rmsnorm() {
+    uint t = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    uint H = pc.p5;
+    uint base_x = pc.p0 + t * H;
+    uint base_h = pc.p1 + t * H;
+
+    float v[8];
+    float ss = 0.0;
+    if (pc.p6 == 3u) {
+        for (uint k = 0u; k < 8u; ++k) {
+            uint idx = tid + k * 256u;
+            float val = y_f[base_h + idx];
+            v[k] = val;
+            ss += val * val;
+        }
+    } else {
+        for (uint k = 0u; k < 8u; ++k) {
+            uint idx = tid + k * 256u;
+            float val = y_f[base_x + idx];
+            v[k] = val;
+            ss += val * val;
+        }
+    }
+
+    float sg_s = subgroupAdd(ss);
+    if (subgroupElect()) sh_f[gl_SubgroupID] = sg_s;
+    barrier();
+    float total_ss = 0.0;
+    for (uint s = 0u; s < gl_NumSubgroups; ++s) total_ss += sh_f[s];
+    float inv_rms = inversesqrt(total_ss / float(H) + pc.f0);
+
+    if (pc.p6 == 0u) {
+        uint base_o = pc.p2 + t * H;
+        for (uint k = 0u; k < 8u; ++k) {
+            uint idx = tid + k * 256u;
+            y_f[base_o + idx] = v[k] * inv_rms * aux_f[pc.p3 + idx];
+        }
+    } else if (pc.p6 == 1u) {
+        for (uint k = 0u; k < 8u; ++k) {
+            uint idx = tid + k * 256u;
+            y_f[base_h + idx] += v[k] * inv_rms * aux_f[pc.p3 + idx];
+        }
+    } else if (pc.p6 == 2u) {
+        float nh[8];
+        float ss2 = 0.0;
+        for (uint k = 0u; k < 8u; ++k) {
+            uint idx = tid + k * 256u;
+            float val = y_f[base_h + idx] + v[k] * inv_rms * aux_f[pc.p3 + idx];
+            y_f[base_h + idx] = val;
+            nh[k] = val;
+            ss2 += val * val;
+        }
+        barrier();
+        float sg_s2 = subgroupAdd(ss2);
+        if (subgroupElect()) sh_f[gl_SubgroupID] = sg_s2;
+        barrier();
+        float total_ss2 = 0.0;
+        for (uint s = 0u; s < gl_NumSubgroups; ++s) total_ss2 += sh_f[s];
+        float inv_rms2 = inversesqrt(total_ss2 / float(H) + pc.f0);
+        uint base_o = pc.p2 + t * H;
+        for (uint k = 0u; k < 8u; ++k) {
+            uint idx = tid + k * 256u;
+            y_f[base_o + idx] = nh[k] * inv_rms2 * aux_f[pc.p4 + idx];
+        }
+    } else {
+        uint ut = pc.p2;
+        uint tap_base = (t * 4u + ut) * H;
+        float gdot = 0.0;
+        for (uint k = 0u; k < 8u; ++k) {
+            uint idx = tid + k * 256u;
+            float val = v[k] * inv_rms * aux_f[pc.p3 + idx];
+            y_f[base_h + idx] = val;
+            tap_out[tap_base + idx] = val;
+            gdot += val * aux_f[pc.p4 + idx];
+        }
+        barrier();
+        float sg_g = subgroupAdd(gdot);
+        if (subgroupElect()) sh_f[gl_SubgroupID] = sg_g;
+        barrier();
+        if (tid == 0u) {
+            float total_g = 0.0;
+            for (uint s = 0u; s < gl_NumSubgroups; ++s) total_g += sh_f[s];
+            float bias = aux_f[pc.p4 + H];
+            tap_out[pc.p7 * 4u * H + t * 4u + ut] = total_g + bias;
+        }
+    }
+}
+
+// ============================================================================
+// OP 3: SwiGLU from fused GateUp buffer (local_size = 256x1, Grid = (ceil(I/256), B, 1))
+// ============================================================================
+void op_swiglu() {
+    uint i = gl_GlobalInvocationID.x;
+    uint t = gl_WorkGroupID.y;
+    uint I = pc.p2;
+    if (i >= I) return;
+    uint base_gu = pc.p0 + t * (2u * I);
+    float g = y_f[base_gu + i];
+    float u = y_f[base_gu + I + i];
+    y_f[pc.p1 + t * I + i] = (g / (1.0 + exp(-g))) * u;
+}
+
+// ============================================================================
+// OP 4: Llama rotate_half RoPE on Q & K + Store Quantized K & V into 4D UT KV Cache
+// ============================================================================
+void op_rope_kv_store() {
+    uint i = gl_LocalInvocationID.x;
+    uint head = gl_WorkGroupID.x;
+    uint t = gl_WorkGroupID.y;
+    uint pos = pc.p3 + t;
+
+    float c = aux_f[pc.p1 + pos * 128u + i];
+    float s = aux_f[pc.p1 + pos * 128u + 64u + i];
+
+    uint tok_base = pc.p0 + t * 6144u;
+    uint qb = tok_base + head * 128u;
+    float q0 = y_f[qb + i];
+    float q1 = y_f[qb + i + 64u];
+    y_f[qb + i]       = q0 * c - q1 * s;
+    y_f[qb + i + 64u] = q1 * c + q0 * s;
+
+    uint kb = tok_base + 2048u + head * 128u;
+    float k0 = y_f[kb + i];
+    float k1 = y_f[kb + i + 64u];
+    sh_f[i]       = k0 * c - k1 * s;
+    sh_f[i + 64u] = k1 * c + k0 * s;
+
+    uint vb = tok_base + 4096u + head * 128u;
+    sh_f[128u + i]       = y_f[vb + i];
+    sh_f[128u + i + 64u] = y_f[vb + i + 64u];
+    barrier();
+
+    uint slot = (pc.p2 * 16u + head) * pc.p4 + pos;
+
+    if (pc.p5 == 0u) {
+        sh_f[256u + i] = max(abs(sh_f[i]), abs(sh_f[i + 64u]));
+        barrier();
+        for (uint st = 32u; st > 0u; st >>= 1u) {
+            if (i < st) sh_f[256u + i] = max(sh_f[256u + i], sh_f[256u + i + st]);
+            barrier();
+        }
+        float ks = sh_f[256u];
+        float inv_ks = (ks > 1e-12) ? (1.0 / ks) : 0.0;
+        uint kdst = slot * 33u;
+        if (i == 0u) k_u32[kdst] = floatBitsToUint(ks);
+        if (i < 32u) {
+            vec4 kv = vec4(sh_f[4u * i], sh_f[4u * i + 1u], sh_f[4u * i + 2u], sh_f[4u * i + 3u]) * inv_ks;
+            k_u32[kdst + 1u + i] = packSnorm4x8(kv);
+        }
+    } else {
+        uint kdst = slot * 20u;
+        if (i < 4u) {
+            uint b = i;
+            float mn = sh_f[b * 32u];
+            float mx = mn;
+            for (uint j = 1u; j < 32u; ++j) {
+                float x = sh_f[b * 32u + j];
+                mn = min(mn, x);
+                mx = max(mx, x);
+            }
+            float d = (mx - mn) / 15.0;
+            uint dm_pk = packHalf2x16(vec2(d, mn));
+            vec2 dm = unpackHalf2x16(dm_pk);
+            k_u32[kdst + b * 5u] = dm_pk;
+            sh_f[256u + b * 2u] = dm.x;
+            sh_f[256u + b * 2u + 1u] = dm.y;
+        }
+        barrier();
+        if (i < 16u) {
+            uint b = i >> 2;
+            uint wi = i & 3u;
+            float d = sh_f[256u + b * 2u];
+            float m = sh_f[256u + b * 2u + 1u];
+            float inv_d = (d > 1e-12) ? (1.0 / d) : 0.0;
+            uint off = b * 32u + wi * 8u;
+            uint pk = 0u;
+            for (uint j = 0u; j < 8u; ++j) {
+                uint q = uint(clamp(round((sh_f[off + j] - m) * inv_d), 0.0, 15.0));
+                pk |= (q << (j * 4u));
+            }
+            k_u32[kdst + b * 5u + 1u + wi] = pk;
+        }
+    }
+
+    uint vdst = slot * 20u;
+    if (i < 4u) {
+        uint b = i;
+        float mn = sh_f[128u + b * 32u];
+        float mx = mn;
+        for (uint j = 1u; j < 32u; ++j) {
+            float x = sh_f[128u + b * 32u + j];
+            mn = min(mn, x);
+            mx = max(mx, x);
+        }
+        float d = (mx - mn) / 15.0;
+        uint dm_pk = packHalf2x16(vec2(d, mn));
+        vec2 dm = unpackHalf2x16(dm_pk);
+        v_u32[vdst + b * 5u] = dm_pk;
+        sh_f[272u + b * 2u] = dm.x;
+        sh_f[272u + b * 2u + 1u] = dm.y;
+    }
+    barrier();
+    if (i < 16u) {
+        uint b = i >> 2;
+        uint wi = i & 3u;
+        float d = sh_f[272u + b * 2u];
+        float m = sh_f[272u + b * 2u + 1u];
+        float inv_d = (d > 1e-12) ? (1.0 / d) : 0.0;
+        uint off = 128u + b * 32u + wi * 8u;
+        uint pk = 0u;
+        for (uint j = 0u; j < 8u; ++j) {
+            uint q = uint(clamp(round((sh_f[off + j] - m) * inv_d), 0.0, 15.0));
+            pk |= (q << (j * 4u));
+        }
+        v_u32[vdst + b * 5u + 1u + wi] = pk;
+    }
+}
+
+vec4 load_q4_1_vec4_v(uint base_u32, uint lane) {
+    uint b = lane >> 3;
+    uint wi = (lane >> 1) & 3u;
+    uint hi = lane & 1u;
+    vec2 dm = unpackHalf2x16(v_u32[base_u32 + b * 5u]);
+    uint qw = v_u32[base_u32 + b * 5u + 1u + wi];
+    uint n4 = (hi == 0u) ? (qw & 0xFFFFu) : (qw >> 16u);
+    return vec4(
+        float(n4 & 15u),
+        float((n4 >> 4) & 15u),
+        float((n4 >> 8) & 15u),
+        float((n4 >> 12) & 15u)
+    ) * dm.x + dm.y;
+}
+
+vec4 load_q4_1_vec4_k(uint base_u32, uint lane) {
+    uint b = lane >> 3;
+    uint wi = (lane >> 1) & 3u;
+    uint hi = lane & 1u;
+    vec2 dm = unpackHalf2x16(k_u32[base_u32 + b * 5u]);
+    uint qw = k_u32[base_u32 + b * 5u + 1u + wi];
+    uint n4 = (hi == 0u) ? (qw & 0xFFFFu) : (qw >> 16u);
+    return vec4(
+        float(n4 & 15u),
+        float((n4 >> 4) & 15u),
+        float((n4 >> 8) & 15u),
+        float((n4 >> 12) & 15u)
+    ) * dm.x + dm.y;
+}
+
+// ============================================================================
+// OP 5: Split-K FlashDecoding (local_size = 32x4, Grid = (16, n_splits, 1))
+//   p0 = qkv_off, p1 = out_off (or partial_off when n_splits > 1), p2 = kv_layer,
+//   p3 = kv_len, p4 = max_ctx, p5 = k_mode, p6 = n_splits (1 or 8), f0 = inv_sqrt_d
+// ============================================================================
+void op_attn_decode() {
+    uint lane = gl_LocalInvocationID.x;
+    uint wid  = gl_LocalInvocationID.y;
+    uint head = gl_WorkGroupID.x;
+    uint sid  = gl_WorkGroupID.y;
+    uint n_splits = pc.p6;
+
+    uint qb = pc.p0 + head * 128u + lane * 4u;
+    vec4 qv = vec4(y_f[qb], y_f[qb + 1u], y_f[qb + 2u], y_f[qb + 3u]) * pc.f0;
+
+    uint head_slot_base = (pc.p2 * 16u + head) * pc.p4;
+    uint s_start = (pc.p3 * sid) / n_splits;
+    uint s_end   = (pc.p3 * (sid + 1u)) / n_splits;
+
+    float m_max = -1e30;
+    float l_sum = 0.0;
+    vec4 acc = vec4(0.0);
+
+    for (uint s = s_start + wid; s < s_end; s += 4u) {
+        uint slot = head_slot_base + s;
+        float score;
+        if (pc.p5 == 0u) {
+            uint kbase = slot * 33u;
+            float ks = uintBitsToFloat(k_u32[kbase]);
+            vec4 kv = unpackSnorm4x8(k_u32[kbase + 1u + lane]);
+            score = subgroupAdd(dot(qv, kv)) * ks;
+        } else {
+            uint kbase = slot * 20u;
+            vec4 kv = load_q4_1_vec4_k(kbase, lane);
+            score = subgroupAdd(dot(qv, kv));
+        }
+        float new_max = max(m_max, score);
+        float alpha = (l_sum > 0.0) ? exp(m_max - new_max) : 0.0;
+        float p = exp(score - new_max);
+        l_sum = l_sum * alpha + p;
+        m_max = new_max;
+
+        vec4 vv = load_q4_1_vec4_v(slot * 20u, lane);
+        acc = acc * alpha + vv * p;
+    }
+
+    if (lane == 0u) {
+        sh_f[wid] = m_max;
+        sh_f[4u + wid] = l_sum;
+    }
+    uint aoff = 16u + wid * 128u + lane * 4u;
+    sh_f[aoff]      = acc.x;
+    sh_f[aoff + 1u] = acc.y;
+    sh_f[aoff + 2u] = acc.z;
+    sh_f[aoff + 3u] = acc.w;
+    barrier();
+
+    if (wid == 0u) {
+        float M = max(max(sh_f[0], sh_f[1]), max(sh_f[2], sh_f[3]));
+        float e0 = (sh_f[4] > 0.0) ? exp(sh_f[0] - M) : 0.0;
+        float e1 = (sh_f[5] > 0.0) ? exp(sh_f[1] - M) : 0.0;
+        float e2 = (sh_f[6] > 0.0) ? exp(sh_f[2] - M) : 0.0;
+        float e3 = (sh_f[7] > 0.0) ? exp(sh_f[3] - M) : 0.0;
+        float L = sh_f[4] * e0 + sh_f[5] * e1 + sh_f[6] * e2 + sh_f[7] * e3;
+
+        uint c0 = 16u + lane * 4u;
+        if (n_splits == 1u) {
+            float inv_L = (L > 0.0) ? (1.0 / L) : 0.0;
+            uint ob = pc.p1 + head * 128u + lane * 4u;
+            for (uint c = 0u; c < 4u; ++c) {
+                y_f[ob + c] = (sh_f[c0 + c] * e0 + sh_f[c0 + 128u + c] * e1 +
+                               sh_f[c0 + 256u + c] * e2 + sh_f[c0 + 384u + c] * e3) * inv_L;
+            }
+        } else {
+            uint pb = pc.p1 + (head * n_splits + sid) * 130u;
+            if (lane == 0u) {
+                y_f[pb]      = M;
+                y_f[pb + 1u] = L;
+            }
+            uint ob = pb + 2u + lane * 4u;
+            for (uint c = 0u; c < 4u; ++c) {
+                y_f[ob + c] = sh_f[c0 + c] * e0 + sh_f[c0 + 128u + c] * e1 +
+                              sh_f[c0 + 256u + c] * e2 + sh_f[c0 + 384u + c] * e3;
+            }
+        }
+    }
+}
+
+// ============================================================================
+// OP 6: 4-Token/Warp Causal FlashAttention Prefill (local_size = 32x4, Grid = (16, ceil(B/16), 1))
+//   Each warp reads K[s] and V[s] ONCE and updates 4 causal query tokens simultaneously (4x KV reuse!)
+// ============================================================================
+void op_attn_prefill() {
+    uint lane = gl_LocalInvocationID.x;
+    uint head = gl_WorkGroupID.x;
+    uint t0   = (gl_WorkGroupID.y * 4u + gl_LocalInvocationID.y) * 4u;
+    if (t0 >= pc.p6) return;
+    uint bt = min(4u, pc.p6 - t0);
+
+    uint qb0 = pc.p0 + t0 * 6144u + head * 128u + lane * 4u;
+    vec4 qv0 = vec4(y_f[qb0], y_f[qb0 + 1u], y_f[qb0 + 2u], y_f[qb0 + 3u]) * pc.f0;
+    vec4 qv1 = vec4(0.0), qv2 = vec4(0.0), qv3 = vec4(0.0);
+    if (bt > 1u) { uint q = qb0 + 6144u;  qv1 = vec4(y_f[q], y_f[q + 1u], y_f[q + 2u], y_f[q + 3u]) * pc.f0; }
+    if (bt > 2u) { uint q = qb0 + 12288u; qv2 = vec4(y_f[q], y_f[q + 1u], y_f[q + 2u], y_f[q + 3u]) * pc.f0; }
+    if (bt > 3u) { uint q = qb0 + 18432u; qv3 = vec4(y_f[q], y_f[q + 1u], y_f[q + 2u], y_f[q + 3u]) * pc.f0; }
+
+    uint head_slot_base = (pc.p2 * 16u + head) * pc.p4;
+    uint lim0 = pc.p3 + t0 + 1u;
+    uint kv_max = pc.p3 + t0 + bt;
+
+    float m0 = -1e30, l0 = 0.0; vec4 acc0 = vec4(0.0);
+    float m1 = -1e30, l1 = 0.0; vec4 acc1 = vec4(0.0);
+    float m2 = -1e30, l2 = 0.0; vec4 acc2 = vec4(0.0);
+    float m3 = -1e30, l3 = 0.0; vec4 acc3 = vec4(0.0);
+
+    for (uint s = 0u; s < kv_max; ++s) {
+        uint slot = head_slot_base + s;
+        float ks = 1.0;
+        vec4 kv;
+        if (pc.p5 == 0u) {
+            uint kbase = slot * 33u;
+            ks = uintBitsToFloat(k_u32[kbase]);
+            kv = unpackSnorm4x8(k_u32[kbase + 1u + lane]);
+        } else {
+            kv = load_q4_1_vec4_k(slot * 20u, lane);
+        }
+        vec4 vv = load_q4_1_vec4_v(slot * 20u, lane);
+
+        if (s < lim0) {
+            float sc = subgroupAdd(dot(qv0, kv)) * ks;
+            float nm = max(m0, sc);
+            float al = (l0 > 0.0) ? exp(m0 - nm) : 0.0;
+            float p = exp(sc - nm);
+            l0 = l0 * al + p; m0 = nm; acc0 = acc0 * al + vv * p;
+        }
+        if (bt > 1u && s <= lim0) {
+            float sc = subgroupAdd(dot(qv1, kv)) * ks;
+            float nm = max(m1, sc);
+            float al = (l1 > 0.0) ? exp(m1 - nm) : 0.0;
+            float p = exp(sc - nm);
+            l1 = l1 * al + p; m1 = nm; acc1 = acc1 * al + vv * p;
+        }
+        if (bt > 2u && s <= lim0 + 1u) {
+            float sc = subgroupAdd(dot(qv2, kv)) * ks;
+            float nm = max(m2, sc);
+            float al = (l2 > 0.0) ? exp(m2 - nm) : 0.0;
+            float p = exp(sc - nm);
+            l2 = l2 * al + p; m2 = nm; acc2 = acc2 * al + vv * p;
+        }
+        if (bt > 3u && s <= lim0 + 2u) {
+            float sc = subgroupAdd(dot(qv3, kv)) * ks;
+            float nm = max(m3, sc);
+            float al = (l3 > 0.0) ? exp(m3 - nm) : 0.0;
+            float p = exp(sc - nm);
+            l3 = l3 * al + p; m3 = nm; acc3 = acc3 * al + vv * p;
+        }
+    }
+
+    uint ob0 = pc.p1 + t0 * 2048u + head * 128u + lane * 4u;
+    vec4 r0 = acc0 * ((l0 > 0.0) ? (1.0 / l0) : 0.0);
+    y_f[ob0] = r0.x; y_f[ob0 + 1u] = r0.y; y_f[ob0 + 2u] = r0.z; y_f[ob0 + 3u] = r0.w;
+    if (bt > 1u) {
+        uint ob = ob0 + 2048u; vec4 r = acc1 * ((l1 > 0.0) ? (1.0 / l1) : 0.0);
+        y_f[ob] = r.x; y_f[ob + 1u] = r.y; y_f[ob + 2u] = r.z; y_f[ob + 3u] = r.w;
+    }
+    if (bt > 2u) {
+        uint ob = ob0 + 4096u; vec4 r = acc2 * ((l2 > 0.0) ? (1.0 / l2) : 0.0);
+        y_f[ob] = r.x; y_f[ob + 1u] = r.y; y_f[ob + 2u] = r.z; y_f[ob + 3u] = r.w;
+    }
+    if (bt > 3u) {
+        uint ob = ob0 + 6144u; vec4 r = acc3 * ((l3 > 0.0) ? (1.0 / l3) : 0.0);
+        y_f[ob] = r.x; y_f[ob + 1u] = r.y; y_f[ob + 2u] = r.z; y_f[ob + 3u] = r.w;
+    }
+}
+
+// ============================================================================
+// OP 7: Early-Exit KV Carry-Over Copy (local_size = 64x1, Grid = (48*16, 1, 1))
+// ============================================================================
+void op_kv_copy_ut() {
+    uint tid = gl_LocalInvocationID.x;
+    uint lh  = gl_WorkGroupID.x;
+    uint l   = lh >> 4;
+    uint h   = lh & 15u;
+
+    uint src_slot = ((pc.p0 * 48u + l) * 16u + h) * pc.p3 + pc.p2;
+    uint k_val = (tid < pc.p4) ? k_u32[src_slot * pc.p4 + tid] : 0u;
+    uint v_val = (tid < pc.p5) ? v_u32[src_slot * pc.p5 + tid] : 0u;
+
+    for (uint dut = pc.p0 + 1u; dut < pc.p1; ++dut) {
+        uint dst_slot = ((dut * 48u + l) * 16u + h) * pc.p3 + pc.p2;
+        if (tid < pc.p4) k_u32[dst_slot * pc.p4 + tid] = k_val;
+        if (tid < pc.p5) v_u32[dst_slot * pc.p5 + tid] = v_val;
+    }
+}
+
+// ============================================================================
+// OP 8: Split-K FlashDecoding Reduce (local_size = 32x1, Grid = (16, 1, 1))
+//   p0 = partial_off, p1 = out_off, p2 = n_splits
+// ============================================================================
+void op_attn_reduce() {
+    uint lane = gl_LocalInvocationID.x;
+    uint head = gl_WorkGroupID.x;
+    uint n_splits = pc.p2;
+
+    float M = -1e30;
+    for (uint s = 0u; s < n_splits; ++s) {
+        uint pb = pc.p0 + (head * n_splits + s) * 130u;
+        if (y_f[pb + 1u] > 0.0) M = max(M, y_f[pb]);
+    }
+
+    float L = 0.0;
+    vec4 acc = vec4(0.0);
+    for (uint s = 0u; s < n_splits; ++s) {
+        uint pb = pc.p0 + (head * n_splits + s) * 130u;
+        float ls = y_f[pb + 1u];
+        if (ls > 0.0) {
+            float e = exp(y_f[pb] - M);
+            L += ls * e;
+            uint ab = pb + 2u + lane * 4u;
+            acc += vec4(y_f[ab], y_f[ab + 1u], y_f[ab + 2u], y_f[ab + 3u]) * e;
+        }
+    }
+
+    float inv_L = (L > 0.0) ? (1.0 / L) : 0.0;
+    vec4 res = acc * inv_L;
+    uint ob = pc.p1 + head * 128u + lane * 4u;
+    y_f[ob]      = res.x;
+    y_f[ob + 1u] = res.y;
+    y_f[ob + 2u] = res.z;
+    y_f[ob + 3u] = res.w;
+}
+
+// ============================================================================
+// OP 9: Fused Gate+Up Q4_1 GEMV + SwiGLU (local_size = 32x4, 2 output rows/warp = 8/WG)
+//   Eliminates 192 SwiGLU dispatches + 192 barriers per decode token!
+//   p0 = gate_w_u32, p1 = up_w_u32, p2 = x_off (mult 4), p3 = out_off, p4 = I, p5 = K
+// ============================================================================
+void op_gemv_swiglu_q4_1() {
+    uint lane = gl_LocalInvocationID.x;
+    uint row0 = (gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y) * 2u;
+    if (row0 >= pc.p4) return;
+    bool has1 = (row0 + 1u) < pc.p4;
+
+    uint nb = pc.p5 >> 5;
+    uint rs = nb * 5u;
+    uint g0 = pc.p0 + row0 * rs;
+    uint g1 = g0 + rs;
+    uint u0 = pc.p1 + row0 * rs;
+    uint u1 = u0 + rs;
+
+    uint wi = lane & 3u;
+    uint b0 = lane >> 2;
+    uint x4_off = (pc.p2 >> 2) + (wi << 1);
+
+    float ag0 = 0.0, ag1 = 0.0, au0 = 0.0, au1 = 0.0;
+    for (uint b = b0; b < nb; b += 8u) {
+        uint xb = x4_off + (b << 3);
+        vec4 xv0 = x4[xb];
+        vec4 xv1 = x4[xb + 1u];
+        float s8 = (xv0.x + xv0.y) + (xv0.z + xv0.w) + (xv1.x + xv1.y) + (xv1.z + xv1.w);
+        uint bo = b * 5u;
+
+        uint bg0 = g0 + bo;
+        ag0 += dot_q4_1_8(unpackHalf2x16(w_u32[bg0]), w_u32[bg0 + 1u + wi], xv0, xv1, s8);
+        uint bu0 = u0 + bo;
+        au0 += dot_q4_1_8(unpackHalf2x16(w_u32[bu0]), w_u32[bu0 + 1u + wi], xv0, xv1, s8);
+        if (has1) {
+            uint bg1 = g1 + bo;
+            ag1 += dot_q4_1_8(unpackHalf2x16(w_u32[bg1]), w_u32[bg1 + 1u + wi], xv0, xv1, s8);
+            uint bu1 = u1 + bo;
+            au1 += dot_q4_1_8(unpackHalf2x16(w_u32[bu1]), w_u32[bu1 + 1u + wi], xv0, xv1, s8);
+        }
+    }
+
+    float vg0 = subgroupAdd(ag0);
+    float vu0 = subgroupAdd(au0);
+    float vg1 = has1 ? subgroupAdd(ag1) : 0.0;
+    float vu1 = has1 ? subgroupAdd(au1) : 0.0;
+    if (lane == 0u) {
+        y_f[pc.p3 + row0] = (vg0 / (1.0 + exp(-vg0))) * vu0;
+        if (has1) y_f[pc.p3 + row0 + 1u] = (vg1 / (1.0 + exp(-vg1))) * vu1;
+    }
+}
+
+void main() {
+    if (KERNEL_OP == 0u)      op_gemv_q4_1();
+    else if (KERNEL_OP == 1u) op_gemm_q4_1();
+    else if (KERNEL_OP == 2u) op_rmsnorm();
+    else if (KERNEL_OP == 3u) op_swiglu();
+    else if (KERNEL_OP == 4u) op_rope_kv_store();
+    else if (KERNEL_OP == 5u) op_attn_decode();
+    else if (KERNEL_OP == 6u) op_attn_prefill();
+    else if (KERNEL_OP == 7u) op_kv_copy_ut();
+    else if (KERNEL_OP == 8u) op_attn_reduce();
+    else                      op_gemv_swiglu_q4_1();
+}

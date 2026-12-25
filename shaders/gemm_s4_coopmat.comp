@@ -1,0 +1,149 @@
+#version 450
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_NV_cooperative_matrix : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+
+// OROCHI Pure Vulkan 1.2 — High-Occupancy 8-Warp Hardware Tensor Core BM=128 x BN=64 x BK=32 4-bit S4 GEMM (0% CUDA!)
+// Uses VK_NV_cooperative_matrix FP16xFP16 -> FP32 16x16x16 Tensor Cores (2x X reuse vs BM=64, 100% coalesced 128B InX!)
+// Overlapped W dequant (threads 0..127: 1 row/thread) || X FP16 cast (threads 128..255: 16 tokens x 8 vec4, 4 passes!)
+// Dispatch: ((M + 127) / 128, (B + 63) / 64, 1)
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) readonly buffer SlabU4  { uvec4 w_u4[]; };
+layout(std430, binding = 1) readonly buffer SlabS16 { uint  w_s16[]; };
+layout(std430, binding = 2) readonly buffer InX     { vec4  x_v4[];  };
+layout(std430, binding = 3) writeonly buffer OutY   { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint q_off_u4;   // byte_offset_qs / 16
+    uint s_off_f32;  // byte_offset_scales / 4
+    uint x_str_v4;   // per-token input stride in vec4 (float_stride / 4)
+    uint y_str_f32;  // per-token output stride in floats
+    uint M;
+    uint K;          // multiple of 32
+    uint B;          // total tokens
+    float scale_out;
+} pc;
+
+// 23.5 KB total SMEM: padded stride 40 FP16 (80 bytes) -> zero bank conflicts on coopMatLoadNV!
+shared float16_t sW[128 * 40];
+shared float16_t sX[64 * 40];
+shared float     sC[8 * 256];
+
+void unpack8_f16(uint base, uint w, float sc) {
+    const uint MAGIC = 0x64006400u;
+    const vec2 BIAS  = vec2(1032.0);
+    vec2 a = (unpackHalf2x16(( w         & 0x000F000Fu) | MAGIC) - BIAS) * sc;
+    vec2 b = (unpackHalf2x16(((w >>  4u) & 0x000F000Fu) | MAGIC) - BIAS) * sc;
+    vec2 c = (unpackHalf2x16(((w >>  8u) & 0x000F000Fu) | MAGIC) - BIAS) * sc;
+    vec2 d = (unpackHalf2x16(((w >> 12u) & 0x000F000Fu) | MAGIC) - BIAS) * sc;
+    sW[base + 0u] = float16_t(a.x); sW[base + 1u] = float16_t(a.y);
+    sW[base + 2u] = float16_t(b.x); sW[base + 3u] = float16_t(b.y);
+    sW[base + 4u] = float16_t(c.x); sW[base + 5u] = float16_t(c.y);
+    sW[base + 6u] = float16_t(d.x); sW[base + 7u] = float16_t(d.y);
+}
+
+void main() {
+    uint tid  = gl_LocalInvocationID.x; // 0..255
+    uint sg   = tid >> 5u;              // 0..7 (8 warps arranged 4x2)
+    uint lane = tid & 31u;              // 0..31
+
+    uint m0 = gl_WorkGroupID.x * 128u;
+    uint b0 = gl_WorkGroupID.y * 64u;
+    if (m0 >= pc.M || b0 >= pc.B) return;
+
+    uint num_groups = pc.K >> 5u;
+    uint num_sw     = ((pc.K >> 7u) + 1u) >> 1u;
+
+    bool is_w  = (tid < 128u);
+    uint w_r   = tid;
+    uint w_row = m0 + w_r;
+    bool w_ok  = is_w && (w_row < pc.M);
+    uint w_qb  = pc.q_off_u4  + w_row * num_groups;
+    uint w_sb  = pc.s_off_f32 + w_row * num_sw;
+
+    uint x_tid = tid - 128u;       // 0..127
+    uint x_v   = x_tid & 7u;       // 0..7 (8 contiguous vec4 = 128B coalesced cache line per token!)
+    uint x_t0  = x_tid >> 3u;      // 0..15 (16 tokens in parallel -> only 4 passes for 64 tokens!)
+    uint x_k0  = x_v << 2u;        // 0, 4, 8, ..., 28
+
+    uint sg_m = (sg >> 1u) * 32u;  // 0, 32, 64, 96 (rows of W)
+    uint sg_n = (sg &  1u) * 32u;  // 0 or 32 (tokens of X)
+
+    fcoopmatNV<32, gl_ScopeSubgroup, 16, 16> c00 = fcoopmatNV<32, gl_ScopeSubgroup, 16, 16>(0.0);
+    fcoopmatNV<32, gl_ScopeSubgroup, 16, 16> c01 = fcoopmatNV<32, gl_ScopeSubgroup, 16, 16>(0.0);
+    fcoopmatNV<32, gl_ScopeSubgroup, 16, 16> c10 = fcoopmatNV<32, gl_ScopeSubgroup, 16, 16>(0.0);
+    fcoopmatNV<32, gl_ScopeSubgroup, 16, 16> c11 = fcoopmatNV<32, gl_ScopeSubgroup, 16, 16>(0.0);
+
+    for (uint g = 0u; g < num_groups; ++g) {
+        if (is_w) {
+            uint wb = w_r * 40u;
+            if (w_ok) {
+                uvec4 q = w_u4[w_qb + g];
+                uint s_idx = g >> 2u;
+                vec2 sp = unpackHalf2x16(w_s16[w_sb + (s_idx >> 1u)]);
+                float sc = ((s_idx & 1u) != 0u) ? sp.y : sp.x;
+                unpack8_f16(wb +  0u, q.x, sc);
+                unpack8_f16(wb +  8u, q.y, sc);
+                unpack8_f16(wb + 16u, q.z, sc);
+                unpack8_f16(wb + 24u, q.w, sc);
+            } else {
+                for (uint j = 0u; j < 32u; ++j) sW[wb + j] = float16_t(0.0);
+            }
+        } else {
+            uint g8 = (g << 3u) + x_v;
+            for (uint pass = 0u; pass < 64u; pass += 16u) {
+                uint lt  = pass + x_t0;
+                uint tok = b0 + lt;
+                uint o   = lt * 40u + x_k0;
+                if (tok < pc.B) {
+                    vec4 v = clamp(x_v4[tok * pc.x_str_v4 + g8], vec4(-65500.0), vec4(65500.0));
+                    sX[o + 0u] = float16_t(v.x);
+                    sX[o + 1u] = float16_t(v.y);
+                    sX[o + 2u] = float16_t(v.z);
+                    sX[o + 3u] = float16_t(v.w);
+                } else {
+                    sX[o + 0u] = float16_t(0.0);
+                    sX[o + 1u] = float16_t(0.0);
+                    sX[o + 2u] = float16_t(0.0);
+                    sX[o + 3u] = float16_t(0.0);
+                }
+            }
+        }
+
+        barrier();
+
+        // Two 16x16x16 Hardware Tensor Core MMA waves per BK=32 tile
+        for (uint k0 = 0u; k0 < 32u; k0 += 16u) {
+            fcoopmatNV<16, gl_ScopeSubgroup, 16, 16> a0, a1, mb0, mb1;
+            coopMatLoadNV(a0,  sX, (sg_n +  0u) * 40u + k0, 40u, false);
+            coopMatLoadNV(a1,  sX, (sg_n + 16u) * 40u + k0, 40u, false);
+            coopMatLoadNV(mb0, sW, (sg_m +  0u) * 40u + k0, 40u, true);
+            coopMatLoadNV(mb1, sW, (sg_m + 16u) * 40u + k0, 40u, true);
+            c00 = coopMatMulAddNV(a0, mb0, c00);
+            c01 = coopMatMulAddNV(a0, mb1, c01);
+            c10 = coopMatMulAddNV(a1, mb0, c10);
+            c11 = coopMatMulAddNV(a1, mb1, c11);
+        }
+
+        barrier();
+    }
+
+    uint sc_base = sg * 256u;
+    #define STORE_TILE(MAT, TN, TM) \
+        coopMatStoreNV(MAT, sC, sc_base, 16u, false); \
+        barrier(); \
+        for (uint e = lane; e < 256u; e += 32u) { \
+            uint gt = b0 + sg_n + (TN) + (e >> 4u); \
+            uint gm = m0 + sg_m + (TM) + (e & 15u); \
+            if (gt < pc.B && gm < pc.M) { \
+                y_out[gt * pc.y_str_f32 + gm] = sC[sc_base + e] * pc.scale_out; \
+            } \
+        } \
+        barrier();
+
+    STORE_TILE(c00,  0u,  0u)
+    STORE_TILE(c01,  0u, 16u)
+    STORE_TILE(c10, 16u,  0u)
+    STORE_TILE(c11, 16u, 16u)
+}

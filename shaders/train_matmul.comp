@@ -1,0 +1,89 @@
+#version 450
+// train_matmul.comp — Pure Vulkan 1.2 Tiled FP32/BF16 GEMM for Live Side-Brain Forward & Backward
+// Modes:
+//   0: C[M, N] = A[M, K] * B[N, K]^T   (FP32 linear forward: Y = X * W^T)
+//   1: C[M, N] = A[M, K] * B[K, N]     (FP32 linear backward dX = dY * W)
+//   2: C[M, N] = A[K, M]^T * B[K, N]   (FP32 linear backward dW = dY^T * X)
+//   3: C[M, N] = A[M, K] * B_bf16[N, K]^T (LM head forward with packed BF16 weights)
+//   4: C[M, N] = A[M, K] * B_bf16[K, N]   (LM head backward dH = dZ * W_lm_bf16)
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer BufA  { float A[]; };
+layout(set = 0, binding = 1) readonly buffer BufB  { uint  B[]; };
+layout(set = 0, binding = 2) buffer BufC           { float C[]; };
+
+layout(push_constant) uniform PC {
+    uint M;
+    uint N;
+    uint K;
+    uint mode;
+    uint a_off;   // float element offset into A
+    uint b_off;   // float element offset (modes 0..2) or bf16 element offset (modes 3..4) into B
+    uint c_off;   // float element offset into C
+    uint add_c;   // 0 = overwrite, 1 = accumulate into C
+    float alpha;
+};
+
+shared float sA[16][16];
+shared float sB[16][16];
+
+float load_b_f32(uint idx) {
+    return uintBitsToFloat(B[b_off + idx]);
+}
+
+float load_b_bf16(uint elem_idx) {
+    uint word = B[(b_off + elem_idx) >> 1u];
+    uint half_bits = ((b_off + elem_idx) & 1u) != 0u ? (word >> 16u) : (word & 0xFFFFu);
+    return uintBitsToFloat(half_bits << 16u);
+}
+
+void main() {
+    uint row = gl_WorkGroupID.y * 16u + gl_LocalInvocationID.y;
+    uint col = gl_WorkGroupID.x * 16u + gl_LocalInvocationID.x;
+    uint ly = gl_LocalInvocationID.y;
+    uint lx = gl_LocalInvocationID.x;
+
+    float acc = 0.0;
+    uint n_tiles = (K + 15u) >> 4u;
+
+    for (uint t = 0u; t < n_tiles; ++t) {
+        uint k_a = t * 16u + lx;
+        uint k_b = t * 16u + ly;
+
+        float va = 0.0;
+        if (mode == 2u) {
+            if (k_a < K && row < M) va = A[a_off + k_a * M + row];
+        } else {
+            if (row < M && k_a < K) va = A[a_off + row * K + k_a];
+        }
+        sA[ly][lx] = va;
+
+        float vb = 0.0;
+        if (mode == 0u) {
+            if (col < N && k_b < K) vb = load_b_f32(col * K + k_b);
+        } else if (mode == 1u || mode == 2u) {
+            if (k_b < K && col < N) vb = load_b_f32(k_b * N + col);
+        } else if (mode == 3u) {
+            if (col < N && k_b < K) vb = load_b_bf16(col * K + k_b);
+        } else {
+            if (k_b < K && col < N) vb = load_b_bf16(k_b * N + col);
+        }
+        sB[ly][lx] = vb;
+
+        barrier();
+
+        for (uint i = 0u; i < 16u; ++i) {
+            acc = fma(sA[ly][i], sB[i][lx], acc);
+        }
+
+        barrier();
+    }
+
+    if (row < M && col < N) {
+        uint idx = c_off + row * N + col;
+        float val = acc * alpha;
+        if (add_c != 0u) C[idx] += val;
+        else C[idx] = val;
+    }
+}

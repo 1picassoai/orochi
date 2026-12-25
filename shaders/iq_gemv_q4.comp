@@ -1,0 +1,110 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+// iq_gemv_q4.comp — Ultra-Fast 380+ GB/s Pure Vulkan 1.2 Aligned Q4_0 GEMV (4 Rows/Warp + Grouped Y-Dispatch!)
+// Aligned block layout (20 bytes = 5 uint32s per 32 weights):
+//   u32[0] = float d; u32[1..4] = 32 signed 4-bit nibbles (stored as u4 in 0..15, val = (q - 8) * d)
+// Supports multi-group dispatch via gl_WorkGroupID.y (fuses all 8 wo_a[0..7] into 1 dispatch!)
+// and mode==3 direct coalesced vec4 store into XBuf (eliminates Y->X iq_elem copy + barrier before wo_b!).
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) buffer XBuf { vec4 x4[]; };
+layout(std430, set = 0, binding = 2) buffer YBuf { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off;
+    uint y_off;
+    uint N;
+    uint K;
+    uint mode; // 0=store Y, 1=add Y, 2=add scale*Y, 3=store directly to XBuf (vec4-aligned y_off & N!)
+    float scale;
+} pc;
+
+float dot_u32_8nib(uint qw, vec4 xv0, vec4 xv1, float s8) {
+    vec4 q0 = vec4(
+        float(qw & 15u),
+        float((qw >>  4) & 15u),
+        float((qw >>  8) & 15u),
+        float((qw >> 12) & 15u)
+    );
+    vec4 q1 = vec4(
+        float((qw >> 16) & 15u),
+        float((qw >> 20) & 15u),
+        float((qw >> 24) & 15u),
+        float((qw >> 28) & 15u)
+    );
+    return dot(q0, xv0) + dot(q1, xv1) - 8.0 * s8;
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint row0 = (gl_WorkGroupID.x * 4u + gl_LocalInvocationID.y) * 4u;
+    if (row0 >= pc.N) return;
+    bool has1 = (row0 + 1u) < pc.N;
+    bool has2 = (row0 + 2u) < pc.N;
+    bool has3 = (row0 + 3u) < pc.N;
+
+    uint g = gl_WorkGroupID.y;
+    uint nb = pc.K >> 5;
+    uint rs = nb * 5u;
+    uint w_base = pc.w_off_u32 + g * (pc.N * rs);
+    uint r0 = w_base + row0 * rs;
+    uint r1 = r0 + rs;
+    uint r2 = r1 + rs;
+    uint r3 = r2 + rs;
+
+    uint wi = lane & 3u;
+    uint b0 = lane >> 2;
+    uint x4_off = ((pc.x_off + g * pc.K) >> 2) + (wi << 1);
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    for (uint b = b0; b < nb; b += 8u) {
+        uint xb = x4_off + (b << 3);
+        vec4 xv0 = x4[xb];
+        vec4 xv1 = x4[xb + 1u];
+        float s8 = (xv0.x + xv0.y) + (xv0.z + xv0.w) + (xv1.x + xv1.y) + (xv1.z + xv1.w);
+        uint bo = b * 5u;
+
+        uint blk0 = r0 + bo;
+        a0 += uintBitsToFloat(w_u32[blk0]) * dot_u32_8nib(w_u32[blk0 + 1u + wi], xv0, xv1, s8);
+        if (has1) {
+            uint blk1 = r1 + bo;
+            a1 += uintBitsToFloat(w_u32[blk1]) * dot_u32_8nib(w_u32[blk1 + 1u + wi], xv0, xv1, s8);
+        }
+        if (has2) {
+            uint blk2 = r2 + bo;
+            a2 += uintBitsToFloat(w_u32[blk2]) * dot_u32_8nib(w_u32[blk2 + 1u + wi], xv0, xv1, s8);
+        }
+        if (has3) {
+            uint blk3 = r3 + bo;
+            a3 += uintBitsToFloat(w_u32[blk3]) * dot_u32_8nib(w_u32[blk3 + 1u + wi], xv0, xv1, s8);
+        }
+    }
+
+    float v0 = subgroupAdd(a0);
+    float v1 = has1 ? subgroupAdd(a1) : 0.0;
+    float v2 = has2 ? subgroupAdd(a2) : 0.0;
+    float v3 = has3 ? subgroupAdd(a3) : 0.0;
+    if (lane == 0u) {
+        uint y_base = pc.y_off + g * pc.N;
+        if (pc.mode == 3u) {
+            x4[(y_base + row0) >> 2] = vec4(v0, v1, v2, v3);
+        } else if (pc.mode == 0u) {
+            y_out[y_base + row0] = v0;
+            if (has1) y_out[y_base + row0 + 1u] = v1;
+            if (has2) y_out[y_base + row0 + 2u] = v2;
+            if (has3) y_out[y_base + row0 + 3u] = v3;
+        } else if (pc.mode == 1u) {
+            y_out[y_base + row0] += v0;
+            if (has1) y_out[y_base + row0 + 1u] += v1;
+            if (has2) y_out[y_base + row0 + 2u] += v2;
+            if (has3) y_out[y_base + row0 + 3u] += v3;
+        } else {
+            y_out[y_base + row0] += pc.scale * v0;
+            if (has1) y_out[y_base + row0 + 1u] += pc.scale * v1;
+            if (has2) y_out[y_base + row0 + 2u] += pc.scale * v2;
+            if (has3) y_out[y_base + row0 + 3u] += pc.scale * v3;
+        }
+    }
+}

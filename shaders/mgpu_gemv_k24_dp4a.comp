@@ -1,0 +1,277 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+#extension GL_KHR_shader_subgroup_shuffle : enable
+#extension GL_EXT_integer_dot_product : require
+
+// mgpu_gemv_k24_dp4a.comp — Pure Vulkan 1.2 Hardware DP4A GEMV for Q2_K (qt=0) & Q4_K (qt=1)
+// 2 warps x 4 rows/warp = 8 rows/WG (local_size_x = 32 native Wave32 on RDNA3 W7900 & NVIDIA!)
+// Reads pre-quantized Q8_16 activations (6 u32 / 16 floats: [d_x, sum_x, q0, q1, q2, q3]) from XBuf[pc.x_off..].
+// Zero SMEM, zero K-loop barriers, 4x activation reuse, 4x MLP weight streams (2-superblock unrolled for Q2_K),
+// 2 hardware dotPacked4x8EXT (DP4A / v_dot4_i32_i8) ops per superblock per row, Wave32 native + Wave64-safe.
+layout(local_size_x = 32, local_size_y = 2, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint w_u32[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { uint x_u32[]; };
+layout(std430, set = 0, binding = 2) buffer YBuf { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_u32;
+    uint x_off;    // u32 offset to Q8_16 blocks inside XBuf (off_x_q8)
+    uint y_off;
+    uint N;
+    uint K;        // multiple of 256
+    uint mode_qt;  // low 4 bits = mode (0=store, 1=add); bits 4..7 = qt (0=Q2_K, 1=Q4_K)
+    float scale;
+} pc;
+
+float reduce32(float v) {
+    if (gl_SubgroupSize == 32u) return subgroupAdd(v);
+    v += subgroupShuffleXor(v, 16u);
+    v += subgroupShuffleXor(v,  8u);
+    v += subgroupShuffleXor(v,  4u);
+    v += subgroupShuffleXor(v,  2u);
+    v += subgroupShuffleXor(v,  1u);
+    return v;
+}
+
+float q2k_dp4a_dot(uint dm_u, uint sc_u, uint qw, uint sh0, uint sub_sh,
+                   int xq0, int xq1, float dx0, float dx1, float sx0, float sx1) {
+    vec2 dm  = unpackHalf2x16(dm_u);
+    uint scw = sc_u >> sub_sh;
+    uint q0s = qw >> sh0;
+    int  id0 = dotPacked4x8EXT(int( q0s        & 0x03030303u), xq0);
+    int  id1 = dotPacked4x8EXT(int((q0s >> 2u) & 0x03030303u), xq1);
+    float d_term = fma(float(scw & 15u) * dx0, float(id0),
+                       (float(bitfieldExtract(scw, 16, 4)) * dx1) * float(id1));
+    float m_term = fma(float(bitfieldExtract(scw, 4, 4)), sx0,
+                       float(bitfieldExtract(scw, 20, 4)) * sx1);
+    return fma(dm.x, d_term, -dm.y * m_term);
+}
+
+float q4k_dp4a_dot(uint dm_u, uint s0, uint s1, uint s2, uint qlw, bool hi_grp, uint sh,
+                   int xq0, int xq1, float dx0, float dx1, float sx0, float sx1) {
+    vec2 dm = unpackHalf2x16(dm_u);
+    float sc0, m0, sc1, m1;
+    if (!hi_grp) {
+        sc0 = float((s0 >> sh) & 63u);
+        m0  = float((s1 >> sh) & 63u);
+        sc1 = float((s0 >> (sh + 8u)) & 63u);
+        m1  = float((s1 >> (sh + 8u)) & 63u);
+    } else {
+        uint b0 = (s2 >> sh) & 0xFFu;
+        uint b1 = (s2 >> (sh + 8u)) & 0xFFu;
+        sc0 = float((b0 & 15u) | (((s0 >> (sh + 6u)) & 3u) << 4u));
+        m0  = float((b0 >> 4u) | (((s1 >> (sh + 6u)) & 3u) << 4u));
+        sc1 = float((b1 & 15u) | (((s0 >> (sh + 14u)) & 3u) << 4u));
+        m1  = float((b1 >> 4u) | (((s1 >> (sh + 14u)) & 3u) << 4u));
+    }
+    int id0 = dotPacked4x8EXT(int( qlw        & 0x0F0F0F0Fu), xq0);
+    int id1 = dotPacked4x8EXT(int((qlw >> 4u) & 0x0F0F0F0Fu), xq1);
+    float d_term = fma(sc0 * dx0, float(id0), (sc1 * dx1) * float(id1));
+    float m_term = fma(m0, sx0, m1 * sx1);
+    return fma(dm.x, d_term, -dm.y * m_term);
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint row0 = (gl_WorkGroupID.x * 2u + gl_LocalInvocationID.y) * 4u;
+    if (row0 >= pc.N) return;
+
+    bool full4 = (row0 + 3u) < pc.N;
+    bool v1 = (row0 + 1u) < pc.N;
+    bool v2 = (row0 + 2u) < pc.N;
+    bool v3 = (row0 + 3u) < pc.N;
+
+    uint mode = pc.mode_qt & 15u;
+    uint qt   = (pc.mode_qt >> 4u) & 15u;
+    uint nb   = pc.K >> 8u;
+
+    // Shared 32-lane Q8_16 mapping for BOTH Q2_K and Q4_K:
+    //   grp = 0..3 (64-weight group), sub = 0..1 (16-weight sub-block), w4 = 0..3 (4-weight quad)
+    //   sb0 = grp*4 + sub, sb1 = sb0 + 2 -> 16 blocks/superblock * 6 u32/block = 96 u32/superblock
+    uint w       = lane & 7u;
+    uint sub     = w >> 2u;
+    uint w4      = w & 3u;
+    uint grp     = lane >> 3u;
+    bool is_head = (w4 == 0u);
+    uint q8_b    = pc.x_off + (grp * 4u + sub) * 6u;
+
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+
+    if (qt == 0u) {
+        // Q2_K: 256 weights per 84B (21 u32) superblock — 4 rows/warp x 2-superblock unrolled!
+        uint rs = nb * 21u;
+        uint p0 = pc.w_off_u32 + row0 * rs;
+        uint p1 = p0 + rs;
+        uint p2 = p1 + rs;
+        uint p3 = p2 + rs;
+
+        uint j_pair = grp & 1u;
+        uint half_i = grp >> 1u;
+        uint sh0    = j_pair * 4u;
+        uint sub_sh = sub * 8u;
+        uint sc_rel = grp;
+        uint qs_rel = 4u + half_i * 8u + w;
+
+        if (full4) {
+            uint b = 0u;
+            for (; b + 1u < nb; b += 2u) {
+                uint p0n = p0 + 21u, p1n = p1 + 21u, p2n = p2 + 21u, p3n = p3 + 21u;
+
+                // Issue 24 independent VRAM loads upfront (4 rows x 2 superblocks = 672B/warp!)
+                uint dm0a = w_u32[p0  + 20u]; uint sc0a = w_u32[p0  + sc_rel]; uint qw0a = w_u32[p0  + qs_rel];
+                uint dm1a = w_u32[p1  + 20u]; uint sc1a = w_u32[p1  + sc_rel]; uint qw1a = w_u32[p1  + qs_rel];
+                uint dm2a = w_u32[p2  + 20u]; uint sc2a = w_u32[p2  + sc_rel]; uint qw2a = w_u32[p2  + qs_rel];
+                uint dm3a = w_u32[p3  + 20u]; uint sc3a = w_u32[p3  + sc_rel]; uint qw3a = w_u32[p3  + qs_rel];
+
+                uint dm0b = w_u32[p0n + 20u]; uint sc0b = w_u32[p0n + sc_rel]; uint qw0b = w_u32[p0n + qs_rel];
+                uint dm1b = w_u32[p1n + 20u]; uint sc1b = w_u32[p1n + sc_rel]; uint qw1b = w_u32[p1n + qs_rel];
+                uint dm2b = w_u32[p2n + 20u]; uint sc2b = w_u32[p2n + sc_rel]; uint qw2b = w_u32[p2n + qs_rel];
+                uint dm3b = w_u32[p3n + 20u]; uint sc3b = w_u32[p3n + sc_rel]; uint qw3b = w_u32[p3n + qs_rel];
+
+                // Superblock b (L1-resident Q8_16 reused 4x!)
+                float dx0a = uintBitsToFloat(x_u32[q8_b +  0u]);
+                float dx1a = uintBitsToFloat(x_u32[q8_b + 12u]);
+                float sx0a = is_head ? uintBitsToFloat(x_u32[q8_b +  1u]) : 0.0;
+                float sx1a = is_head ? uintBitsToFloat(x_u32[q8_b + 13u]) : 0.0;
+                int   xq0a = int(x_u32[q8_b +  2u + w4]);
+                int   xq1a = int(x_u32[q8_b + 14u + w4]);
+
+                a0 += q2k_dp4a_dot(dm0a, sc0a, qw0a, sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+                a1 += q2k_dp4a_dot(dm1a, sc1a, qw1a, sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+                a2 += q2k_dp4a_dot(dm2a, sc2a, qw2a, sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+                a3 += q2k_dp4a_dot(dm3a, sc3a, qw3a, sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+
+                // Superblock b + 1
+                uint q8_n = q8_b + 96u;
+                float dx0b = uintBitsToFloat(x_u32[q8_n +  0u]);
+                float dx1b = uintBitsToFloat(x_u32[q8_n + 12u]);
+                float sx0b = is_head ? uintBitsToFloat(x_u32[q8_n +  1u]) : 0.0;
+                float sx1b = is_head ? uintBitsToFloat(x_u32[q8_n + 13u]) : 0.0;
+                int   xq0b = int(x_u32[q8_n +  2u + w4]);
+                int   xq1b = int(x_u32[q8_n + 14u + w4]);
+
+                a0 += q2k_dp4a_dot(dm0b, sc0b, qw0b, sh0, sub_sh, xq0b, xq1b, dx0b, dx1b, sx0b, sx1b);
+                a1 += q2k_dp4a_dot(dm1b, sc1b, qw1b, sh0, sub_sh, xq0b, xq1b, dx0b, dx1b, sx0b, sx1b);
+                a2 += q2k_dp4a_dot(dm2b, sc2b, qw2b, sh0, sub_sh, xq0b, xq1b, dx0b, dx1b, sx0b, sx1b);
+                a3 += q2k_dp4a_dot(dm3b, sc3b, qw3b, sh0, sub_sh, xq0b, xq1b, dx0b, dx1b, sx0b, sx1b);
+
+                p0 += 42u; p1 += 42u; p2 += 42u; p3 += 42u;
+                q8_b += 192u;
+            }
+            if (b < nb) {
+                uint dm0a = w_u32[p0 + 20u]; uint sc0a = w_u32[p0 + sc_rel]; uint qw0a = w_u32[p0 + qs_rel];
+                uint dm1a = w_u32[p1 + 20u]; uint sc1a = w_u32[p1 + sc_rel]; uint qw1a = w_u32[p1 + qs_rel];
+                uint dm2a = w_u32[p2 + 20u]; uint sc2a = w_u32[p2 + sc_rel]; uint qw2a = w_u32[p2 + qs_rel];
+                uint dm3a = w_u32[p3 + 20u]; uint sc3a = w_u32[p3 + sc_rel]; uint qw3a = w_u32[p3 + qs_rel];
+
+                float dx0a = uintBitsToFloat(x_u32[q8_b +  0u]);
+                float dx1a = uintBitsToFloat(x_u32[q8_b + 12u]);
+                float sx0a = is_head ? uintBitsToFloat(x_u32[q8_b +  1u]) : 0.0;
+                float sx1a = is_head ? uintBitsToFloat(x_u32[q8_b + 13u]) : 0.0;
+                int   xq0a = int(x_u32[q8_b +  2u + w4]);
+                int   xq1a = int(x_u32[q8_b + 14u + w4]);
+
+                a0 += q2k_dp4a_dot(dm0a, sc0a, qw0a, sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+                a1 += q2k_dp4a_dot(dm1a, sc1a, qw1a, sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+                a2 += q2k_dp4a_dot(dm2a, sc2a, qw2a, sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+                a3 += q2k_dp4a_dot(dm3a, sc3a, qw3a, sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+            }
+        } else {
+            for (uint b = 0u; b < nb; ++b) {
+                float dx0a = uintBitsToFloat(x_u32[q8_b +  0u]);
+                float dx1a = uintBitsToFloat(x_u32[q8_b + 12u]);
+                float sx0a = is_head ? uintBitsToFloat(x_u32[q8_b +  1u]) : 0.0;
+                float sx1a = is_head ? uintBitsToFloat(x_u32[q8_b + 13u]) : 0.0;
+                int   xq0a = int(x_u32[q8_b +  2u + w4]);
+                int   xq1a = int(x_u32[q8_b + 14u + w4]);
+
+                a0 += q2k_dp4a_dot(w_u32[p0 + 20u], w_u32[p0 + sc_rel], w_u32[p0 + qs_rel],
+                                   sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+                if (v1) a1 += q2k_dp4a_dot(w_u32[p1 + 20u], w_u32[p1 + sc_rel], w_u32[p1 + qs_rel],
+                                           sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+                if (v2) a2 += q2k_dp4a_dot(w_u32[p2 + 20u], w_u32[p2 + sc_rel], w_u32[p2 + qs_rel],
+                                           sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+                if (v3) a3 += q2k_dp4a_dot(w_u32[p3 + 20u], w_u32[p3 + sc_rel], w_u32[p3 + qs_rel],
+                                           sh0, sub_sh, xq0a, xq1a, dx0a, dx1a, sx0a, sx1a);
+                p0 += 21u; p1 += 21u; p2 += 21u; p3 += 21u;
+                q8_b += 96u;
+            }
+        }
+    } else {
+        // Q4_K: 256 weights per 144B (36 u32) superblock — 4 rows/warp, 100% coalesced 128B ql reads!
+        uint rs = nb * 36u;
+        uint p0 = pc.w_off_u32 + row0 * rs;
+        uint p1 = p0 + rs;
+        uint p2 = p1 + rs;
+        uint p3 = p2 + rs;
+
+        uint ql_rel = 4u + lane;
+        bool hi_grp = (grp >= 2u);
+        uint sh     = (grp & 1u) * 16u;
+
+        if (full4) {
+            for (uint b = 0u; b < nb; ++b) {
+                // Issue all 4 rows' loads upfront (4 x 144B = 576B/warp in flight!)
+                uint dm0 = w_u32[p0]; uint s00 = w_u32[p0 + 1u]; uint s10 = w_u32[p0 + 2u]; uint s20 = w_u32[p0 + 3u]; uint q0 = w_u32[p0 + ql_rel];
+                uint dm1 = w_u32[p1]; uint s01 = w_u32[p1 + 1u]; uint s11 = w_u32[p1 + 2u]; uint s21 = w_u32[p1 + 3u]; uint q1 = w_u32[p1 + ql_rel];
+                uint dm2 = w_u32[p2]; uint s02 = w_u32[p2 + 1u]; uint s12 = w_u32[p2 + 2u]; uint s22 = w_u32[p2 + 3u]; uint q2 = w_u32[p2 + ql_rel];
+                uint dm3 = w_u32[p3]; uint s03 = w_u32[p3 + 1u]; uint s13 = w_u32[p3 + 2u]; uint s23 = w_u32[p3 + 3u]; uint q3 = w_u32[p3 + ql_rel];
+
+                float dx0 = uintBitsToFloat(x_u32[q8_b +  0u]);
+                float dx1 = uintBitsToFloat(x_u32[q8_b + 12u]);
+                float sx0 = is_head ? uintBitsToFloat(x_u32[q8_b +  1u]) : 0.0;
+                float sx1 = is_head ? uintBitsToFloat(x_u32[q8_b + 13u]) : 0.0;
+                int   xq0 = int(x_u32[q8_b +  2u + w4]);
+                int   xq1 = int(x_u32[q8_b + 14u + w4]);
+
+                a0 += q4k_dp4a_dot(dm0, s00, s10, s20, q0, hi_grp, sh, xq0, xq1, dx0, dx1, sx0, sx1);
+                a1 += q4k_dp4a_dot(dm1, s01, s11, s21, q1, hi_grp, sh, xq0, xq1, dx0, dx1, sx0, sx1);
+                a2 += q4k_dp4a_dot(dm2, s02, s12, s22, q2, hi_grp, sh, xq0, xq1, dx0, dx1, sx0, sx1);
+                a3 += q4k_dp4a_dot(dm3, s03, s13, s23, q3, hi_grp, sh, xq0, xq1, dx0, dx1, sx0, sx1);
+
+                p0 += 36u; p1 += 36u; p2 += 36u; p3 += 36u;
+                q8_b += 96u;
+            }
+        } else {
+            for (uint b = 0u; b < nb; ++b) {
+                float dx0 = uintBitsToFloat(x_u32[q8_b +  0u]);
+                float dx1 = uintBitsToFloat(x_u32[q8_b + 12u]);
+                float sx0 = is_head ? uintBitsToFloat(x_u32[q8_b +  1u]) : 0.0;
+                float sx1 = is_head ? uintBitsToFloat(x_u32[q8_b + 13u]) : 0.0;
+                int   xq0 = int(x_u32[q8_b +  2u + w4]);
+                int   xq1 = int(x_u32[q8_b + 14u + w4]);
+
+                a0 += q4k_dp4a_dot(w_u32[p0], w_u32[p0 + 1u], w_u32[p0 + 2u], w_u32[p0 + 3u], w_u32[p0 + ql_rel],
+                                   hi_grp, sh, xq0, xq1, dx0, dx1, sx0, sx1);
+                if (v1) a1 += q4k_dp4a_dot(w_u32[p1], w_u32[p1 + 1u], w_u32[p1 + 2u], w_u32[p1 + 3u], w_u32[p1 + ql_rel],
+                                           hi_grp, sh, xq0, xq1, dx0, dx1, sx0, sx1);
+                if (v2) a2 += q4k_dp4a_dot(w_u32[p2], w_u32[p2 + 1u], w_u32[p2 + 2u], w_u32[p2 + 3u], w_u32[p2 + ql_rel],
+                                           hi_grp, sh, xq0, xq1, dx0, dx1, sx0, sx1);
+                if (v3) a3 += q4k_dp4a_dot(w_u32[p3], w_u32[p3 + 1u], w_u32[p3 + 2u], w_u32[p3 + 3u], w_u32[p3 + ql_rel],
+                                           hi_grp, sh, xq0, xq1, dx0, dx1, sx0, sx1);
+
+                p0 += 36u; p1 += 36u; p2 += 36u; p3 += 36u;
+                q8_b += 96u;
+            }
+        }
+    }
+
+    float r0 = reduce32(a0) * pc.scale;
+    float r1 = v1 ? (reduce32(a1) * pc.scale) : 0.0;
+    float r2 = v2 ? (reduce32(a2) * pc.scale) : 0.0;
+    float r3 = v3 ? (reduce32(a3) * pc.scale) : 0.0;
+    if (lane == 0u) {
+        if (mode == 0u) {
+            y_out[pc.y_off + row0] = r0;
+            if (v1) y_out[pc.y_off + row0 + 1u] = r1;
+            if (v2) y_out[pc.y_off + row0 + 2u] = r2;
+            if (v3) y_out[pc.y_off + row0 + 3u] = r3;
+        } else {
+            y_out[pc.y_off + row0] += r0;
+            if (v1) y_out[pc.y_off + row0 + 1u] += r1;
+            if (v2) y_out[pc.y_off + row0 + 2u] += r2;
+            if (v3) y_out[pc.y_off + row0 + 3u] += r3;
+        }
+    }
+}
