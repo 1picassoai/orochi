@@ -340,10 +340,11 @@ public:
     VkPipe p_tr_fwd_h_a, p_tr_db_ggate, p_tr_dt_ggate, p_tr_db_gup, p_tr_dt_gup, p_tr_da_h, p_tr_dx_gxn;
     VkPipe p_tr_db_gq, p_tr_dt_gq, p_tr_db_gv, p_tr_dt_gv;
     VkPipe p_tr_adamw;
-    VkPipe p_repo_energy_acc, p_repo_mask_b, p_repo_mask_1, p_repo_mask_gz;
+    VkPipe p_repo_energy_acc, p_repo_energy_acc_1, p_repo_mask_b, p_repo_mask_1, p_repo_mask_gz;
 
     // Orochi X-Ray: Pure-Vulkan Neuron Hot-Path Profiler & Live Conditional Activation Steerer (CAST)
     bool xray_init = false;
+    bool xray_owns_repo = false;
     bool xray_profile_h = false;
     bool xray_steer_active = false;
     int  xray_steer_lo = 12;

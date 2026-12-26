@@ -28,9 +28,16 @@ void xray_free_resources() {
         free_pipe(p_xray_h_acc);
         free_pipe(p_xray_steer_1);
         free_pipe(p_xray_steer_b);
+        free_pipe(p_repo_energy_acc_1);
         free_buf(b_xray_h_acc);
         free_buf(b_xray_steer);
         free_buf(b_xray_cond);
+        if (xray_owns_repo) {
+            free_pipe(p_repo_mask_1);
+            free_buf(b_repo_mask);
+            free_buf(b_repo_energy);
+            xray_owns_repo = false;
+        }
     }
     xray_init = false;
     xray_profile_h = false;
@@ -48,14 +55,32 @@ void xray_free_resources() {
 
 bool ensure_xray() {
     if (xray_init) return true;
-    if (!ensure_lisa_lora(16)) return false;
     const auto& C = model.cfg;
     const int L = C.num_hidden_layers;
     const int H = C.hidden_size;
-    if (L <= 0 || H <= 0) return false;
+    const int I = C.intermediate_size;
+    if (dev == VK_NULL_HANDLE || L <= 0 || H <= 0 || I <= 0 || C.is_moe || C.has_deltanet) return false;
+    if (!all_gpu_batch_active && !all_s2_zero_tail) return false;
 
     const VkBufferUsageFlags S = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     const VkMemoryPropertyFlags DL = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+
+    if (all_gpu_batch_active) {
+        if (!ensure_lisa_lora(16)) return false;
+        p_repo_energy_acc_1 = make_pipe_mem(train_ops_bwd_spv, train_ops_bwd_spv_len, {b_h, b_repo_mask, b_tr_gx, b_h, b_repo_energy, b_tr_acts}, 36);
+    } else {
+        // 3-bit S2/S3 all-GPU dense mode (e.g. Muse-Glimmer-1.5-30B on 16 GB): allocate lightweight ~8 MB X-Ray buffers directly!
+        const size_t repo_ch_bytes = (size_t)L * (size_t)I * sizeof(float);
+        b_repo_mask   = make_buf(repo_ch_bytes, S, DL);
+        b_repo_energy = make_buf(repo_ch_bytes, S, DL);
+        std::vector<float> ones((size_t)L * (size_t)I, 1.0f);
+        upload_chunked(b_repo_mask, ones.data(), repo_ch_bytes);
+        zero_gpu_buf(b_repo_energy);
+        p_repo_energy_acc_1 = make_pipe_mem(train_ops_bwd_spv, train_ops_bwd_spv_len, {b_h, b_repo_mask, b_x, b_h, b_repo_energy, b_x}, 36);
+        p_repo_mask_1       = make_pipe_mem(train_ops_bwd_spv, train_ops_bwd_spv_len, {b_h, b_repo_mask, b_x, b_h, b_repo_energy, b_x}, 36);
+        xray_owns_repo = true;
+    }
+
     const size_t h_bytes = (size_t)L * (size_t)H * sizeof(float);
 
     b_xray_h_acc = make_buf(h_bytes, S, DL);
@@ -65,15 +90,20 @@ bool ensure_xray() {
     zero_gpu_buf(b_xray_steer);
     zero_gpu_buf(b_xray_cond);
 
-    p_xray_h_acc   = make_pipe_mem(train_ops_bwd_spv, train_ops_bwd_spv_len, {b_x_b,        b_xray_cond, b_tr_gx, b_tr_act_h, b_xray_h_acc, b_tr_acts}, 36);
-    p_xray_steer_1 = make_pipe_mem(train_ops_bwd_spv, train_ops_bwd_spv_len, {b_xray_steer, b_xray_cond, b_tr_gx, b_x,        b_xray_h_acc, b_tr_acts}, 36);
-    p_xray_steer_b = make_pipe_mem(train_ops_bwd_spv, train_ops_bwd_spv_len, {b_xray_steer, b_xray_cond, b_tr_gx, b_x_b,      b_xray_h_acc, b_tr_acts}, 36);
+    VkBuf d_gx   = (b_tr_gx.buf    != VK_NULL_HANDLE) ? b_tr_gx    : b_x;
+    VkBuf d_acth = (b_tr_act_h.buf != VK_NULL_HANDLE) ? b_tr_act_h : b_x;
+    VkBuf d_acts = (b_tr_acts.buf  != VK_NULL_HANDLE) ? b_tr_acts  : b_x;
+    VkBuf d_xb   = (b_x_b.buf      != VK_NULL_HANDLE) ? b_x_b      : b_x;
+
+    p_xray_h_acc   = make_pipe_mem(train_ops_bwd_spv, train_ops_bwd_spv_len, {d_xb,         b_xray_cond, d_gx, d_acth, b_xray_h_acc, d_acts}, 36);
+    p_xray_steer_1 = make_pipe_mem(train_ops_bwd_spv, train_ops_bwd_spv_len, {b_xray_steer, b_xray_cond, d_gx, b_x,    b_xray_h_acc, d_acts}, 36);
+    p_xray_steer_b = make_pipe_mem(train_ops_bwd_spv, train_ops_bwd_spv_len, {b_xray_steer, b_xray_cond, d_gx, d_xb,   b_xray_h_acc, d_acts}, 36);
 
     xray_steer_lo = std::clamp(L / 3, 0, L - 1);
     xray_steer_hi = std::clamp((2 * L) / 3, xray_steer_lo, L - 1);
     xray_init = true;
-    std::printf("[OROCHI X-RAY] Pure-Vulkan Neuron Profiler & CAST Steerer online | L=%d H=%d I=%d | %.2f MB VRAM\n",
-                L, H, C.intermediate_size, (double)(3ULL * h_bytes) / (1024.0 * 1024.0));
+    std::printf("[OROCHI X-RAY] Pure-Vulkan Neuron Profiler & CAST Steerer online | L=%d H=%d I=%d | s2_mode=%d | %.2f MB VRAM\n",
+                L, H, I, (int)xray_owns_repo, (double)(3ULL * h_bytes + (xray_owns_repo ? 2ULL * (size_t)L * (size_t)I * sizeof(float) : 0ULL)) / (1024.0 * 1024.0));
     std::fflush(stdout);
     return true;
 }

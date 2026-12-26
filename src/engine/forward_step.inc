@@ -212,7 +212,7 @@
                     uint32_t s3_g256_f = gpu_s3_use_g256 ? 2u : 0u;
                     uint32_t d_add  = (kh > 0u) ? 1u : 0u;
                     GemvS4PC pd2{(uint32_t)(md.off_q >> 4), (uint32_t)(md.off_sz >> 2), 0u, 0u, (uint32_t)md.M, (uint32_t)md.K, d_add | (gpu_s2_use_s3_d ? s3_g256_f : g256_f), 1.0f};
-                    bool can_fused_gu = ((!gpu_s2_use_s3_gu) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && use_q8_dp4a)) &&
+                    bool can_fused_gu = !repo_prune_active && ((!gpu_s2_use_s3_gu) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && use_q8_dp4a)) &&
                                         mg.slab_id == mu.slab_id && (s2_use_fwht || use_q8_dp4a) && p_s2_gu[mg.slab_id].pipe != VK_NULL_HANDLE;
                     if (can_fused_gu) {
                         struct GemvS2GuPC { uint32_t gq, gs, uq, us, M, K, flags; float sc; };
@@ -237,14 +237,29 @@
                             VecPC vsw2{act_mode, kh2, 1.0f, 0};
                             dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
                             barrier_compute();
+                            if (repo_prune_active && (lora_init || xray_init)) {
+                                LoraOpsPC rmp{7u, kh2, 0u, (uint32_t)((size_t)li * (size_t)C.intermediate_size), 0u, 0u, 1u, 0.0f, 0.0f};
+                                dispatch(p_repo_mask_1, &rmp, sizeof(rmp), (kh2 + 255u) / 256u);
+                                barrier_compute();
+                            }
                             struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, s2_use_fwht ? 0u : 1u};
                             dispatch(p_fwht128_q8_h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
-                        } else if (s2_use_fwht) {
+                        } else if (s2_use_fwht && !repo_prune_active) {
                             struct SwFPC { uint32_t N, act, p0, p1; } sfp{kh2, act_mode, 0u, 0u};
                             dispatch(p_swiglu_fwht128, &sfp, sizeof(sfp), (kh2 + 127u) / 128u);
                         } else {
                             VecPC vsw2{act_mode, kh2, 1.0f, 0};
                             dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
+                            if (repo_prune_active && (lora_init || xray_init)) {
+                                barrier_compute();
+                                LoraOpsPC rmp{7u, kh2, 0u, (uint32_t)((size_t)li * (size_t)C.intermediate_size), 0u, 0u, 1u, 0.0f, 0.0f};
+                                dispatch(p_repo_mask_1, &rmp, sizeof(rmp), (kh2 + 255u) / 256u);
+                            }
+                            if (s2_use_fwht) {
+                                barrier_compute();
+                                struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, 0u};
+                                dispatch(p_fwht128_h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
+                            }
                         }
                     }
                     barrier_compute();
@@ -588,7 +603,7 @@
                 uint32_t s3_g256_f = gpu_s3_use_g256 ? 2u : 0u;
                 uint32_t d_add = (kh > 0u) ? 1u : 0u;
                 GemvS4PC pd2{(uint32_t)(md.off_q >> 4), (uint32_t)(md.off_sz >> 2), 0u, 0u, (uint32_t)md.M, (uint32_t)md.K, d_add | (gpu_s2_use_s3_d ? s3_g256_f : g256_f), 1.0f};
-                bool can_fused_gu = ((!gpu_s2_use_s3_gu) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && use_q8_dp4a)) &&
+                bool can_fused_gu = !repo_prune_active && ((!gpu_s2_use_s3_gu) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && use_q8_dp4a)) &&
                                     mg.slab_id == mu.slab_id && (s2_use_fwht || use_q8_dp4a) && p_s2_gu[mg.slab_id].pipe != VK_NULL_HANDLE;
                 if (can_fused_gu) {
                     struct GemvS2GuPC { uint32_t gq, gs, uq, us, M, K, flags; float sc; };
@@ -613,14 +628,29 @@
                         VecPC vsw2{act_mode, kh2, 1.0f, 0};
                         dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
                         barrier_compute();
+                        if (repo_prune_active && (lora_init || xray_init)) {
+                            LoraOpsPC rmp{7u, kh2, 0u, (uint32_t)((size_t)li * (size_t)C.intermediate_size), 0u, 0u, 1u, 0.0f, 0.0f};
+                            dispatch(p_repo_mask_1, &rmp, sizeof(rmp), (kh2 + 255u) / 256u);
+                            barrier_compute();
+                        }
                         struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, s2_use_fwht ? 0u : 1u};
                         dispatch(p_fwht128_q8_h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
-                    } else if (s2_use_fwht) {
+                    } else if (s2_use_fwht && !repo_prune_active) {
                         struct SwFPC { uint32_t N, act, p0, p1; } sfp{kh2, act_mode, 0u, 0u};
                         dispatch(p_swiglu_fwht128, &sfp, sizeof(sfp), (kh2 + 127u) / 128u);
                     } else {
                         VecPC vsw2{act_mode, kh2, 1.0f, 0};
                         dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
+                        if (repo_prune_active && (lora_init || xray_init)) {
+                            barrier_compute();
+                            LoraOpsPC rmp{7u, kh2, 0u, (uint32_t)((size_t)li * (size_t)C.intermediate_size), 0u, 0u, 1u, 0.0f, 0.0f};
+                            dispatch(p_repo_mask_1, &rmp, sizeof(rmp), (kh2 + 255u) / 256u);
+                        }
+                        if (s2_use_fwht) {
+                            barrier_compute();
+                            struct FwhtPC { uint32_t N, H, s_off, mode; } fwh{kh2, 0u, 0u, 0u};
+                            dispatch(p_fwht128_h, &fwh, sizeof(fwh), (kh2 + 127u) / 128u);
+                        }
                     }
                 }
                 barrier_compute();

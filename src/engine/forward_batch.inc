@@ -441,6 +441,16 @@
                             VecPC vsw2{act_mode, kh2, 1.0f, 0};
                             dispatch(p_swiglu, &vsw2, sizeof(vsw2), (kh2 + 255u) / 256u);
                             barrier_compute();
+                            if (repo_profile_energy && xray_init) {
+                                LoraOpsPC rep{6u, kh2, 0u, 0u, (uint32_t)((size_t)li * (size_t)C.intermediate_size), 0u, 1u, 0.0f, 0.0f};
+                                dispatch(p_repo_energy_acc_1, &rep, sizeof(rep), (kh2 + 255u) / 256u);
+                                barrier_compute();
+                            }
+                            if (repo_prune_active && (lora_init || xray_init)) {
+                                LoraOpsPC rmp{7u, kh2, 0u, (uint32_t)((size_t)li * (size_t)C.intermediate_size), 0u, 0u, 1u, 0.0f, 0.0f};
+                                dispatch(p_repo_mask_1, &rmp, sizeof(rmp), (kh2 + 255u) / 256u);
+                                barrier_compute();
+                            }
                             if (s2_use_fwht) {
                                 struct FwhtPC { uint32_t N, H, s_off, mode; };
                                 FwhtPC fwh{kh2, 0u, 0u, 0u};
