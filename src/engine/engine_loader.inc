@@ -1318,7 +1318,6 @@
         b_x        = make_buf(H * 4, S, DL);
         b_xn       = make_buf(H * 4, S, DL);
         b_xn_rot   = make_buf(H * 4, S, DL);
-        b_xn_rot_b = make_buf((size_t)MAX_SPEC_B * H * 4, S, DL);
         b_q        = make_buf(q_proj_out * 4, S, DL);
         b_k        = make_buf(kv_dim * 4, S, DL);
         b_v        = make_buf(kv_dim * 4, S, DL);
@@ -1327,6 +1326,8 @@
         b_qkv_act  = make_buf(lin_c * 4, S, DL);
         b_z        = make_buf(lin_vdim * 4, S, DL);
         b_aout     = make_buf(aout_dim * 4, S, DL);
+        b_qx_xn    = make_buf(std::max<size_t>(256ULL, (size_t)(std::max(128, H) >> 6) * 80ULL), S, DL);
+        b_qx_aout  = make_buf(std::max<size_t>(256ULL, (size_t)(std::max(128, aout_dim) >> 6) * 80ULL), S, DL);
         b_attn_split = make_buf(std::max<size_t>(256, (size_t)C.num_attention_heads * (size_t)MAX_ATTN_SPLITS * ((size_t)C.max_head_dim() + 2ULL) * 4ULL), S, DL);
         b_step_dyn = make_buf(64, S, HV);
         std::memset(b_step_dyn.mapped, 0, 64);
@@ -1371,9 +1372,9 @@
 
         p_rmsnorm            = make_pipe_mem(rmsnorm_spv, rmsnorm_spv_len, {b_x, b_misc, b_xn}, 16);
         p_rmsnorm_sub        = make_pipe_mem(rmsnorm_spv, rmsnorm_spv_len, {b_sub, b_misc, b_xn}, 16);
-        p_add_rmsnorm        = make_pipe_mem(add_rmsnorm_spv, add_rmsnorm_spv_len, {b_x, b_sub, b_misc, b_xn}, 16);
-        p_post_norm_add_norm = make_pipe_mem(post_norm_add_norm_spv, post_norm_add_norm_spv_len, {b_x, b_sub, b_io, b_misc, b_xn}, 32);
-        p_attn        = make_pipe_mem(attn_gqa_step_spv, attn_gqa_step_spv_len, {b_q, b_k, b_v, b_misc, b_qrot, b_kcache, b_vcache, b_aout, b_attn_split, b_step_dyn}, 92);
+        p_add_rmsnorm        = make_pipe_mem(add_rmsnorm_q8_spv, add_rmsnorm_q8_spv_len, {b_x, b_sub, b_misc, b_xn, b_qx_xn}, 16);
+        p_post_norm_add_norm = make_pipe_mem(post_norm_add_norm_q8_spv, post_norm_add_norm_q8_spv_len, {b_x, b_sub, b_io, b_misc, b_xn, b_qx_xn}, 32);
+        p_attn        = make_pipe_mem(attn_gqa_step_q8_spv, attn_gqa_step_q8_spv_len, {b_q, b_k, b_v, b_misc, b_qrot, b_kcache, b_vcache, b_aout, b_attn_split, b_step_dyn, b_qx_aout}, 92);
         p_conv1d      = make_pipe_mem(conv1d_silu_spv, conv1d_silu_spv_len, {b_qkv, b_misc, b_conv, b_qkv_act}, 12);
         p_deltanet    = make_pipe_mem(deltanet_off_spv, deltanet_off_spv_len, {b_state, b_qkv_act, b_z, b_xn, b_misc, b_aout}, 44);
         p_swiglu      = make_pipe_mem(vec_ops_spv, vec_ops_spv_len, {b_gate, b_up, b_h}, 16);
@@ -1390,7 +1391,14 @@
                 if (!model.layers[li].mlp_on_gpu || model.layers[li].gpu_exp_slab != 0) { all_mlps_gpu = false; break; }
         }
         all_gpu_batch_active = all_mlps_gpu;
-        batch_cap_b = all_gpu_batch_active ? MAX_PREFILL_B : MAX_SPEC_B;
+        all_s2_zero_tail = (gpu_s2_active && !C.is_moe && !C.has_deltanet);
+        for (int li = 0; li < C.num_hidden_layers && all_s2_zero_tail; ++li) {
+            int kt = I - model.layers[li].gpu_hot_experts - (li < (int)gpu_s2_k.size() ? gpu_s2_k[li] : 0);
+            if (!model.layers[li].mlp_on_gpu || model.layers[li].gpu_exp_slab != 3 || kt > 0) all_s2_zero_tail = false;
+        }
+        int s2_batch_cap = (total_vram_bytes >= (10ULL << 30)) ? 128 : 64;
+        batch_cap_b = all_gpu_batch_active ? MAX_PREFILL_B : (all_s2_zero_tail ? s2_batch_cap : MAX_SPEC_B);
+        b_xn_rot_b = make_buf((size_t)batch_cap_b * H * 4, S, DL);
         if (dual_brain_active || all_gpu_batch_active || C.is_moe) {
             max_hot_kh = (all_gpu_batch_active || C.is_moe) ? std::max(I, std::max(C.shared_expert_intermediate_size, C.moe_intermediate_size)) : 0;
             for (int li = 0; li < C.num_hidden_layers; ++li)
@@ -1467,11 +1475,11 @@
                 if (use_q8_dp4a) {
                     if (b_qx_xn.buf == VK_NULL_HANDLE) b_qx_xn = make_buf(std::max<size_t>(256ULL, (size_t)(H >> 6) * 80ULL), S, DL);
                     b_qx_h    = make_buf(std::max<size_t>(256ULL, (size_t)(I >> 6) * 80ULL), S, DL);
-                    b_qx_aout = make_buf(std::max<size_t>(256ULL, (size_t)(std::max(128, aout_dim) >> 6) * 80ULL), S, DL);
-                    p_fwht128_q8_xn   = make_pipe_mem(fwht128_q8_spv, fwht128_q8_spv_len, {b_xn,   b_qx_xn,   b_s2_inv_s}, 16);
-                    p_fwht128_q8_h    = make_pipe_mem(fwht128_q8_spv, fwht128_q8_spv_len, {b_h,    b_qx_h,    b_s2_inv_s}, 16);
-                    p_fwht128_q8_g2h  = make_pipe_mem(fwht128_q8_spv, fwht128_q8_spv_len, {b_gate, b_qx_h,    b_s2_inv_s}, 16);
-                    p_fwht128_q8_aout = make_pipe_mem(fwht128_q8_spv, fwht128_q8_spv_len, {b_aout, b_qx_aout, b_s2_inv_s}, 16);
+                    if (b_qx_aout.buf == VK_NULL_HANDLE) b_qx_aout = make_buf(std::max<size_t>(256ULL, (size_t)(std::max(128, aout_dim) >> 6) * 80ULL), S, DL);
+                    p_fwht128_q8_xn   = make_pipe_mem(fwht128_q8_fast_spv, fwht128_q8_fast_spv_len, {b_xn,   b_qx_xn,   b_s2_inv_s}, 16);
+                    p_fwht128_q8_h    = make_pipe_mem(fwht128_q8_fast_spv, fwht128_q8_fast_spv_len, {b_h,    b_qx_h,    b_s2_inv_s}, 16);
+                    p_fwht128_q8_g2h  = make_pipe_mem(fwht128_q8_fast_spv, fwht128_q8_fast_spv_len, {b_gate, b_qx_h,    b_s2_inv_s}, 16);
+                    p_fwht128_q8_aout = make_pipe_mem(fwht128_q8_fast_spv, fwht128_q8_fast_spv_len, {b_aout, b_qx_aout, b_s2_inv_s}, 16);
                 }
                 VkBuf& s2_xn   = use_q8_dp4a ? b_qx_xn : (s2_use_fwht ? b_xn_rot : b_xn);
                 VkBuf& s2_h_in = use_q8_dp4a ? b_qx_h  : b_h;
@@ -1482,8 +1490,8 @@
                 unsigned int         s2b_len   = has_dp4a ? gemv_s2_dp4a_spv_len              : gemv_s2_off_spv_len;
                 const unsigned char* s2gu_spv  = use_q8_dp4a ? gemv_s2_swiglu_q8_dp4a_spv     : (has_dp4a ? gemv_s2_swiglu_dp4a_spv     : gemv_s2_swiglu_spv);
                 unsigned int         s2gu_len  = use_q8_dp4a ? gemv_s2_swiglu_q8_dp4a_spv_len : (has_dp4a ? gemv_s2_swiglu_dp4a_spv_len : gemv_s2_swiglu_spv_len);
-                const unsigned char* s3_spv    = use_q8_dp4a ? gemv_s3_q8_dp4a_spv            : (has_dp4a ? gemv_s3_dp4a_spv            : gemv_s3_off_spv);
-                unsigned int         s3_len    = use_q8_dp4a ? gemv_s3_q8_dp4a_spv_len        : (has_dp4a ? gemv_s3_dp4a_spv_len        : gemv_s3_off_spv_len);
+                const unsigned char* s3_spv    = use_q8_dp4a ? gemv_s3_q8_dp4a_fast_spv       : (has_dp4a ? gemv_s3_dp4a_spv            : gemv_s3_off_spv);
+                unsigned int         s3_len    = use_q8_dp4a ? gemv_s3_q8_dp4a_fast_spv_len   : (has_dp4a ? gemv_s3_dp4a_spv_len        : gemv_s3_off_spv_len);
                 const unsigned char* s3b_spv   = has_dp4a ? gemv_s3_dp4a_spv                  : gemv_s3_off_spv;
                 unsigned int         s3b_len   = has_dp4a ? gemv_s3_dp4a_spv_len              : gemv_s3_off_spv_len;
                 const unsigned char* g_spv     = gpu_s2_use_s3_g ? s3_spv  : s2_spv;
@@ -1498,15 +1506,16 @@
                 unsigned int         ub_len    = gpu_s2_use_s3_u ? s3b_len : s2b_len;
                 const unsigned char* db_spv    = gpu_s2_use_s3_d ? s3b_spv : s2b_spv;
                 unsigned int         db_len    = gpu_s2_use_s3_d ? s3b_len : s2b_len;
-                bool has_s3_gu_spv = (gemv_s3_swiglu_q8_dp4a_spv_len != gemv_s3_off_spv_len);
+                bool has_s3_gu_spv = (gemv_s3_swiglu_q8_dp4a_fast_spv_len != gemv_s3_off_spv_len);
                 for (int s = 0; s < MAX_S2_SLABS; ++s) {
                     p_s2_g[s]  = make_pipe_mem(g_spv,    g_len,    {b_slab_s2[s], b_slab_s2[s], s2_xn,   b_gate},  32);
                     p_s2_u[s]  = make_pipe_mem(u_spv,    u_len,    {b_slab_s2[s], b_slab_s2[s], s2_xn,   b_up},    32);
                     if (!gpu_s2_use_s3_gu)
                         p_s2_gu[s] = make_pipe_mem(s2gu_spv, s2gu_len, {b_slab_s2[s], b_slab_s2[s], s2_xn, b_gate}, 32);
                     else if (gpu_s2_use_s3_g && gpu_s2_use_s3_u && use_q8_dp4a && has_s3_gu_spv)
-                        p_s2_gu[s] = make_pipe_mem(gemv_s3_swiglu_q8_dp4a_spv, gemv_s3_swiglu_q8_dp4a_spv_len, {b_slab_s2[s], b_slab_s2[s], s2_xn, b_gate}, 32);
-                    p_s2_d[s]  = make_pipe_mem(d_spv,    d_len,    {b_slab_s2[s], b_slab_s2[s], s2_h_in, b_sub},   32);
+                        p_s2_gu[s] = make_pipe_mem(gemv_s3_swiglu_q8_dp4a_fast_spv, gemv_s3_swiglu_q8_dp4a_fast_spv_len, {b_slab_s2[s], b_slab_s2[s], s2_xn, b_gate}, 32);
+                    p_s2_d[s]   = make_pipe_mem(d_spv,    d_len,    {b_slab_s2[s], b_slab_s2[s], s2_h_in, b_sub},   32);
+                    p_s2_d_x[s] = make_pipe_mem(d_spv,    d_len,    {b_slab_s2[s], b_slab_s2[s], s2_h_in, b_x},     32);
                     p_s2_gb[s] = make_pipe_mem(gb_spv,   gb_len,   {b_slab_s2[s], b_slab_s2[s], s2_xn_b, b_gate},  32);
                     p_s2_ub[s] = make_pipe_mem(ub_spv,   ub_len,   {b_slab_s2[s], b_slab_s2[s], s2_xn_b, b_up},    32);
                     p_s2_db[s] = make_pipe_mem(db_spv,   db_len,   {b_slab_s2[s], b_slab_s2[s], b_h,     b_sub_b}, 32);
@@ -1516,23 +1525,21 @@
                 p_fwht128_h   = make_pipe_mem(fwht128_vec_spv, fwht128_vec_spv_len, {b_h,    b_h,        b_s2_inv_s}, 16);
                 p_fwht128_g2h = make_pipe_mem(fwht128_vec_spv, fwht128_vec_spv_len, {b_gate, b_h,        b_s2_inv_s}, 16);
                 p_swiglu_fwht128 = make_pipe_mem(swiglu_fwht128_spv, swiglu_fwht128_spv_len, {b_gate, b_up, b_h}, 16);
-                all_s2_zero_tail = (!C.is_moe && !C.has_deltanet);
-                for (int li = 0; li < C.num_hidden_layers && all_s2_zero_tail; ++li) {
-                    int kt = I - model.layers[li].gpu_hot_experts - (li < (int)gpu_s2_k.size() ? gpu_s2_k[li] : 0);
-                    if (!model.layers[li].mlp_on_gpu || model.layers[li].gpu_exp_slab != 3 || kt > 0) all_s2_zero_tail = false;
-                }
                 int max_s2_kh = 128;
                 for (int li = 0; li < C.num_hidden_layers; ++li)
                     if (li < (int)gpu_s2_k.size() && gpu_s2_k[li] > max_s2_kh) max_s2_kh = gpu_s2_k[li];
-                b_s2_gate_b     = make_buf((size_t)MAX_SPEC_B * max_s2_kh * 4, S, DL);
-                b_s2_up_b       = make_buf((size_t)MAX_SPEC_B * max_s2_kh * 4, S, DL);
-                b_s2_h_b        = make_buf((size_t)MAX_SPEC_B * max_s2_kh * 4, S, DL);
-                const unsigned char* ggemm_spv = gpu_s2_use_s3_g ? gemm_s3_batch_spv : gemm_s2_batch_spv;
-                unsigned int         ggemm_len = gpu_s2_use_s3_g ? gemm_s3_batch_spv_len : gemm_s2_batch_spv_len;
-                const unsigned char* ugemm_spv = gpu_s2_use_s3_u ? gemm_s3_batch_spv : gemm_s2_batch_spv;
-                unsigned int         ugemm_len = gpu_s2_use_s3_u ? gemm_s3_batch_spv_len : gemm_s2_batch_spv_len;
-                const unsigned char* dgemm_spv = gpu_s2_use_s3_d ? gemm_s3_batch_spv : gemm_s2_batch_spv;
-                unsigned int         dgemm_len = gpu_s2_use_s3_d ? gemm_s3_batch_spv_len : gemm_s2_batch_spv_len;
+                b_s2_gate_b     = make_buf((size_t)batch_cap_b * max_s2_kh * 4, S, DL);
+                b_s2_up_b       = make_buf((size_t)batch_cap_b * max_s2_kh * 4, S, DL);
+                b_s2_h_b        = make_buf((size_t)batch_cap_b * max_s2_kh * 4, S, DL);
+                bool use_s3_cm  = has_coopmat && ((const void*)gemm_s3_coopmat_spv != (const void*)gemm_s3_batch_spv);
+                const unsigned char* s3_gemm_spv = use_s3_cm ? gemm_s3_coopmat_spv     : gemm_s3_batch_spv;
+                unsigned int         s3_gemm_len = use_s3_cm ? gemm_s3_coopmat_spv_len : gemm_s3_batch_spv_len;
+                const unsigned char* ggemm_spv = gpu_s2_use_s3_g ? s3_gemm_spv : gemm_s2_batch_spv;
+                unsigned int         ggemm_len = gpu_s2_use_s3_g ? s3_gemm_len : gemm_s2_batch_spv_len;
+                const unsigned char* ugemm_spv = gpu_s2_use_s3_u ? s3_gemm_spv : gemm_s2_batch_spv;
+                unsigned int         ugemm_len = gpu_s2_use_s3_u ? s3_gemm_len : gemm_s2_batch_spv_len;
+                const unsigned char* dgemm_spv = gpu_s2_use_s3_d ? s3_gemm_spv : gemm_s2_batch_spv;
+                unsigned int         dgemm_len = gpu_s2_use_s3_d ? s3_gemm_len : gemm_s2_batch_spv_len;
                 for (int s = 0; s < MAX_S2_SLABS; ++s) {
                     p_s2_g_gemm[s] = make_pipe_mem(ggemm_spv, ggemm_len, {b_slab_s2[s], b_slab_s2[s], s2_xn_b,     b_s2_gate_b}, 36);
                     p_s2_u_gemm[s] = make_pipe_mem(ugemm_spv, ugemm_len, {b_slab_s2[s], b_slab_s2[s], s2_xn_b,     b_s2_up_b},   36);
@@ -1545,12 +1552,12 @@
                     b_aout_rot_b = make_buf((size_t)batch_cap_b * (size_t)aout_dim * 4ULL, S, DL);
                     VkBuf& q_in = use_q8_dp4a ? b_qx_xn   : b_xn_rot;
                     VkBuf& o_in = use_q8_dp4a ? b_qx_aout : b_aout_rot;
-                    p_s3_q      = make_pipe_mem(s3_spv,            s3_len,                {b_slab_attn_s3, b_slab_attn_s3, q_in,         b_q},     32);
-                    p_s3_o      = make_pipe_mem(s3_spv,            s3_len,                {b_slab_attn_s3, b_slab_attn_s3, o_in,         b_sub},   32);
-                    p_s3_qb     = make_pipe_mem(s3b_spv,           s3b_len,               {b_slab_attn_s3, b_slab_attn_s3, b_xn_rot_b,   b_q_b},   32);
-                    p_s3_ob     = make_pipe_mem(s3b_spv,           s3b_len,               {b_slab_attn_s3, b_slab_attn_s3, b_aout_rot_b, b_sub_b}, 32);
-                    p_s3_q_gemm = make_pipe_mem(gemm_s3_batch_spv, gemm_s3_batch_spv_len, {b_slab_attn_s3, b_slab_attn_s3, b_xn_rot_b,   b_q_b},   36);
-                    p_s3_o_gemm = make_pipe_mem(gemm_s3_batch_spv, gemm_s3_batch_spv_len, {b_slab_attn_s3, b_slab_attn_s3, b_aout_rot_b, b_sub_b}, 36);
+                    p_s3_q      = make_pipe_mem(s3_spv,      s3_len,      {b_slab_attn_s3, b_slab_attn_s3, q_in,         b_q},     32);
+                    p_s3_o      = make_pipe_mem(s3_spv,      s3_len,      {b_slab_attn_s3, b_slab_attn_s3, o_in,         b_sub},   32);
+                    p_s3_qb     = make_pipe_mem(s3b_spv,     s3b_len,     {b_slab_attn_s3, b_slab_attn_s3, b_xn_rot_b,   b_q_b},   32);
+                    p_s3_ob     = make_pipe_mem(s3b_spv,     s3b_len,     {b_slab_attn_s3, b_slab_attn_s3, b_aout_rot_b, b_sub_b}, 32);
+                    p_s3_q_gemm = make_pipe_mem(s3_gemm_spv, s3_gemm_len, {b_slab_attn_s3, b_slab_attn_s3, b_xn_rot_b,   b_q_b},   36);
+                    p_s3_o_gemm = make_pipe_mem(s3_gemm_spv, s3_gemm_len, {b_slab_attn_s3, b_slab_attn_s3, b_aout_rot_b, b_sub_b}, 36);
                     p_fwht128_aout  = make_pipe_mem(fwht128_vec_spv, fwht128_vec_spv_len, {b_aout,   b_aout_rot,   b_s2_inv_s}, 16);
                     p_fwht128_aoutb = make_pipe_mem(fwht128_vec_spv, fwht128_vec_spv_len, {b_aout_b, b_aout_rot_b, b_s2_inv_s}, 16);
                 }
@@ -1914,9 +1921,9 @@
                     upload_chunked(b_lm_s2, lm_host.data(), lm2_tot);
                     b_lm_out = make_buf((size_t)Vc * 4ULL, S, DL);
                     b_lm_rb  = make_buf((size_t)Vc * 4ULL, S, HC);
-                    if (use_q8_dp4a && b_qx_xn.buf == VK_NULL_HANDLE) {
-                        b_qx_xn = make_buf(std::max<size_t>(256ULL, (size_t)(H >> 6) * 80ULL), S, DL);
-                        p_fwht128_q8_xn = make_pipe_mem(fwht128_q8_spv, fwht128_q8_spv_len, {b_xn, b_qx_xn, b_s2_inv_s}, 16);
+                    if (use_q8_dp4a && p_fwht128_q8_xn.pipe == VK_NULL_HANDLE) {
+                        if (b_qx_xn.buf == VK_NULL_HANDLE) b_qx_xn = make_buf(std::max<size_t>(256ULL, (size_t)(H >> 6) * 80ULL), S, DL);
+                        p_fwht128_q8_xn = make_pipe_mem(fwht128_q8_fast_spv, fwht128_q8_fast_spv_len, {b_xn, b_qx_xn, b_s2_inv_s}, 16);
                     } else if (s2_use_fwht && p_fwht128_xn.pipe == VK_NULL_HANDLE) {
                         p_fwht128_xn = make_pipe_mem(fwht128_vec_spv, fwht128_vec_spv_len, {b_xn, b_xn_rot, b_s2_inv_s}, 16);
                     }

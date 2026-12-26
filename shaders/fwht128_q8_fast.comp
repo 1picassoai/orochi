@@ -1,0 +1,86 @@
+#version 450
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+// OROCHI Pure Vulkan 1.2 — Zero-SMEM, Zero-Barrier 1-Warp vec4 FWHT-128 + Q8_1 Pre-Quantizer
+// - 32 threads (1 warp) per 128-float block: 100% 128-bit coalesced vec4 reads, ZERO workgroup barriers on Wave32/64!
+// - Strides 1 & 2 pure in-register inside vec4; strides 4..64 via 5 subgroupShuffleXor ops!
+// - Both 64-float Q8_1 chunks quantized simultaneously across all 32 lanes (100% lane utilization vs 25% before!)
+// - Includes automatic portable fallback for gl_SubgroupSize < 32 (Intel Xe Wave16).
+// Dispatch: ((N + 127) / 128, 1, 1) x (32, 1, 1)
+layout(local_size_x = 32) in;
+
+layout(std430, binding = 0) readonly buffer InBuf    { vec4  x_in[]; };
+layout(std430, binding = 1) writeonly buffer OutQ8   { uint  qx_out[]; };
+layout(std430, binding = 2) readonly buffer ScaleBuf { float inv_s[]; };
+
+layout(push_constant) uniform PC {
+    uint N;      // total floats (multiple of 128)
+    uint H;      // >0 scales x_in by inv_s[s_off + (idx % H)]
+    uint s_off;
+    uint mode;   // 0 = FWHT-128 + Q8_1, 1 = Q8_1 only (no FWHT)
+} pc;
+
+shared vec4 s_fb[32]; // Only touched if gl_SubgroupSize < 32
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint blk  = gl_WorkGroupID.x;
+    uint idx4 = blk * 32u + lane;
+    uint n4   = pc.N >> 2u;
+
+    vec4 v = (idx4 < n4) ? x_in[idx4] : vec4(0.0);
+    if (pc.H > 0u && idx4 < n4) {
+        uint base_i = idx4 << 2u;
+        v.x *= inv_s[pc.s_off + ((base_i + 0u) % pc.H)];
+        v.y *= inv_s[pc.s_off + ((base_i + 1u) % pc.H)];
+        v.z *= inv_s[pc.s_off + ((base_i + 2u) % pc.H)];
+        v.w *= inv_s[pc.s_off + ((base_i + 3u) % pc.H)];
+    }
+
+    if (pc.mode == 0u) {
+        // Strides 1 & 2 pure in-register inside vec4
+        v = vec4(v.x + v.y, v.x - v.y, v.z + v.w, v.z - v.w);
+        v = vec4(v.x + v.z, v.y + v.w, v.x - v.z, v.y - v.w);
+        vec4 p;
+        p = subgroupShuffleXor(v, 1u); v = ((lane & 1u) == 0u) ? (v + p) : (p - v);
+        p = subgroupShuffleXor(v, 2u); v = ((lane & 2u) == 0u) ? (v + p) : (p - v);
+        p = subgroupShuffleXor(v, 4u); v = ((lane & 4u) == 0u) ? (v + p) : (p - v);
+        p = subgroupShuffleXor(v, 8u); v = ((lane & 8u) == 0u) ? (v + p) : (p - v);
+        if (gl_SubgroupSize >= 32u) {
+            p = subgroupShuffleXor(v, 16u);
+            v = ((lane & 16u) == 0u) ? (v + p) : (p - v);
+        } else {
+            s_fb[lane] = v;
+            barrier();
+            p = s_fb[lane ^ 16u];
+            v = ((lane & 16u) == 0u) ? (v + p) : (p - v);
+        }
+        v *= 0.08838834764831845; // 1 / sqrt(128)
+    }
+
+    uint ch_loc = lane >> 4u; // 0 or 1
+    uint l16    = lane & 15u; // 0..15
+    vec4 af = abs(v);
+    float mx = max(max(af.x, af.y), max(af.z, af.w));
+    mx = max(mx, subgroupShuffleXor(mx, 1u));
+    mx = max(mx, subgroupShuffleXor(mx, 2u));
+    mx = max(mx, subgroupShuffleXor(mx, 4u));
+    mx = max(mx, subgroupShuffleXor(mx, 8u));
+
+    float sm = (v.x + v.y) + (v.z + v.w);
+    sm += subgroupShuffleXor(sm, 1u);
+    sm += subgroupShuffleXor(sm, 2u);
+    sm += subgroupShuffleXor(sm, 4u);
+    sm += subgroupShuffleXor(sm, 8u);
+
+    float inv_mx = (mx > 1e-12) ? (1.0 / mx) : 0.0;
+    uint chunk_g = (blk << 1u) + ch_loc;
+    uint out_u32 = chunk_g * 20u;
+    qx_out[out_u32 + l16] = packSnorm4x8(v * inv_mx);
+    if (l16 == 0u) {
+        qx_out[out_u32 + 16u] = floatBitsToUint(mx * (1.0 / 127.0));
+        qx_out[out_u32 + 17u] = floatBitsToUint(sm);
+        qx_out[out_u32 + 18u] = 0u;
+        qx_out[out_u32 + 19u] = 0u;
+    }
+}

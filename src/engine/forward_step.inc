@@ -59,7 +59,9 @@
 
         bool xn_ready = false;
         bool qx_xn_ready = false;
-        const bool fuse_pn_q8 = false;
+        const bool wave32_ok   = (min_subgroup_size >= 32u) || (has_subgroup_size_control && min_subgroup_size <= 32u && 32u <= max_subgroup_size);
+        const bool fuse_pn_q8  = use_q8_dp4a && (s2_fold_alpha <= 0.0f) && !s2_use_full_fwht && ((H & 127) == 0) && wave32_ok;
+        const bool fuse_att_q8 = attn_qo_s3 && use_q8_dp4a && !s2_use_full_fwht && wave32_ok;
         for (int li = 0; li < C.num_hidden_layers; ++li) {
             const auto& L = model.layers[li];
             if (!xn_ready) {
@@ -71,6 +73,8 @@
             xn_ready = false;
 
             if (attn_qo_s3) {
+                emit_s4(p_sl_k, L.wk);
+                if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
                 if (!qx_xn_ready) {
                     struct FwhtPC { uint32_t N, H, s_off, mode; } fwx{(uint32_t)H, 0u, 0u, 0u};
                     dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
@@ -81,8 +85,6 @@
                 uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
                 GemvS4PC pq3{(uint32_t)(mq.off_q >> 4), (uint32_t)(mq.off_sz >> 2), 0u, 0u, (uint32_t)mq.M, (uint32_t)mq.K, a3_g256, 1.0f};
                 dispatch(p_s3_q, &pq3, sizeof(pq3), use_q8_dp4a ? (((uint32_t)mq.M + 7u) / 8u) : (((uint32_t)mq.M + 15u) / 16u));
-                emit_s4(p_sl_k, L.wk);
-                if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
             } else {
                 emit_s4(p_sl_q, L.wq);
                 emit_s4(p_sl_k, L.wk);
@@ -100,10 +102,13 @@
             float l_theta = C.layer_rope_theta(li);
             float l_asc   = (C.attn_scale_override > 0.0f) ? C.attn_scale_override : (1.0f / std::sqrt((float)lhd));
             uint32_t win_len = (L.is_sliding && C.sliding_window > 0) ? (uint32_t)C.sliding_window : 0u;
+            bool do_attn_q8 = fuse_att_q8 && (lhd >= 128u) && ((lhd & 127u) == 0u) &&
+                              ((uint32_t)gpu_s3_wo[li].K == (uint32_t)C.num_attention_heads * lhd);
             uint32_t flags = (L.has_qk_norm ? 1u : 0u) | (C.one_plus_w_norm ? 2u : 0u)
                            | (L.has_qkv_bias ? 4u : 0u) | (C.has_q_gate ? 8u : 0u)
                            | (C.has_v_norm ? 16u : 0u) | (L.k_eq_v ? 32u : 0u)
-                           | (C.layer_rope_prop(li) ? 64u : 0u);
+                           | (C.layer_rope_prop(li) ? 64u : 0u)
+                           | (do_attn_q8 ? 128u : 0u);
             uint32_t n_splits = (win_len > 0u) ? ns_slide : ns_glob;
             uint32_t G = (uint32_t)C.num_attention_heads / std::max(1u, lnkv);
             uint32_t g_chunks = (lhd == 128u) ? ((G + 15u) >> 4u) : ((G + 7u) >> 3u);
@@ -125,9 +130,11 @@
             barrier_compute();
             if (attn_qo_s3) {
                 const auto& mo = gpu_s3_wo[li];
-                struct FwhtPC { uint32_t N, H, s_off, mode; } fwo{(uint32_t)mo.K, 0u, 0u, 0u};
-                dispatch(use_q8_dp4a ? p_fwht128_q8_aout : p_fwht128_aout, &fwo, sizeof(fwo), ((uint32_t)mo.K + 127u) / 128u);
-                barrier_compute();
+                if (!do_attn_q8) {
+                    struct FwhtPC { uint32_t N, H, s_off, mode; } fwo{(uint32_t)mo.K, 0u, 0u, 0u};
+                    dispatch(use_q8_dp4a ? p_fwht128_q8_aout : p_fwht128_aout, &fwo, sizeof(fwo), ((uint32_t)mo.K + 127u) / 128u);
+                    barrier_compute();
+                }
                 uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
                 GemvS4PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2), 0u, 0u, (uint32_t)mo.M, (uint32_t)mo.K, a3_g256, 1.0f};
                 dispatch(p_s3_o, &po3, sizeof(po3), use_q8_dp4a ? (((uint32_t)mo.M + 7u) / 8u) : (((uint32_t)mo.M + 15u) / 16u));
@@ -142,8 +149,9 @@
             if (L.has_post_norms) {
                 if ((H & 3) == 0 && (L.post_ln_off & 3u) == 0u && (L.pre_ff_ln_off & 3u) == 0u) {
                     bool do_q8 = fuse_pn_q8 && all_s2_zero_tail && gpu_s2_active && L.gpu_exp_slab == 3 && gpu_s2_k[li] > 0;
+                    uint32_t pn_f = opw | (do_q8 ? (4u | (s2_use_fwht ? 0u : 8u)) : 0u);
                     struct PostNormPC { uint32_t w1, w2, N, flags; float eps1, eps2, cold_sc, lsc; };
-                    PostNormPC ppc{L.post_ln_off, L.pre_ff_ln_off, (uint32_t)H, opw | (do_q8 ? 4u : 0u), post_eps, C.rms_norm_eps, 1.0f, 1.0f};
+                    PostNormPC ppc{L.post_ln_off, L.pre_ff_ln_off, (uint32_t)H, pn_f, post_eps, C.rms_norm_eps, 1.0f, 1.0f};
                     dispatch(p_post_norm_add_norm, &ppc, sizeof(ppc), 1);
                     barrier_compute();
                     qx_xn_ready = do_q8;
@@ -159,11 +167,13 @@
                     qx_xn_ready = false;
                 }
             } else {
-                // Fused b_x += b_sub + RMSNorm(b_x) -> b_xn (saves 52 dispatches + 52 barriers!)
-                RmsPC r2{L.post_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                // Fused b_x += b_sub + RMSNorm(b_x) -> b_xn (+ fused FWHT-128 & Q8_1 -> b_qx_xn!)
+                bool do_q8 = fuse_pn_q8 && all_s2_zero_tail && gpu_s2_active && L.gpu_exp_slab == 3 && gpu_s2_k[li] > 0 && ((L.post_ln_off & 3u) == 0u);
+                uint32_t rf = opw | (do_q8 ? (2u | (s2_use_fwht ? 0u : 4u)) : 0u);
+                RmsPC r2{L.post_ln_off, (uint32_t)H, C.rms_norm_eps, rf};
                 dispatch(p_add_rmsnorm, &r2, sizeof(r2), 1);
                 barrier_compute();
-                qx_xn_ready = false;
+                qx_xn_ready = do_q8;
             }
 
             if (all_s2_zero_tail && gpu_s2_active && L.gpu_exp_slab == 3) {
@@ -303,11 +313,14 @@
             if (L.has_post_norms) {
                 uint32_t next_norm_off = (li + 1 < C.num_hidden_layers) ? model.layers[li + 1].in_ln_off : model.final_norm_off;
                 if (!do_steer_l && (H & 3) == 0 && (L.post_ff_ln_off & 3u) == 0u && (next_norm_off & 3u) == 0u) {
-                    bool do_q8 = fuse_pn_q8 && ((li + 1 < C.num_hidden_layers && attn_qo_s3) || (li + 1 == C.num_hidden_layers && gpu_lm_active && gpu_lm_is_s2));
+                    bool next_is_lm2 = (li + 1 == C.num_hidden_layers && gpu_lm_active && gpu_lm_is_s2);
+                    bool do_q8 = fuse_pn_q8 && ((li + 1 < C.num_hidden_layers && attn_qo_s3) || next_is_lm2);
+                    bool no_fw = next_is_lm2 && !s2_use_fwht;
+                    uint32_t pn_f = opw | (do_q8 ? (4u | (no_fw ? 8u : 0u)) : 0u);
                     struct PostNormPC { uint32_t w1, w2, N, flags; float eps1, eps2, cold_sc, lsc; };
-                    PostNormPC ppc{L.post_ff_ln_off, next_norm_off, (uint32_t)H, opw | (do_q8 ? 4u : 0u), post_eps, C.rms_norm_eps, 1.0f, L.layer_scalar};
+                    PostNormPC ppc{L.post_ff_ln_off, next_norm_off, (uint32_t)H, pn_f, post_eps, C.rms_norm_eps, 1.0f, L.layer_scalar};
                     dispatch(p_post_norm_add_norm, &ppc, sizeof(ppc), 1);
-                    barrier_compute();
+                    if (li + 1 < C.num_hidden_layers) barrier_compute();
                     xn_ready = true;
                     qx_xn_ready = do_q8;
                 } else {
@@ -340,13 +353,17 @@
                 xn_ready = false;
                 qx_xn_ready = false;
             } else {
-                // Fuse b_x += b_sub with NEXT layer's in_ln_off OR final_norm_off (saves 52 more dispatches + 52 barriers!)
+                // Fuse b_x += b_sub + NEXT layer's in_ln_off (or final_norm_off) + FWHT-128 & Q8_1!
                 uint32_t next_norm_off = (li + 1 < C.num_hidden_layers) ? model.layers[li + 1].in_ln_off : model.final_norm_off;
-                RmsPC rn{next_norm_off, (uint32_t)H, C.rms_norm_eps, opw};
+                bool next_is_lm2 = (li + 1 == C.num_hidden_layers && gpu_lm_active && gpu_lm_is_s2);
+                bool do_q8 = fuse_pn_q8 && ((next_norm_off & 3u) == 0u) && ((li + 1 < C.num_hidden_layers && attn_qo_s3) || next_is_lm2);
+                bool no_fw = next_is_lm2 && !s2_use_fwht;
+                uint32_t rf = opw | (do_q8 ? (2u | (no_fw ? 4u : 0u)) : 0u);
+                RmsPC rn{next_norm_off, (uint32_t)H, C.rms_norm_eps, rf};
                 dispatch(p_add_rmsnorm, &rn, sizeof(rn), 1);
-                barrier_compute();
+                if (li + 1 < C.num_hidden_layers) barrier_compute();
                 xn_ready = true;
-                qx_xn_ready = false;
+                qx_xn_ready = do_q8;
             }
         }
 
@@ -421,6 +438,9 @@
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = 0;
 
+        const bool wave32_ok   = (min_subgroup_size >= 32u) || (has_subgroup_size_control && min_subgroup_size <= 32u && 32u <= max_subgroup_size);
+        const bool fuse_pn_q8  = use_q8_dp4a && (s2_fold_alpha <= 0.0f) && !s2_use_full_fwht && ((H & 127) == 0) && wave32_ok;
+        const bool fuse_att_q8 = attn_qo_s3 && use_q8_dp4a && !s2_use_full_fwht && wave32_ok;
         for (int li = 0; li < Lc; ++li) {
             const auto& L = model.layers[li];
             uint32_t kh  = (uint32_t)L.gpu_hot_experts;
@@ -434,6 +454,7 @@
             ORO_VK_CHECK(vkBeginCommandBuffer(cmd, &bi));
             struct PostNormPC { uint32_t w1, w2, N, flags; float eps1, eps2, csc, lsc; };
             bool in_ln_done = false;
+            bool qx_in_ready = false;
             if (li == 0) {
                 VkBufferCopy c_emb{0, 0, (VkDeviceSize)H * 4};
                 vkCmdCopyBuffer(cmd, b_io.buf, b_x.buf, 1, &c_emb);
@@ -442,11 +463,13 @@
                 const auto& P = model.layers[li - 1];
                 if (P.has_post_norms) {
                     if ((H & 3) == 0 && (P.post_ff_ln_off & 3u) == 0u && (L.in_ln_off & 3u) == 0u) {
-                        PostNormPC ppc{P.post_ff_ln_off, L.in_ln_off, (uint32_t)H, opw | (k_tail_prev > 0 ? 2u : 0u),
+                        bool do_q8 = fuse_pn_q8 && attn_qo_s3;
+                        PostNormPC ppc{P.post_ff_ln_off, L.in_ln_off, (uint32_t)H, opw | (k_tail_prev > 0 ? 2u : 0u) | (do_q8 ? 4u : 0u),
                                        post_eps, C.rms_norm_eps, cold_scale, P.layer_scalar};
                         dispatch(p_post_norm_add_norm, &ppc, sizeof(ppc), 1);
                         barrier_compute();
                         in_ln_done = true;
+                        qx_in_ready = do_q8;
                     } else {
                         if (k_tail_prev > 0) {
                             dispatch(p_add_io_sub, &vc, sizeof(vc), ((uint32_t)H + 255u) / 256u);
@@ -475,14 +498,16 @@
             }
 
             if (attn_qo_s3) {
-                struct FwhtPC { uint32_t N, H, s_off, mode; } fwx{(uint32_t)H, 0u, 0u, 0u};
-                dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
-                barrier_compute();
+                emit_s4(p_sl_k, L.wk);
+                if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
+                if (!qx_in_ready) {
+                    struct FwhtPC { uint32_t N, H, s_off, mode; } fwx{(uint32_t)H, 0u, 0u, 0u};
+                    dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                    barrier_compute();
+                }
                 const auto& mq = gpu_s3_wq[li];
                 GemvS4PC pq3{(uint32_t)(mq.off_q >> 4), (uint32_t)(mq.off_sz >> 2), 0u, 0u, (uint32_t)mq.M, (uint32_t)mq.K, a3_g256, 1.0f};
                 dispatch(p_s3_q, &pq3, sizeof(pq3), use_q8_dp4a ? (((uint32_t)mq.M + 7u) / 8u) : (((uint32_t)mq.M + 15u) / 16u));
-                emit_s4(p_sl_k, L.wk);
-                if (!L.k_eq_v) emit_s4(p_sl_v, L.wv);
             } else {
                 emit_s4(p_sl_q, L.wq);
                 emit_s4(p_sl_k, L.wk);
@@ -500,10 +525,13 @@
             float l_theta = C.layer_rope_theta(li);
             float l_asc   = (C.attn_scale_override > 0.0f) ? C.attn_scale_override : (1.0f / std::sqrt((float)lhd));
             uint32_t win_len = (L.is_sliding && C.sliding_window > 0) ? (uint32_t)C.sliding_window : 0u;
+            bool do_attn_q8 = fuse_att_q8 && (lhd >= 128u) && ((lhd & 127u) == 0u) &&
+                              ((uint32_t)gpu_s3_wo[li].K == (uint32_t)C.num_attention_heads * lhd);
             uint32_t flags = (L.has_qk_norm ? 1u : 0u) | (C.one_plus_w_norm ? 2u : 0u)
                            | (L.has_qkv_bias ? 4u : 0u) | (C.has_q_gate ? 8u : 0u)
                            | (C.has_v_norm ? 16u : 0u) | (L.k_eq_v ? 32u : 0u)
-                           | (C.layer_rope_prop(li) ? 64u : 0u);
+                           | (C.layer_rope_prop(li) ? 64u : 0u)
+                           | (do_attn_q8 ? 128u : 0u);
             uint32_t n_splits = (win_len > 0u) ? ns_slide : ns_glob;
             uint32_t G = (uint32_t)C.num_attention_heads / std::max(1u, lnkv);
             uint32_t g_chunks = (lhd == 128u) ? ((G + 15u) >> 4u) : ((G + 7u) >> 3u);
@@ -525,9 +553,11 @@
             barrier_compute();
             if (attn_qo_s3) {
                 const auto& mo = gpu_s3_wo[li];
-                struct FwhtPC { uint32_t N, H, s_off, mode; } fwo{(uint32_t)mo.K, 0u, 0u, 0u};
-                dispatch(use_q8_dp4a ? p_fwht128_q8_aout : p_fwht128_aout, &fwo, sizeof(fwo), ((uint32_t)mo.K + 127u) / 128u);
-                barrier_compute();
+                if (!do_attn_q8) {
+                    struct FwhtPC { uint32_t N, H, s_off, mode; } fwo{(uint32_t)mo.K, 0u, 0u, 0u};
+                    dispatch(use_q8_dp4a ? p_fwht128_q8_aout : p_fwht128_aout, &fwo, sizeof(fwo), ((uint32_t)mo.K + 127u) / 128u);
+                    barrier_compute();
+                }
                 GemvS4PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2), 0u, 0u, (uint32_t)mo.M, (uint32_t)mo.K, a3_g256, 1.0f};
                 dispatch(p_s3_o, &po3, sizeof(po3), use_q8_dp4a ? (((uint32_t)mo.M + 7u) / 8u) : (((uint32_t)mo.M + 15u) / 16u));
             } else {
@@ -537,11 +567,15 @@
             if (lora_active()) {
                 emit_lora_decode_1tok(p_lg1_a_aout, p_lg1_b_sub, lora_off_Ao(li), lora_off_Bo(li), (uint32_t)H, lora_aout_dim());
             }
+            bool qx_mlp_ready = false;
             if (L.has_post_norms) {
                 if ((H & 3) == 0 && (L.post_ln_off & 3u) == 0u && (L.pre_ff_ln_off & 3u) == 0u) {
-                    PostNormPC ppc{L.post_ln_off, L.pre_ff_ln_off, (uint32_t)H, opw,
+                    bool do_q8 = fuse_pn_q8 && kh2 > 0u;
+                    uint32_t pn_f = opw | (do_q8 ? (4u | (s2_use_fwht ? 0u : 8u)) : 0u);
+                    PostNormPC ppc{L.post_ln_off, L.pre_ff_ln_off, (uint32_t)H, pn_f,
                                    post_eps, C.rms_norm_eps, 1.0f, 1.0f};
                     dispatch(p_post_norm_add_norm, &ppc, sizeof(ppc), 1);
+                    qx_mlp_ready = do_q8;
                 } else {
                     RmsPC rpa{L.post_ln_off, (uint32_t)H, post_eps, opw};
                     dispatch(p_rmsnorm_sub, &rpa, sizeof(rpa), 1);
@@ -552,8 +586,11 @@
                     dispatch(p_rmsnorm, &r2, sizeof(r2), 1);
                 }
             } else {
-                RmsPC r2{L.post_ln_off, (uint32_t)H, C.rms_norm_eps, opw};
+                bool do_q8 = fuse_pn_q8 && kh2 > 0u && ((L.post_ln_off & 3u) == 0u);
+                uint32_t rf = opw | (do_q8 ? (2u | (s2_use_fwht ? 0u : 4u)) : 0u);
+                RmsPC r2{L.post_ln_off, (uint32_t)H, C.rms_norm_eps, rf};
                 dispatch(p_add_rmsnorm, &r2, sizeof(r2), 1);
+                qx_mlp_ready = do_q8;
             }
             if (k_tail > 0) {
                 barrier(); // compute -> transfer
@@ -568,7 +605,9 @@
             cmd = cmd_mlp_h[li];
             ORO_VK_CHECK(vkResetCommandBuffer(cmd, 0));
             ORO_VK_CHECK(vkBeginCommandBuffer(cmd, &bi));
+            bool did_hyb_w1 = false;
             if (kh > 0u) {
+                did_hyb_w1 = true;
                 if (L.wgate.slab_id == L.wup.slab_id && L.wgate.M == L.wup.M && L.wgate.K == L.wup.K) {
                     struct GemvGuPC { uint32_t gq, gs, uq, us, M, K, act; float sc; };
                     GemvGuPC gupc{(uint32_t)(L.wgate.off_q >> 4), (uint32_t)(L.wgate.off_s >> 2),
@@ -583,7 +622,8 @@
                     dispatch(p_swiglu, &vsw, sizeof(vsw), (kh + 255u) / 256u);
                 }
             }
-            if (kh2 > 0u && (s2_use_fwht || use_q8_dp4a)) {
+            if (kh2 > 0u && (s2_use_fwht || use_q8_dp4a) && !qx_mlp_ready) {
+                did_hyb_w1 = true;
                 struct FwhtPC { uint32_t N, H, s_off, mode; };
                 FwhtPC fwx{(uint32_t)H, (s2_fold_alpha > 0.0f) ? (uint32_t)H : 0u, (uint32_t)(li * H), s2_use_fwht ? 0u : 1u};
                 dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
@@ -594,14 +634,16 @@
                     dispatch(p_fwht128_xn, &fwc, sizeof(fwc), 1u);
                 }
             }
-            barrier_compute();
+            if (did_hyb_w1) barrier_compute();
+            bool fused_d_addx = false;
             if (kh > 0u) emit_s4(p_sl_d, L.wdown);
             if (kh2 > 0u) {
                 const auto& mg = gpu_s2_gate[li];
                 const auto& mu = gpu_s2_up[li];
                 const auto& md = gpu_s2_down[li];
                 uint32_t s3_g256_f = gpu_s3_use_g256 ? 2u : 0u;
-                uint32_t d_add = (kh > 0u) ? 1u : 0u;
+                fused_d_addx = (!L.has_post_norms && kh == 0u && p_s2_d_x[md.slab_id].pipe != VK_NULL_HANDLE);
+                uint32_t d_add = (kh > 0u || fused_d_addx) ? 1u : 0u;
                 GemvS4PC pd2{(uint32_t)(md.off_q >> 4), (uint32_t)(md.off_sz >> 2), 0u, 0u, (uint32_t)md.M, (uint32_t)md.K, d_add | (gpu_s2_use_s3_d ? s3_g256_f : g256_f), 1.0f};
                 bool can_fused_gu = !repo_prune_active && ((!gpu_s2_use_s3_gu) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && use_q8_dp4a)) &&
                                     mg.slab_id == mu.slab_id && (s2_use_fwht || use_q8_dp4a) && p_s2_gu[mg.slab_id].pipe != VK_NULL_HANDLE;
@@ -654,9 +696,9 @@
                     }
                 }
                 barrier_compute();
-                dispatch(p_s2_d[md.slab_id], &pd2, sizeof(pd2), use_q8_dp4a ? (((uint32_t)md.M + 7u) / 8u) : (((uint32_t)md.M + 15u) / 16u));
+                dispatch(fused_d_addx ? p_s2_d_x[md.slab_id] : p_s2_d[md.slab_id], &pd2, sizeof(pd2), use_q8_dp4a ? (((uint32_t)md.M + 7u) / 8u) : (((uint32_t)md.M + 15u) / 16u));
             }
-            if (!L.has_post_norms) {
+            if (!L.has_post_norms && !fused_d_addx) {
                 barrier_compute();
                 dispatch(p_add_sub, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
             }
@@ -671,12 +713,16 @@
         const auto& LastL = model.layers[Lc - 1];
         struct PostNormPC { uint32_t w1, w2, N, flags; float eps1, eps2, csc, lsc; };
         bool fin_ln_done = false;
+        bool qx_lm_ready = false;
         if (LastL.has_post_norms) {
             if ((H & 3) == 0 && (LastL.post_ff_ln_off & 3u) == 0u && (model.final_norm_off & 3u) == 0u) {
-                PostNormPC ppc{LastL.post_ff_ln_off, model.final_norm_off, (uint32_t)H, opw | (k_tail_last > 0 ? 2u : 0u),
+                bool do_q8 = fuse_pn_q8 && gpu_lm_active && gpu_lm_is_s2;
+                uint32_t pn_f = opw | (k_tail_last > 0 ? 2u : 0u) | (do_q8 ? (4u | (s2_use_fwht ? 0u : 8u)) : 0u);
+                PostNormPC ppc{LastL.post_ff_ln_off, model.final_norm_off, (uint32_t)H, pn_f,
                                post_eps, C.rms_norm_eps, cold_scale, LastL.layer_scalar};
                 dispatch(p_post_norm_add_norm, &ppc, sizeof(ppc), 1);
                 fin_ln_done = true;
+                qx_lm_ready = do_q8;
             } else {
                 if (k_tail_last > 0) {
                     dispatch(p_add_io_sub, &vc, sizeof(vc), ((uint32_t)H + 255u) / 256u);
@@ -706,7 +752,7 @@
         vkCmdCopyBuffer(cmd, b_xn.buf, b_rb.buf, 1, &c_out);
         if (gpu_lm_active) {
             if (gpu_lm_is_s2) {
-                if (s2_use_fwht || use_q8_dp4a) {
+                if ((s2_use_fwht || use_q8_dp4a) && !qx_lm_ready) {
                     struct FwhtPC { uint32_t N, H, s_off, mode; };
                     FwhtPC fwx{(uint32_t)H, 0u, 0u, s2_use_fwht ? 0u : 1u};
                     dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
@@ -1012,10 +1058,15 @@
                 float l_theta = C.layer_rope_theta(li);
                 float l_asc   = (C.attn_scale_override > 0.0f) ? C.attn_scale_override : (1.0f / std::sqrt((float)lhd));
                 uint32_t win_len = (L.is_sliding && C.sliding_window > 0) ? (uint32_t)C.sliding_window : 0u;
+                const bool step_wave32 = (min_subgroup_size >= 32u) || (has_subgroup_size_control && min_subgroup_size <= 32u && 32u <= max_subgroup_size);
+                bool do_attn_q8 = attn_qo_s3 && use_q8_dp4a && !s2_use_full_fwht && step_wave32 &&
+                                  (lhd >= 128u) && ((lhd & 127u) == 0u) &&
+                                  ((uint32_t)gpu_s3_wo[li].K == (uint32_t)C.num_attention_heads * lhd);
                 uint32_t flags = (L.has_qk_norm ? 1u : 0u) | (C.one_plus_w_norm ? 2u : 0u)
                                | (L.has_qkv_bias ? 4u : 0u) | (C.has_q_gate ? 8u : 0u)
                                | (C.has_v_norm ? 16u : 0u) | (L.k_eq_v ? 32u : 0u)
-                               | (C.layer_rope_prop(li) ? 64u : 0u);
+                               | (C.layer_rope_prop(li) ? 64u : 0u)
+                               | (do_attn_q8 ? 128u : 0u);
                 uint32_t max_sp = MAX_ATTN_SPLITS;
                 if (const char* es = std::getenv("OROCHI_ATTN_SPLITS")) max_sp = (uint32_t)std::max(1, std::min((int)MAX_ATTN_SPLITS, std::atoi(es)));
                 uint32_t eff_t = (win_len > 0u) ? std::min<uint32_t>((uint32_t)pos + 1u, win_len) : ((uint32_t)pos + 1u);
@@ -1053,9 +1104,11 @@
                 barrier_compute();
                 if (attn_qo_s3) {
                     const auto& mo = gpu_s3_wo[li];
-                    struct FwhtPC { uint32_t N, H, s_off, mode; } fwo{(uint32_t)mo.K, 0u, 0u, 0u};
-                    dispatch(use_q8_dp4a ? p_fwht128_q8_aout : p_fwht128_aout, &fwo, sizeof(fwo), ((uint32_t)mo.K + 127u) / 128u);
-                    barrier_compute();
+                    if (!do_attn_q8) {
+                        struct FwhtPC { uint32_t N, H, s_off, mode; } fwo{(uint32_t)mo.K, 0u, 0u, 0u};
+                        dispatch(use_q8_dp4a ? p_fwht128_q8_aout : p_fwht128_aout, &fwo, sizeof(fwo), ((uint32_t)mo.K + 127u) / 128u);
+                        barrier_compute();
+                    }
                     GemvS4PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2), 0u, 0u, (uint32_t)mo.M, (uint32_t)mo.K, a3_g256, 1.0f};
                     dispatch(p_s3_o, &po3, sizeof(po3), use_q8_dp4a ? (((uint32_t)mo.M + 7u) / 8u) : (((uint32_t)mo.M + 15u) / 16u));
                 } else {
@@ -1267,6 +1320,7 @@
                         }
                     }
                     barrier_compute();
+                    bool fused_d_addx = false;
                     if (kh > 0u) emit_s4(p_sl_d, L.wdown);
                     if (kh2 > 0u) {
                         const auto& mg = gpu_s2_gate[li];
@@ -1274,7 +1328,8 @@
                         const auto& md = gpu_s2_down[li];
                         uint32_t g256_f = s2_use_g256 ? 2u : 0u;
                         uint32_t s3_g256_f = gpu_s3_use_g256 ? 2u : 0u;
-                        uint32_t d_add  = (kh > 0u) ? 1u : 0u;
+                        fused_d_addx = (!L.has_post_norms && kh == 0u && p_s2_d_x[md.slab_id].pipe != VK_NULL_HANDLE);
+                        uint32_t d_add  = (kh > 0u || fused_d_addx) ? 1u : 0u;
                         GemvS4PC pd2{(uint32_t)(md.off_q >> 4), (uint32_t)(md.off_sz >> 2), 0u, 0u, (uint32_t)md.M, (uint32_t)md.K, d_add | (gpu_s2_use_s3_d ? s3_g256_f : g256_f), 1.0f};
                         bool can_fused_gu = ((!gpu_s2_use_s3_gu) || (gpu_s2_use_s3_g && gpu_s2_use_s3_u && use_q8_dp4a)) &&
                                             mg.slab_id == mu.slab_id && (s2_use_fwht || use_q8_dp4a) && p_s2_gu[mg.slab_id].pipe != VK_NULL_HANDLE;
@@ -1312,12 +1367,12 @@
                             }
                         }
                         barrier_compute();
-                        dispatch(p_s2_d[md.slab_id], &pd2, sizeof(pd2), use_q8_dp4a ? (((uint32_t)md.M + 7u) / 8u) : (((uint32_t)md.M + 15u) / 16u));
+                        dispatch(fused_d_addx ? p_s2_d_x[md.slab_id] : p_s2_d[md.slab_id], &pd2, sizeof(pd2), use_q8_dp4a ? (((uint32_t)md.M + 7u) / 8u) : (((uint32_t)md.M + 15u) / 16u));
                     }
                     barrier_compute();
                     if (!L.has_post_norms) {
-                        dispatch(p_add_sub, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
-                        if (k_tail <= 0) { barrier(); continue; }
+                        if (!fused_d_addx) dispatch(p_add_sub, &va, sizeof(va), ((uint32_t)H + 255u) / 256u);
+                        if (k_tail <= 0) { if (!fused_d_addx) barrier(); continue; }
                     } else if (k_tail <= 0) {
                         RmsPC rpf{L.post_ff_ln_off, (uint32_t)H, post_eps, opw};
                         dispatch(p_rmsnorm_sub, &rpf, sizeof(rpf), 1);

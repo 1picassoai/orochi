@@ -132,6 +132,17 @@
                            x_str_f32 >> 2, y_str_f32, (uint32_t)m.M, (uint32_t)m.K, (uint32_t)B, 1.0f};
             dispatch2d(pipes[m.slab_id], &pc, sizeof(pc), ((uint32_t)m.M + 15u) / 16u, ((uint32_t)B + 15u) / 16u);
         };
+        struct GemmS2PC { uint32_t q, s, x_str, y_str, M, K, B, add; float sc; };
+        const bool s3_cm = has_coopmat && ((const void*)gemm_s3_coopmat_spv != (const void*)gemm_s3_batch_spv);
+        auto emit_s23 = [&](const VkPipe& pipe, const S2Matrix& m, uint32_t x_str_f32, uint32_t y_str_f32, uint32_t add_flags, bool is_s3) {
+            GemmS2PC pc{(uint32_t)(m.off_q >> 4), (uint32_t)(m.off_sz >> 2),
+                        x_str_f32 >> 2, y_str_f32, (uint32_t)m.M, (uint32_t)m.K, (uint32_t)B, add_flags, 1.0f};
+            if (is_s3 && s3_cm) {
+                dispatch2d(pipe, &pc, sizeof(pc), ((uint32_t)m.M + 127u) / 128u, ((uint32_t)B + 63u) / 64u);
+            } else {
+                dispatch2d(pipe, &pc, sizeof(pc), ((uint32_t)m.M + 15u) / 16u, ((uint32_t)B + 15u) / 16u);
+            }
+        };
         uint32_t opw = C.one_plus_w_norm ? 1u : 0u;
         const float post_eps = (C.post_norm_eps > 0.0f) ? C.post_norm_eps : C.rms_norm_eps;
         (void)post_eps;
@@ -197,10 +208,7 @@
                     const auto& mq = gpu_s3_wq[li];
                     uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
                     if (B > 1 && p_s3_q_gemm.pipe != VK_NULL_HANDLE) {
-                        struct GemmS2PC { uint32_t q, s, x_str, y_str, M, K, B, add; float sc; };
-                        GemmS2PC pq3{(uint32_t)(mq.off_q >> 4), (uint32_t)(mq.off_sz >> 2),
-                                     (uint32_t)(H >> 2), q_proj_out, (uint32_t)mq.M, (uint32_t)mq.K, (uint32_t)B, a3_g256, 1.0f};
-                        dispatch2d(p_s3_q_gemm, &pq3, sizeof(pq3), ((uint32_t)mq.M + 15u) / 16u, ((uint32_t)B + 15u) / 16u);
+                        emit_s23(p_s3_q_gemm, mq, (uint32_t)H, q_proj_out, a3_g256, true);
                     } else {
                         for (int b = 0; b < B; ++b) {
                             GemvS4PC pq3{(uint32_t)(mq.off_q >> 4), (uint32_t)(mq.off_sz >> 2),
@@ -293,10 +301,7 @@
                     const auto& mo = gpu_s3_wo[li];
                     uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
                     if (B > 1 && p_s3_o_gemm.pipe != VK_NULL_HANDLE) {
-                        struct GemmS2PC { uint32_t q, s, x_str, y_str, M, K, B, add; float sc; };
-                        GemmS2PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2),
-                                     (uint32_t)(aout_dim >> 2), (uint32_t)H, (uint32_t)mo.M, (uint32_t)mo.K, (uint32_t)B, a3_g256, 1.0f};
-                        dispatch2d(p_s3_o_gemm, &po3, sizeof(po3), ((uint32_t)mo.M + 15u) / 16u, ((uint32_t)B + 15u) / 16u);
+                        emit_s23(p_s3_o_gemm, mo, aout_dim, (uint32_t)H, a3_g256, true);
                     } else {
                         for (int b = 0; b < B; ++b) {
                             GemvS4PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2),
@@ -407,15 +412,12 @@
                             barrier_compute();
                         }
                     }
-                    if (!gpu_s2_use_s3_gu && !gpu_s2_use_s3_d && B > 1) {
-                        uint32_t g256_f = s2_use_g256 ? 2u : 0u;
-                        struct GemmS2PC { uint32_t q, s, x_str, y_str, M, K, B, add; float sc; };
-                        GemmS2PC pg2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2), (uint32_t)(H >> 2), kh2, (uint32_t)mg.M, (uint32_t)mg.K, (uint32_t)B, g256_f, 1.0f};
-                        GemmS2PC pu2{(uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2), (uint32_t)(H >> 2), kh2, (uint32_t)mu.M, (uint32_t)mu.K, (uint32_t)B, g256_f, 1.0f};
-                        GemmS2PC pd2{(uint32_t)(md.off_q >> 4), (uint32_t)(md.off_sz >> 2), (uint32_t)(kh2 >> 2), (uint32_t)H, (uint32_t)md.M, (uint32_t)md.K, (uint32_t)B, d_add | g256_f, 1.0f};
-                        uint32_t gy = ((uint32_t)B + 15u) / 16u;
-                        dispatch2d(p_s2_g_gemm[mg.slab_id], &pg2, sizeof(pg2), ((uint32_t)mg.M + 15u) / 16u, gy);
-                        dispatch2d(p_s2_u_gemm[mu.slab_id], &pu2, sizeof(pu2), ((uint32_t)mu.M + 15u) / 16u, gy);
+                    bool xray_s2_hook = (repo_profile_energy && xray_init) || (repo_prune_active && (lora_init || xray_init));
+                    if (B > 1 && !xray_s2_hook) {
+                        uint32_t g256_f    = s2_use_g256 ? 2u : 0u;
+                        uint32_t s3_g256_f = gpu_s3_use_g256 ? 2u : 0u;
+                        emit_s23(p_s2_g_gemm[mg.slab_id], mg, (uint32_t)H, kh2, gpu_s2_use_s3_g ? s3_g256_f : g256_f, gpu_s2_use_s3_g);
+                        emit_s23(p_s2_u_gemm[mu.slab_id], mu, (uint32_t)H, kh2, gpu_s2_use_s3_u ? s3_g256_f : g256_f, gpu_s2_use_s3_u);
                         barrier_compute();
                         VecPC vsw2{act_mode, (uint32_t)B * kh2, 1.0f, 0};
                         dispatch(p_swiglu_s2_b, &vsw2, sizeof(vsw2), ((uint32_t)B * kh2 + 255u) / 256u);
@@ -427,7 +429,7 @@
                             dispatch(p_fwht128_s2_hb, &fwh, sizeof(fwh), (fwh_n + 127u) / 128u);
                             barrier_compute();
                         }
-                        dispatch2d(p_s2_d_gemm[md.slab_id], &pd2, sizeof(pd2), ((uint32_t)md.M + 15u) / 16u, gy);
+                        emit_s23(p_s2_d_gemm[md.slab_id], md, kh2, (uint32_t)H, d_add | (gpu_s2_use_s3_d ? s3_g256_f : g256_f), gpu_s2_use_s3_d);
                     } else {
                         for (int b = 0; b < B; ++b) {
                             uint32_t g256_f = s2_use_g256 ? 2u : 0u;
@@ -571,10 +573,7 @@
                     const auto& mq = gpu_s3_wq[li];
                     uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
                     if (B > 1 && p_s3_q_gemm.pipe != VK_NULL_HANDLE) {
-                        struct GemmS2PC { uint32_t q, s, x_str, y_str, M, K, B, add; float sc; };
-                        GemmS2PC pq3{(uint32_t)(mq.off_q >> 4), (uint32_t)(mq.off_sz >> 2),
-                                     (uint32_t)(H >> 2), q_proj_out, (uint32_t)mq.M, (uint32_t)mq.K, (uint32_t)B, a3_g256, 1.0f};
-                        dispatch2d(p_s3_q_gemm, &pq3, sizeof(pq3), ((uint32_t)mq.M + 15u) / 16u, ((uint32_t)B + 15u) / 16u);
+                        emit_s23(p_s3_q_gemm, mq, (uint32_t)H, q_proj_out, a3_g256, true);
                     } else {
                         for (int b = 0; b < B; ++b) {
                             GemvS4PC pq3{(uint32_t)(mq.off_q >> 4), (uint32_t)(mq.off_sz >> 2),
@@ -655,10 +654,7 @@
                     const auto& mo = gpu_s3_wo[li];
                     uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
                     if (B > 1 && p_s3_o_gemm.pipe != VK_NULL_HANDLE) {
-                        struct GemmS2PC { uint32_t q, s, x_str, y_str, M, K, B, add; float sc; };
-                        GemmS2PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2),
-                                     (uint32_t)(aout_dim >> 2), (uint32_t)H, (uint32_t)mo.M, (uint32_t)mo.K, (uint32_t)B, a3_g256, 1.0f};
-                        dispatch2d(p_s3_o_gemm, &po3, sizeof(po3), ((uint32_t)mo.M + 15u) / 16u, ((uint32_t)B + 15u) / 16u);
+                        emit_s23(p_s3_o_gemm, mo, aout_dim, (uint32_t)H, a3_g256, true);
                     } else {
                         for (int b = 0; b < B; ++b) {
                             GemvS4PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2),
@@ -753,13 +749,8 @@
                 if (B > 1) {
                     uint32_t g256_f    = s2_use_g256 ? 2u : 0u;
                     uint32_t s3_g256_f = gpu_s3_use_g256 ? 2u : 0u;
-                    struct GemmS2PC { uint32_t q, s, x_str, y_str, M, K, B, add; float sc; };
-                    GemmS2PC pg2{(uint32_t)(mg.off_q >> 4), (uint32_t)(mg.off_sz >> 2), (uint32_t)(H >> 2), kh2, (uint32_t)mg.M, (uint32_t)mg.K, (uint32_t)B, gpu_s2_use_s3_g ? s3_g256_f : g256_f, 1.0f};
-                    GemmS2PC pu2{(uint32_t)(mu.off_q >> 4), (uint32_t)(mu.off_sz >> 2), (uint32_t)(H >> 2), kh2, (uint32_t)mu.M, (uint32_t)mu.K, (uint32_t)B, gpu_s2_use_s3_u ? s3_g256_f : g256_f, 1.0f};
-                    GemmS2PC pd2{(uint32_t)(md.off_q >> 4), (uint32_t)(md.off_sz >> 2), (uint32_t)(kh2 >> 2), (uint32_t)H, (uint32_t)md.M, (uint32_t)md.K, (uint32_t)B, d_add | (gpu_s2_use_s3_d ? s3_g256_f : g256_f), 1.0f};
-                    uint32_t gy = ((uint32_t)B + 15u) / 16u;
-                    dispatch2d(p_s2_g_gemm[mg.slab_id], &pg2, sizeof(pg2), ((uint32_t)mg.M + 15u) / 16u, gy);
-                    dispatch2d(p_s2_u_gemm[mu.slab_id], &pu2, sizeof(pu2), ((uint32_t)mu.M + 15u) / 16u, gy);
+                    emit_s23(p_s2_g_gemm[mg.slab_id], mg, (uint32_t)H, kh2, gpu_s2_use_s3_g ? s3_g256_f : g256_f, gpu_s2_use_s3_g);
+                    emit_s23(p_s2_u_gemm[mu.slab_id], mu, (uint32_t)H, kh2, gpu_s2_use_s3_u ? s3_g256_f : g256_f, gpu_s2_use_s3_u);
                     barrier();
                     VecPC vsw2{act_mode, (uint32_t)B * kh2, 1.0f, 0};
                     dispatch(p_swiglu_s2_b, &vsw2, sizeof(vsw2), ((uint32_t)B * kh2 + 255u) / 256u);
@@ -771,7 +762,7 @@
                         dispatch(p_fwht128_s2_hb, &fwh, sizeof(fwh), (fwh_n + 127u) / 128u);
                         barrier();
                     }
-                    dispatch2d(p_s2_d_gemm[md.slab_id], &pd2, sizeof(pd2), ((uint32_t)md.M + 15u) / 16u, gy);
+                    emit_s23(p_s2_d_gemm[md.slab_id], md, kh2, (uint32_t)H, d_add | (gpu_s2_use_s3_d ? s3_g256_f : g256_f), gpu_s2_use_s3_d);
                     barrier();
                 } else {
                 for (int b = 0; b < B; ++b) {
@@ -1207,10 +1198,15 @@
                     const auto& mo = gpu_s3_wo[li];
                     uint32_t a3_g256 = attn_qo_s3_g256 ? 2u : 0u;
                     if (B > 1 && p_s3_o_gemm.pipe != VK_NULL_HANDLE) {
+                        const bool s3_cm_moe = has_coopmat && ((const void*)gemm_s3_coopmat_spv != (const void*)gemm_s3_batch_spv);
                         struct GemmS2PC { uint32_t q, s, x_str, y_str, M, K, B, add; float sc; };
                         GemmS2PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2),
                                      (uint32_t)(aout_dim >> 2), (uint32_t)H, (uint32_t)mo.M, (uint32_t)mo.K, (uint32_t)B, a3_g256, 1.0f};
-                        dispatch2d(p_s3_o_gemm, &po3, sizeof(po3), ((uint32_t)mo.M + 15u) / 16u, ((uint32_t)B + 15u) / 16u);
+                        if (s3_cm_moe) {
+                            dispatch2d(p_s3_o_gemm, &po3, sizeof(po3), ((uint32_t)mo.M + 127u) / 128u, ((uint32_t)B + 63u) / 64u);
+                        } else {
+                            dispatch2d(p_s3_o_gemm, &po3, sizeof(po3), ((uint32_t)mo.M + 15u) / 16u, ((uint32_t)B + 15u) / 16u);
+                        }
                     } else {
                         for (int b = 0; b < B; ++b) {
                             GemvS4PC po3{(uint32_t)(mo.off_q >> 4), (uint32_t)(mo.off_sz >> 2),

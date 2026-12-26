@@ -98,7 +98,7 @@ public:
     VkPipe p_b1_q, p_b1_k, p_b1_v, p_b1_o, p_b1_g, p_b1_u, p_b1_d, p_b1_qkv, p_b1_z;
     VkPipe p_swiglu_b, p_add_sub_b, p_add_xn_b, p_rmsnorm_b, p_rmsnorm_sub_b, p_scale_xb, p_conv1d_b, p_deltanet_b;
     // 3-Tier GPU 2-bit Asymmetric OLS Lloyd-Max GEMV & B=16 GEMM pipelines (432 GB/s GDDR6, 2 slabs up to 7.2 GiB!)
-    VkPipe p_s2_g[MAX_S2_SLABS], p_s2_u[MAX_S2_SLABS], p_s2_gu[MAX_S2_SLABS], p_s2_d[MAX_S2_SLABS];
+    VkPipe p_s2_g[MAX_S2_SLABS], p_s2_u[MAX_S2_SLABS], p_s2_gu[MAX_S2_SLABS], p_s2_d[MAX_S2_SLABS], p_s2_d_x[MAX_S2_SLABS];
     VkPipe p_s2_gb[MAX_S2_SLABS], p_s2_ub[MAX_S2_SLABS], p_s2_db[MAX_S2_SLABS];
     VkPipe p_s2_g_gemm[MAX_S2_SLABS], p_s2_u_gemm[MAX_S2_SLABS], p_s2_d_gemm[MAX_S2_SLABS], p_swiglu_s2_b, p_fwht128_s2_hb;
     VkPipe p_fwht128_xn, p_fwht128_xnb, p_fwht128_h, p_fwht128_g2h, p_swiglu_fwht128;
@@ -365,7 +365,7 @@ public:
     };
     std::unordered_map<std::string, XrayProfile> xray_profiles;
 
-    inline int prefill_batch_size() const { return all_gpu_batch_active ? batch_cap_b : MAX_SPEC_B; }
+    inline int prefill_batch_size() const { return (all_gpu_batch_active || all_s2_zero_tail) ? batch_cap_b : MAX_SPEC_B; }
     inline bool spec_enabled() const { return !jit_active() && !lora_active() && (enable_ngram_spec || (dual_brain_active && spec_k > 0)); }
 
     // Modular engine implementation units (zero virtual-call overhead)

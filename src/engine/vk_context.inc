@@ -300,7 +300,7 @@
         free_pipe(p_rmsnorm_b); free_pipe(p_rmsnorm_sub_b); free_pipe(p_scale_xb);
         free_pipe(p_conv1d_b); free_pipe(p_deltanet_b);
         for (int s = 0; s < MAX_S2_SLABS; ++s) {
-            free_pipe(p_s2_g[s]); free_pipe(p_s2_u[s]); free_pipe(p_s2_gu[s]); free_pipe(p_s2_d[s]);
+            free_pipe(p_s2_g[s]); free_pipe(p_s2_u[s]); free_pipe(p_s2_gu[s]); free_pipe(p_s2_d[s]); free_pipe(p_s2_d_x[s]);
             free_pipe(p_s2_gb[s]); free_pipe(p_s2_ub[s]); free_pipe(p_s2_db[s]);
             free_pipe(p_s2_g_gemm[s]); free_pipe(p_s2_u_gemm[s]); free_pipe(p_s2_d_gemm[s]);
         }

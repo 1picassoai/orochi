@@ -1,0 +1,166 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+// OROCHI Pure Vulkan 1.2 — 1024-Thread Register-Cached Fused Residual Add + RMSNorm + In-Register FWHT-128 & Q8_1
+// Upgrades add_rmsnorm from 256 -> 1024 threads (0 redundant DRAM pass for H <= 8192) and fuses Q8_1 pre-quantization!
+// - flags bit 0 (1u): one_plus_w
+// - flags bit 1 (2u): emit_q8 (write Q8_1 to qx_out in-register with ZERO SMEM & ZERO extra barriers!)
+// - flags bit 2 (4u): skip_fwht (Q8_1 without FWHT-128)
+// Dispatch: (B, 1, 1) x (1024, 1, 1)
+layout(local_size_x = 1024) in;
+
+layout(std430, binding = 0) buffer          BufX   { vec4 x[];      };
+layout(std430, binding = 1) readonly buffer BufSub { vec4 sub[];    };
+layout(std430, binding = 2) readonly buffer Misc   { vec4 w[];      };
+layout(std430, binding = 3) writeonly buffer OutY  { vec4 y[];      };
+layout(std430, binding = 4) writeonly buffer OutQ8 { uint qx_out[]; };
+
+layout(push_constant) uniform PC {
+    uint w_off_f32;
+    uint N;
+    float eps;
+    uint flags;
+} pc;
+
+shared float s_sg[64];
+
+void emit_q8_warp(vec4 v, uint blk, uint lane, bool do_fwht) {
+    if (do_fwht) {
+        v = vec4(v.x + v.y, v.x - v.y, v.z + v.w, v.z - v.w);
+        v = vec4(v.x + v.z, v.y + v.w, v.x - v.z, v.y - v.w);
+        vec4 p;
+        p = subgroupShuffleXor(v,  1u); v = ((lane &  1u) == 0u) ? (v + p) : (p - v);
+        p = subgroupShuffleXor(v,  2u); v = ((lane &  2u) == 0u) ? (v + p) : (p - v);
+        p = subgroupShuffleXor(v,  4u); v = ((lane &  4u) == 0u) ? (v + p) : (p - v);
+        p = subgroupShuffleXor(v,  8u); v = ((lane &  8u) == 0u) ? (v + p) : (p - v);
+        p = subgroupShuffleXor(v, 16u); v = ((lane & 16u) == 0u) ? (v + p) : (p - v);
+        v *= 0.08838834764831845; // 1 / sqrt(128)
+    }
+
+    uint ch_loc = lane >> 4u;
+    uint l16    = lane & 15u;
+    vec4 af = abs(v);
+    float mx = max(max(af.x, af.y), max(af.z, af.w));
+    mx = max(mx, subgroupShuffleXor(mx, 1u));
+    mx = max(mx, subgroupShuffleXor(mx, 2u));
+    mx = max(mx, subgroupShuffleXor(mx, 4u));
+    mx = max(mx, subgroupShuffleXor(mx, 8u));
+
+    float sm = (v.x + v.y) + (v.z + v.w);
+    sm += subgroupShuffleXor(sm, 1u);
+    sm += subgroupShuffleXor(sm, 2u);
+    sm += subgroupShuffleXor(sm, 4u);
+    sm += subgroupShuffleXor(sm, 8u);
+
+    float inv_mx = (mx > 1e-12) ? (1.0 / mx) : 0.0;
+    uint chunk_g = (blk << 1u) + ch_loc;
+    uint out_u32 = chunk_g * 20u;
+    qx_out[out_u32 + l16] = packSnorm4x8(v * inv_mx);
+    if (l16 == 0u) {
+        qx_out[out_u32 + 16u] = floatBitsToUint(mx * (1.0 / 127.0));
+        qx_out[out_u32 + 17u] = floatBitsToUint(sm);
+        qx_out[out_u32 + 18u] = 0u;
+        qx_out[out_u32 + 19u] = 0u;
+    }
+}
+
+void main() {
+    uint tid     = gl_LocalInvocationID.x;
+    uint n4      = pc.N >> 2u;
+    uint n_blk   = pc.N >> 7u;
+    uint base4   = gl_WorkGroupID.x * n4;
+    uint base_b  = gl_WorkGroupID.x * n_blk;
+    uint woff4   = pc.w_off_f32 >> 2u;
+    bool opw     = (pc.flags & 1u) != 0u;
+    bool do_q8   = (pc.flags & 2u) != 0u;
+    bool do_fwht = (pc.flags & 4u) == 0u;
+
+    uint warp = tid >> 5u;
+    uint lane = tid & 31u;
+
+    if (n4 <= 2048u) {
+        vec4 x0 = vec4(0.0), x1 = vec4(0.0);
+        float ss = 0.0;
+        if (tid < n4) {
+            x0 = x[base4 + tid] + sub[base4 + tid];
+            x[base4 + tid] = x0;
+            ss += dot(x0, x0);
+        }
+        uint i1 = tid + 1024u;
+        if (i1 < n4) {
+            x1 = x[base4 + i1] + sub[base4 + i1];
+            x[base4 + i1] = x1;
+            ss += dot(x1, x1);
+        }
+        float sg = subgroupAdd(ss);
+        if (gl_SubgroupInvocationID == 0u) s_sg[gl_SubgroupID] = sg;
+        barrier();
+        if (gl_SubgroupSize == 32u && gl_NumSubgroups <= 32u) {
+            float v_r = (tid < gl_NumSubgroups) ? s_sg[tid] : 0.0;
+            if (tid < 32u) {
+                float tot = subgroupAdd(v_r);
+                if (tid == 0u) s_sg[0] = inversesqrt(tot / float(pc.N) + pc.eps);
+            }
+        } else if (tid == 0u) {
+            float tot = 0.0;
+            for (uint i = 0u; i < gl_NumSubgroups; ++i) tot += s_sg[i];
+            s_sg[0] = inversesqrt(tot / float(pc.N) + pc.eps);
+        }
+        barrier();
+        float inv = s_sg[0];
+
+        vec4 y0 = vec4(0.0);
+        if (tid < n4) {
+            vec4 wt = w[woff4 + tid];
+            y0 = x0 * inv * (opw ? (vec4(1.0) + wt) : wt);
+            y[base4 + tid] = y0;
+        }
+        if (do_q8 && warp < n_blk) {
+            emit_q8_warp(y0, base_b + warp, lane, do_fwht);
+        }
+
+        vec4 y1 = vec4(0.0);
+        if (i1 < n4) {
+            vec4 wt = w[woff4 + i1];
+            y1 = x1 * inv * (opw ? (vec4(1.0) + wt) : wt);
+            y[base4 + i1] = y1;
+        }
+        uint blk1 = warp + 32u;
+        if (do_q8 && blk1 < n_blk) {
+            emit_q8_warp(y1, base_b + blk1, lane, do_fwht);
+        }
+        return;
+    }
+
+    float ss = 0.0;
+    for (uint i = tid; i < n4; i += 1024u) {
+        vec4 v = x[base4 + i] + sub[base4 + i];
+        x[base4 + i] = v;
+        ss += dot(v, v);
+    }
+    float sg = subgroupAdd(ss);
+    if (gl_SubgroupInvocationID == 0u) s_sg[gl_SubgroupID] = sg;
+    barrier();
+    if (tid == 0u) {
+        float tot = 0.0;
+        for (uint i = 0u; i < gl_NumSubgroups; ++i) tot += s_sg[i];
+        s_sg[0] = inversesqrt(tot / float(pc.N) + pc.eps);
+    }
+    barrier();
+    float inv = s_sg[0];
+
+    for (uint base_blk = 0u; base_blk < n_blk; base_blk += 32u) {
+        uint b = base_blk + warp;
+        uint i = (b << 5u) + lane;
+        vec4 yv = vec4(0.0);
+        if (i < n4) {
+            vec4 wt = w[woff4 + i];
+            yv = x[base4 + i] * inv * (opw ? (vec4(1.0) + wt) : wt);
+            y[base4 + i] = yv;
+        }
+        if (do_q8 && b < n_blk) {
+            emit_q8_warp(yv, base_b + b, lane, do_fwht);
+        }
+    }
+}

@@ -1,0 +1,206 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_EXT_integer_dot_product : require
+
+// OROCHI Pure Vulkan 1.2 — GDDR7-Saturating 4-Lane/Group Coalesced 2x-Unrolled 4-DP4A 3.125/3.25-bit GEMV
+// - 4 lanes/128-weight group: 100% coalesced uvec2 weight loads (zero 48B-stride LSU replay!)
+// - 2 warps/WG x 2 sub-warps/warp x 2 rows/sub-warp = 8 rows/WG (matches ((M + 7) / 8, 1, 1))
+// - Both half-warps read IDENTICAL 4 groups of Q8_1 -> 4x L1D broadcast reuse & 5x fewer x_q4 LDG ops!
+// - 2x K-unrolled (8 groups = 384B = 3 exact 128B cache lines/row, 1,536B/warp in flight, ~38 regs/thread!)
+// - ZERO tail warp divergence for all K % 512 == 0 (K=6656 -> 13 exact tiles, K=19968 -> 39 exact tiles!)
+// - Supports add_mode bit 0 (+= for fused residual add into b_x or Tier-1+Tier-2 sum) & bit 1 (g256)!
+// Dispatch: ((M + 7) / 8, 1, 1) x (32, 2, 1)
+layout(local_size_x = 32, local_size_y = 2) in;
+
+layout(std430, binding = 0) readonly buffer SlabU2  { uvec2 w_u2[]; };
+layout(std430, binding = 1) readonly buffer SlabSZ  { uint  w_sz[]; };
+layout(std430, binding = 2) readonly buffer InQ8    { uvec4 x_q4[]; };
+layout(std430, binding = 3) buffer          OutY    { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint q_off_u4;   // byte_offset_qs / 16
+    uint s_off_u32;  // byte_offset_sz / 4
+    uint x_off_q5;   // chunk_offset * 5
+    uint y_off_f32;  // float offset in y_out
+    uint M;
+    uint K;          // multiple of 128 (or 256 if g256)
+    uint add_mode;   // bit 0: add (+=), bit 1: g256
+    float scale_out;
+} pc;
+
+int dot16_lo(uint w, uint h, ivec4 qx) {
+    int acc = dotPacked4x8EXT(int(( w        & 0x03030303u) | ((h << 2u) & 0x04040404u)), qx.x);
+    acc    += dotPacked4x8EXT(int(((w >> 2u) & 0x03030303u) | ((h << 1u) & 0x04040404u)), qx.y);
+    acc    += dotPacked4x8EXT(int(((w >> 4u) & 0x03030303u) | ( h        & 0x04040404u)), qx.z);
+    acc    += dotPacked4x8EXT(int(((w >> 6u) & 0x03030303u) | ((h >> 1u) & 0x04040404u)), qx.w);
+    return acc;
+}
+
+int dot16_hi(uint w, uint h, ivec4 qx) {
+    int acc = dotPacked4x8EXT(int(( w        & 0x03030303u) | ((h >> 2u) & 0x04040404u)), qx.x);
+    acc    += dotPacked4x8EXT(int(((w >> 2u) & 0x03030303u) | ((h >> 3u) & 0x04040404u)), qx.y);
+    acc    += dotPacked4x8EXT(int(((w >> 4u) & 0x03030303u) | ((h >> 4u) & 0x04040404u)), qx.z);
+    acc    += dotPacked4x8EXT(int(((w >> 6u) & 0x03030303u) | ((h >> 5u) & 0x04040404u)), qx.w);
+    return acc;
+}
+
+void main() {
+    uint lane     = gl_LocalInvocationID.x;
+    uint sub_id   = lane >> 4u;      // 0 or 1 (2 sub-warps per warp)
+    uint sub_lane = lane & 15u;      // 0..15 (4 groups x 4 lanes/group)
+    uint g_loc    = sub_lane >> 2u;  // 0..3
+    uint q        = sub_lane & 3u;   // 0..3 (32 weights per lane)
+    uint ch       = q >> 1u;         // 0 or 1 (64-float Q8_1 chunk)
+    uint h2       = q & 1u;          // 0 or 1 (32-float half)
+    bool is_head  = (h2 == 0u);
+
+    uint row0 = (gl_WorkGroupID.x * 2u + gl_LocalInvocationID.y) * 4u + (sub_id << 1u);
+    uint row1 = row0 + 1u;
+    bool v0   = (row0 < pc.M);
+    bool v1   = (row1 < pc.M);
+
+    uint num_128 = pc.K >> 7u;
+    bool is_g256 = (pc.add_mode & 2u) != 0u;
+    uint num_sz  = is_g256 ? (pc.K >> 8u) : num_128;
+    uint row_u2  = num_128 * 6u;
+    uint qb0     = (pc.q_off_u4 << 1u) + row0 * row_u2;
+    uint qb1     = qb0 + row_u2;
+    uint sb0     = pc.s_off_u32 + row0 * num_sz;
+    uint sb1     = sb0 + num_sz;
+
+    uint qh_rel  = 4u + ch;
+    uint x_sub   = ch * 5u + (h2 << 1u);
+    uint xm_sub  = ch * 5u + 4u;
+
+    float acc0 = 0.0;
+    float acc1 = 0.0;
+
+    if (v1) {
+        uint grp = g_loc;
+        for (; grp + 4u < num_128; grp += 8u) {
+            uint gB = grp + 4u;
+            uint uA = grp * 6u;
+            uint uB = gB * 6u;
+            uint sA = is_g256 ? (grp >> 1u) : grp;
+            uint sB = is_g256 ? (gB  >> 1u) : gB;
+
+            // Issue all 4 rows x 2 tiles (1,536B = 12 exact 128B cache lines/warp) upfront!
+            uvec2 ql0A = w_u2[qb0 + uA + q];
+            uvec2 qh0A = w_u2[qb0 + uA + qh_rel];
+            uint  sw0A = w_sz[sb0 + sA];
+            uvec2 ql1A = w_u2[qb1 + uA + q];
+            uvec2 qh1A = w_u2[qb1 + uA + qh_rel];
+            uint  sw1A = w_sz[sb1 + sA];
+
+            uvec2 ql0B = w_u2[qb0 + uB + q];
+            uvec2 qh0B = w_u2[qb0 + uB + qh_rel];
+            uint  sw0B = w_sz[sb0 + sB];
+            uvec2 ql1B = w_u2[qb1 + uB + q];
+            uvec2 qh1B = w_u2[qb1 + uB + qh_rel];
+            uint  sw1B = w_sz[sb1 + sB];
+
+            uint xbA = pc.x_off_q5 + grp * 10u;
+            ivec4 qxa = ivec4(x_q4[xbA + x_sub + 0u]);
+            ivec4 qxb = ivec4(x_q4[xbA + x_sub + 1u]);
+            uvec4 ma  = x_q4[xbA + xm_sub];
+            float xsa = uintBitsToFloat(ma.x);
+            float sxa = is_head ? uintBitsToFloat(ma.y) : 0.0;
+
+            uint h0A = is_head ? qh0A.x : qh0A.y;
+            uint h1A = is_head ? qh1A.x : qh1A.y;
+            int d0A = dot16_lo(ql0A.x, h0A, qxa) + dot16_hi(ql0A.y, h0A, qxb);
+            int d1A = dot16_lo(ql1A.x, h1A, qxa) + dot16_hi(ql1A.y, h1A, qxb);
+            vec2 sz0A = unpackHalf2x16(sw0A);
+            vec2 sz1A = unpackHalf2x16(sw1A);
+            acc0 = fma(float(d0A) * xsa, sz0A.x, fma(sz0A.y, sxa, acc0));
+            acc1 = fma(float(d1A) * xsa, sz1A.x, fma(sz1A.y, sxa, acc1));
+
+            uint xbB = xbA + 40u;
+            ivec4 qxc = ivec4(x_q4[xbB + x_sub + 0u]);
+            ivec4 qxd = ivec4(x_q4[xbB + x_sub + 1u]);
+            uvec4 mb  = x_q4[xbB + xm_sub];
+            float xsb = uintBitsToFloat(mb.x);
+            float sxb = is_head ? uintBitsToFloat(mb.y) : 0.0;
+
+            uint h0B = is_head ? qh0B.x : qh0B.y;
+            uint h1B = is_head ? qh1B.x : qh1B.y;
+            int d0B = dot16_lo(ql0B.x, h0B, qxc) + dot16_hi(ql0B.y, h0B, qxd);
+            int d1B = dot16_lo(ql1B.x, h1B, qxc) + dot16_hi(ql1B.y, h1B, qxd);
+            vec2 sz0B = unpackHalf2x16(sw0B);
+            vec2 sz1B = unpackHalf2x16(sw1B);
+            acc0 = fma(float(d0B) * xsb, sz0B.x, fma(sz0B.y, sxb, acc0));
+            acc1 = fma(float(d1B) * xsb, sz1B.x, fma(sz1B.y, sxb, acc1));
+        }
+        if (grp < num_128) {
+            uint uA = grp * 6u;
+            uint sA = is_g256 ? (grp >> 1u) : grp;
+            uvec2 ql0A = w_u2[qb0 + uA + q];
+            uvec2 qh0A = w_u2[qb0 + uA + qh_rel];
+            uint  sw0A = w_sz[sb0 + sA];
+            uvec2 ql1A = w_u2[qb1 + uA + q];
+            uvec2 qh1A = w_u2[qb1 + uA + qh_rel];
+            uint  sw1A = w_sz[sb1 + sA];
+
+            uint xbA = pc.x_off_q5 + grp * 10u;
+            ivec4 qxa = ivec4(x_q4[xbA + x_sub + 0u]);
+            ivec4 qxb = ivec4(x_q4[xbA + x_sub + 1u]);
+            uvec4 ma  = x_q4[xbA + xm_sub];
+            float xsa = uintBitsToFloat(ma.x);
+            float sxa = is_head ? uintBitsToFloat(ma.y) : 0.0;
+
+            uint h0A = is_head ? qh0A.x : qh0A.y;
+            uint h1A = is_head ? qh1A.x : qh1A.y;
+            int d0A = dot16_lo(ql0A.x, h0A, qxa) + dot16_hi(ql0A.y, h0A, qxb);
+            int d1A = dot16_lo(ql1A.x, h1A, qxa) + dot16_hi(ql1A.y, h1A, qxb);
+            vec2 sz0A = unpackHalf2x16(sw0A);
+            vec2 sz1A = unpackHalf2x16(sw1A);
+            acc0 = fma(float(d0A) * xsa, sz0A.x, fma(sz0A.y, sxa, acc0));
+            acc1 = fma(float(d1A) * xsa, sz1A.x, fma(sz1A.y, sxa, acc1));
+        }
+    } else if (v0) {
+        for (uint grp = g_loc; grp < num_128; grp += 4u) {
+            uint uA = grp * 6u;
+            uint sA = is_g256 ? (grp >> 1u) : grp;
+            uvec2 ql0A = w_u2[qb0 + uA + q];
+            uvec2 qh0A = w_u2[qb0 + uA + qh_rel];
+            uint  sw0A = w_sz[sb0 + sA];
+
+            uint xbA = pc.x_off_q5 + grp * 10u;
+            ivec4 qxa = ivec4(x_q4[xbA + x_sub + 0u]);
+            ivec4 qxb = ivec4(x_q4[xbA + x_sub + 1u]);
+            uvec4 ma  = x_q4[xbA + xm_sub];
+            float xsa = uintBitsToFloat(ma.x);
+            float sxa = is_head ? uintBitsToFloat(ma.y) : 0.0;
+
+            uint h0A = is_head ? qh0A.x : qh0A.y;
+            int d0A = dot16_lo(ql0A.x, h0A, qxa) + dot16_hi(ql0A.y, h0A, qxb);
+            vec2 sz0A = unpackHalf2x16(sw0A);
+            acc0 = fma(float(d0A) * xsa, sz0A.x, fma(sz0A.y, sxa, acc0));
+        }
+    }
+
+    acc0 += subgroupShuffleXor(acc0, 8u);
+    acc0 += subgroupShuffleXor(acc0, 4u);
+    acc0 += subgroupShuffleXor(acc0, 2u);
+    acc0 += subgroupShuffleXor(acc0, 1u);
+
+    acc1 += subgroupShuffleXor(acc1, 8u);
+    acc1 += subgroupShuffleXor(acc1, 4u);
+    acc1 += subgroupShuffleXor(acc1, 2u);
+    acc1 += subgroupShuffleXor(acc1, 1u);
+
+    if (sub_lane == 0u) {
+        bool do_add = (pc.add_mode & 1u) != 0u;
+        if (v0) {
+            float y0 = acc0 * pc.scale_out;
+            if (do_add) y_out[pc.y_off_f32 + row0] += y0;
+            else        y_out[pc.y_off_f32 + row0]  = y0;
+        }
+        if (v1) {
+            float y1 = acc1 * pc.scale_out;
+            if (do_add) y_out[pc.y_off_f32 + row1] += y1;
+            else        y_out[pc.y_off_f32 + row1]  = y1;
+        }
+    }
+}

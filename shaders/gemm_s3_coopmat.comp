@@ -1,0 +1,198 @@
+#version 450
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_NV_cooperative_matrix : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+
+// OROCHI Pure Vulkan 1.2 — High-Occupancy 8-Warp Hardware Tensor Core BM=128 x BN=64 x BK=32 3-bit S3 GEMM (0% CUDA!)
+// Drop-in replacement for gemm_s3_batch.comp (identical bindings + 36-byte GemmS2PC push constants: g128/g256 + add_mode + scale_out).
+// Uses VK_NV_cooperative_matrix FP16xFP16 -> FP32 16x16x16 Tensor Cores (4x less weight bandwidth than BN=16 + Tensor Core MMA!).
+// Zero redundant weight reads: threads 0..127 load each 128-weight superblock (3 uvec4 + 1 fp16 step/zero) ONCE and unpack across 4 BK=32 waves!
+// Overlapped W dequant (threads 0..127: 1 row/thread) || X FP16 cast (threads 128..255: 16 tokens x 8 vec4, 4 passes).
+// Dispatch: ((M + 127) / 128, (B + 63) / 64, 1)
+layout(local_size_x = 256) in;
+
+layout(std430, binding = 0) readonly buffer SlabU4  { uvec4 w_u4[];  };
+layout(std430, binding = 1) readonly buffer SlabSZ  { uint  w_sz[];  };
+layout(std430, binding = 2) readonly buffer InX     { vec4  x_v4[];  };
+layout(std430, binding = 3) buffer          OutY    { float y_out[]; };
+
+layout(push_constant) uniform PC {
+    uint q_off_u4;   // byte_offset_qs / 16
+    uint s_off_u32;  // byte_offset_sz / 4 (1 uint32 = fp16 step + fp16 zero per 128 or 256 weights)
+    uint x_str_v4;   // per-token input stride in vec4 (float_stride / 4)
+    uint y_str_f32;  // per-token output stride in floats
+    uint M;
+    uint K;          // multiple of 128
+    uint B;          // total tokens
+    uint add_mode;   // bit 0: 0=store, 1=add; bit 1 (2u): is_g256
+    float scale_out;
+} pc;
+
+// 23.5 KB total SMEM: padded stride 40 FP16 (80 bytes) -> zero bank conflicts on coopMatLoadNV!
+shared float16_t sW[128 * 40];
+shared float16_t sX[64 * 40];
+shared float     sC[8 * 256];
+
+void unpack16_s3_f16(uint base, uint w, uint h, vec2 sv, vec2 zv) {
+    const uint MAGIC = 0x64006400u;
+    const vec2 BIAS  = vec2(1024.0);
+    uint c0 = ( w        & 0x03030303u) | ((h << 2u) & 0x04040404u);
+    uint c1 = ((w >> 2u) & 0x03030303u) | ((h << 1u) & 0x04040404u);
+    uint c2 = ((w >> 4u) & 0x03030303u) | ( h        & 0x04040404u);
+    uint c3 = ((w >> 6u) & 0x03030303u) | ((h >> 1u) & 0x04040404u);
+
+    vec2 a0 = fma(unpackHalf2x16(( c0        & 0x00070007u) | MAGIC) - BIAS, sv, zv);
+    vec2 a1 = fma(unpackHalf2x16(((c0 >> 8u) & 0x00070007u) | MAGIC) - BIAS, sv, zv);
+    sW[base +  0u] = float16_t(a0.x); sW[base +  1u] = float16_t(a1.x);
+    sW[base +  2u] = float16_t(a0.y); sW[base +  3u] = float16_t(a1.y);
+
+    vec2 b0 = fma(unpackHalf2x16(( c1        & 0x00070007u) | MAGIC) - BIAS, sv, zv);
+    vec2 b1 = fma(unpackHalf2x16(((c1 >> 8u) & 0x00070007u) | MAGIC) - BIAS, sv, zv);
+    sW[base +  4u] = float16_t(b0.x); sW[base +  5u] = float16_t(b1.x);
+    sW[base +  6u] = float16_t(b0.y); sW[base +  7u] = float16_t(b1.y);
+
+    vec2 d0 = fma(unpackHalf2x16(( c2        & 0x00070007u) | MAGIC) - BIAS, sv, zv);
+    vec2 d1 = fma(unpackHalf2x16(((c2 >> 8u) & 0x00070007u) | MAGIC) - BIAS, sv, zv);
+    sW[base +  8u] = float16_t(d0.x); sW[base +  9u] = float16_t(d1.x);
+    sW[base + 10u] = float16_t(d0.y); sW[base + 11u] = float16_t(d1.y);
+
+    vec2 e0 = fma(unpackHalf2x16(( c3        & 0x00070007u) | MAGIC) - BIAS, sv, zv);
+    vec2 e1 = fma(unpackHalf2x16(((c3 >> 8u) & 0x00070007u) | MAGIC) - BIAS, sv, zv);
+    sW[base + 12u] = float16_t(e0.x); sW[base + 13u] = float16_t(e1.x);
+    sW[base + 14u] = float16_t(e0.y); sW[base + 15u] = float16_t(e1.y);
+}
+
+void main() {
+    uint tid  = gl_LocalInvocationID.x; // 0..255
+    uint sg   = tid >> 5u;              // 0..7 (8 warps arranged 4x2)
+    uint lane = tid & 31u;              // 0..31
+
+    uint m0 = gl_WorkGroupID.x * 128u;
+    uint b0 = gl_WorkGroupID.y * 64u;
+    if (m0 >= pc.M || b0 >= pc.B) return;
+
+    uint num_128 = pc.K >> 7u;
+    bool is_g256 = (pc.add_mode & 2u) != 0u;
+    uint num_sz  = is_g256 ? (pc.K >> 8u) : num_128;
+    uint row_u4  = num_128 * 3u;
+
+    bool is_w  = (tid < 128u);
+    uint w_r   = tid;
+    uint wb    = w_r * 40u;
+    uint w_row = m0 + w_r;
+    bool w_ok  = is_w && (w_row < pc.M);
+    uint w_qb  = pc.q_off_u4  + w_row * row_u4;
+    uint w_sb  = pc.s_off_u32 + w_row * num_sz;
+
+    uint x_tid = tid - 128u;       // 0..127
+    uint x_v   = x_tid & 7u;       // 0..7 (8 contiguous vec4 = 128B coalesced cache line per token!)
+    uint x_t0  = x_tid >> 3u;      // 0..15 (16 tokens in parallel -> only 4 passes for 64 tokens!)
+    uint x_k0  = x_v << 2u;        // 0, 4, 8, ..., 28
+
+    // Pre-zero out-of-bounds SMEM rows/tokens ONCE before the K loop
+    if (is_w && !w_ok) {
+        for (uint j = 0u; j < 32u; ++j) sW[wb + j] = float16_t(0.0);
+    }
+    if (!is_w) {
+        for (uint pass = 0u; pass < 64u; pass += 16u) {
+            uint lt  = pass + x_t0;
+            if (b0 + lt >= pc.B) {
+                uint o = lt * 40u + x_k0;
+                sX[o + 0u] = float16_t(0.0);
+                sX[o + 1u] = float16_t(0.0);
+                sX[o + 2u] = float16_t(0.0);
+                sX[o + 3u] = float16_t(0.0);
+            }
+        }
+    }
+
+    uint sg_m = (sg >> 1u) * 32u;  // 0, 32, 64, 96 (rows of W)
+    uint sg_n = (sg &  1u) * 32u;  // 0 or 32 (tokens of X)
+
+    fcoopmatNV<32, gl_ScopeSubgroup, 16, 16> c00 = fcoopmatNV<32, gl_ScopeSubgroup, 16, 16>(0.0);
+    fcoopmatNV<32, gl_ScopeSubgroup, 16, 16> c01 = fcoopmatNV<32, gl_ScopeSubgroup, 16, 16>(0.0);
+    fcoopmatNV<32, gl_ScopeSubgroup, 16, 16> c10 = fcoopmatNV<32, gl_ScopeSubgroup, 16, 16>(0.0);
+    fcoopmatNV<32, gl_ScopeSubgroup, 16, 16> c11 = fcoopmatNV<32, gl_ScopeSubgroup, 16, 16>(0.0);
+
+    for (uint grp = 0u; grp < num_128; ++grp) {
+        uint  uoff = grp * 3u;
+        uvec4 lo   = uvec4(0u);
+        uvec4 hi   = uvec4(0u);
+        vec2  sv   = vec2(0.0);
+        vec2  zv   = vec2(0.0);
+        if (w_ok) {
+            lo = w_u4[w_qb + uoff + 0u];
+            hi = w_u4[w_qb + uoff + 2u];
+            vec2 sz = unpackHalf2x16(w_sz[w_sb + (is_g256 ? (grp >> 1u) : grp)]);
+            sv = vec2(sz.x);
+            zv = vec2(sz.y);
+        }
+
+        #define STEP_S3_BK32(WA, HA, WB, HB, G_TILE) \
+            if (is_w) { \
+                if (w_ok) { \
+                    unpack16_s3_f16(wb +  0u, WA, HA, sv, zv); \
+                    unpack16_s3_f16(wb + 16u, WB, HB, sv, zv); \
+                } \
+            } else { \
+                uint g8 = ((G_TILE) << 3u) + x_v; \
+                for (uint pass = 0u; pass < 64u; pass += 16u) { \
+                    uint lt  = pass + x_t0; \
+                    uint tok = b0 + lt; \
+                    if (tok < pc.B) { \
+                        uint o = lt * 40u + x_k0; \
+                        vec4 v = clamp(x_v4[tok * pc.x_str_v4 + g8], vec4(-65500.0), vec4(65500.0)); \
+                        sX[o + 0u] = float16_t(v.x); \
+                        sX[o + 1u] = float16_t(v.y); \
+                        sX[o + 2u] = float16_t(v.z); \
+                        sX[o + 3u] = float16_t(v.w); \
+                    } \
+                } \
+            } \
+            barrier(); \
+            for (uint k0 = 0u; k0 < 32u; k0 += 16u) { \
+                fcoopmatNV<16, gl_ScopeSubgroup, 16, 16> a0, a1, mb0, mb1; \
+                coopMatLoadNV(a0,  sX, (sg_n +  0u) * 40u + k0, 40u, false); \
+                coopMatLoadNV(a1,  sX, (sg_n + 16u) * 40u + k0, 40u, false); \
+                coopMatLoadNV(mb0, sW, (sg_m +  0u) * 40u + k0, 40u, true); \
+                coopMatLoadNV(mb1, sW, (sg_m + 16u) * 40u + k0, 40u, true); \
+                c00 = coopMatMulAddNV(a0, mb0, c00); \
+                c01 = coopMatMulAddNV(a0, mb1, c01); \
+                c10 = coopMatMulAddNV(a1, mb0, c10); \
+                c11 = coopMatMulAddNV(a1, mb1, c11); \
+            } \
+            barrier();
+
+        uint g_base = grp << 2u;
+        STEP_S3_BK32(lo.x, hi.x, lo.y, hi.x >> 4u, g_base + 0u)
+        STEP_S3_BK32(lo.z, hi.y, lo.w, hi.y >> 4u, g_base + 1u)
+        if (w_ok) {
+            lo = w_u4[w_qb + uoff + 1u];
+        }
+        STEP_S3_BK32(lo.x, hi.z, lo.y, hi.z >> 4u, g_base + 2u)
+        STEP_S3_BK32(lo.z, hi.w, lo.w, hi.w >> 4u, g_base + 3u)
+        #undef STEP_S3_BK32
+    }
+
+    uint sc_base = sg * 256u;
+    bool do_add = (pc.add_mode & 1u) != 0u;
+    #define STORE_TILE(MAT, TN, TM) \
+        coopMatStoreNV(MAT, sC, sc_base, 16u, false); \
+        barrier(); \
+        for (uint e = lane; e < 256u; e += 32u) { \
+            uint gt = b0 + sg_n + (TN) + (e >> 4u); \
+            uint gm = m0 + sg_m + (TM) + (e & 15u); \
+            if (gt < pc.B && gm < pc.M) { \
+                uint yo = gt * pc.y_str_f32 + gm; \
+                float res = sC[sc_base + e] * pc.scale_out; \
+                if (do_add) y_out[yo] += res; else y_out[yo] = res; \
+            } \
+        } \
+        barrier();
+
+    STORE_TILE(c00,  0u,  0u)
+    STORE_TILE(c01,  0u, 16u)
+    STORE_TILE(c10, 16u,  0u)
+    STORE_TILE(c11, 16u, 16u)
+    #undef STORE_TILE
+}

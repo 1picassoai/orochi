@@ -11,7 +11,8 @@ SPVS  := $(BUILD)/gemv_s4_off.spv $(BUILD)/gemv_s4_swiglu.spv $(BUILD)/gemv_s2_o
          $(BUILD)/iq_gemv_q5k.spv $(BUILD)/iq_gemv_dense.spv $(BUILD)/iq_gemv_q1_0.spv $(BUILD)/iq_gemv_iq1_s.spv $(BUILD)/iq_elem.spv $(BUILD)/iq_mla_attn.spv $(BUILD)/iq_gemv_q4.spv $(BUILD)/iq_gemv_iq_ext.spv $(BUILD)/iq_mhc.spv $(BUILD)/iq_gemm_q4.spv $(BUILD)/iq_gemm_dense.spv $(BUILD)/iq_gemm_iq.spv $(BUILD)/iq_qwen35_ops.spv \
          $(BUILD)/iq_gemv_q2k.spv $(BUILD)/iq_gemv_q3k.spv $(BUILD)/iq_gemm_q2k.spv $(BUILD)/iq_gemm_q3k.spv \
          $(BUILD)/mgpu_gemv_k23.spv $(BUILD)/mgpu_gemv_k24_dp4a.spv $(BUILD)/mgpu_gemm_k23.spv $(BUILD)/mgpu_ops.spv $(BUILD)/mgpu_attn_gqa.spv \
-         $(BUILD)/ouro_ops.spv $(BUILD)/iq_ling3_ops.spv $(BUILD)/train_matmul.spv $(BUILD)/train_adamw.spv $(BUILD)/train_s4_bwd.spv $(BUILD)/train_ops_bwd.spv $(BUILD)/train_lora_gemv.spv $(BUILD)/train_adamw_off.spv $(BUILD)/train_lora_proj.spv $(BUILD)/train_attn_bwd.spv $(BUILD)/gemm_s4_coopmat.spv
+         $(BUILD)/ouro_ops.spv $(BUILD)/iq_ling3_ops.spv $(BUILD)/train_matmul.spv $(BUILD)/train_adamw.spv $(BUILD)/train_s4_bwd.spv $(BUILD)/train_ops_bwd.spv $(BUILD)/train_lora_gemv.spv $(BUILD)/train_adamw_off.spv $(BUILD)/train_lora_proj.spv $(BUILD)/train_attn_bwd.spv $(BUILD)/gemm_s4_coopmat.spv $(BUILD)/gemm_s3_coopmat.spv \
+         $(BUILD)/gemv_s3_q8_dp4a_fast.spv $(BUILD)/gemv_s3_swiglu_q8_dp4a_fast.spv $(BUILD)/fwht128_q8_fast.spv $(BUILD)/post_norm_add_norm_q8.spv $(BUILD)/add_rmsnorm_q8.spv $(BUILD)/attn_gqa_step_q8.spv
 
 SRCS := src/main.cpp src/server/tiered_http.cpp src/run_dsv41.cpp src/run_qwen35.cpp src/run_dense.cpp src/run_ouro_ling.cpp src/run_mgpu.cpp
 OBJS := $(patsubst src/%.cpp,$(OBJ)/%.o,$(SRCS)) $(OBJ)/embedded_spv.o
@@ -24,6 +25,9 @@ $(BUILD) $(OBJ) $(OBJ)/server:
 
 $(BUILD)/gemm_s4_coopmat.spv: shaders/gemm_s4_coopmat.comp $(BUILD)/gemm_s4_tiled.spv | $(BUILD)
 	@glslangValidator -V --target-env vulkan1.2 $< -o $@ 2>/dev/null || (echo "[OROCHI BUILD] glslangValidator lacks GL_NV_cooperative_matrix — using FP32 tiled fallback" && cp $(BUILD)/gemm_s4_tiled.spv $@)
+
+$(BUILD)/gemm_s3_coopmat.spv: shaders/gemm_s3_coopmat.comp $(BUILD)/gemm_s3_batch.spv | $(BUILD)
+	@glslangValidator -V --target-env vulkan1.2 $< -o $@ 2>/dev/null || (echo "[OROCHI BUILD] glslangValidator lacks GL_NV_cooperative_matrix — using FP32 S3 batch fallback" && cp $(BUILD)/gemm_s3_batch.spv $@)
 
 $(BUILD)/gemm_s4_dp4a.spv: shaders/gemm_s4_dp4a.comp $(BUILD)/gemm_s4_tiled.spv | $(BUILD)
 	@glslangValidator -V --target-env vulkan1.2 $< -o $@ 2>/dev/null || (echo "[OROCHI BUILD] glslangValidator lacks GL_EXT_integer_dot_product — using FP32 tiled fallback" && cp $(BUILD)/gemm_s4_tiled.spv $@)
@@ -50,6 +54,12 @@ $(BUILD)/gemv_s3_q8_dp4a.spv: shaders/gemv_s3_q8_dp4a.comp $(BUILD)/gemv_s3_off.
 	@glslangValidator -V --target-env vulkan1.2 $< -o $@ 2>/dev/null || (echo "[OROCHI BUILD] glslangValidator lacks DP4A — using FP32 S3 Q8 fallback" && cp $(BUILD)/gemv_s3_off.spv $@)
 
 $(BUILD)/gemv_s3_swiglu_q8_dp4a.spv: shaders/gemv_s3_swiglu_q8_dp4a.comp $(BUILD)/gemv_s3_off.spv | $(BUILD)
+	@glslangValidator -V --target-env vulkan1.2 $< -o $@ 2>/dev/null || (echo "[OROCHI BUILD] glslangValidator lacks DP4A — using FP32 S3 SwiGLU fallback" && cp $(BUILD)/gemv_s3_off.spv $@)
+
+$(BUILD)/gemv_s3_q8_dp4a_fast.spv: shaders/gemv_s3_q8_dp4a_fast.comp $(BUILD)/gemv_s3_off.spv | $(BUILD)
+	@glslangValidator -V --target-env vulkan1.2 $< -o $@ 2>/dev/null || (echo "[OROCHI BUILD] glslangValidator lacks DP4A — using FP32 S3 Q8 fallback" && cp $(BUILD)/gemv_s3_off.spv $@)
+
+$(BUILD)/gemv_s3_swiglu_q8_dp4a_fast.spv: shaders/gemv_s3_swiglu_q8_dp4a_fast.comp $(BUILD)/gemv_s3_off.spv | $(BUILD)
 	@glslangValidator -V --target-env vulkan1.2 $< -o $@ 2>/dev/null || (echo "[OROCHI BUILD] glslangValidator lacks DP4A — using FP32 S3 SwiGLU fallback" && cp $(BUILD)/gemv_s3_off.spv $@)
 
 $(BUILD)/mgpu_gemv_k24_dp4a.spv: shaders/mgpu_gemv_k24_dp4a.comp | $(BUILD)
