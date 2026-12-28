@@ -6,11 +6,11 @@ Verified on base 16 GB Apple M5. Hardware reports from M1–M4 Macs are welcome 
 
 ---
 
-## Downloads (`v0.3.3`)
+## Downloads (`v0.3.4`)
 
-- **macOS Installer (`.dmg`, recommended · `416 KB`):** [`OROCHI-v0.3.3-macos-arm64.dmg`](https://github.com/1picassoai/orochi/releases/download/v0.3.3/OROCHI-v0.3.3-macos-arm64.dmg)
-- **Direct Package Installer (`.pkg` · `394 KB`):** [`OROCHI-v0.3.3-macos-arm64.pkg`](https://github.com/1picassoai/orochi/releases/download/v0.3.3/OROCHI-v0.3.3-macos-arm64.pkg)
-- **Standalone Single Binary (`1.0 MB`):** [`orochi-v0.3.3-macos-arm64`](https://github.com/1picassoai/orochi/releases/download/v0.3.3/orochi-v0.3.3-macos-arm64)
+- **macOS Installer (`.dmg`, recommended · `396 KB`):** [`OROCHI-v0.3.4-macos-arm64.dmg`](https://github.com/1picassoai/orochi/releases/download/v0.3.4/OROCHI-v0.3.4-macos-arm64.dmg)
+- **Direct Package Installer (`.pkg` · `380 KB`):** [`OROCHI-v0.3.4-macos-arm64.pkg`](https://github.com/1picassoai/orochi/releases/download/v0.3.4/OROCHI-v0.3.4-macos-arm64.pkg)
+- **Standalone Single Binary (`1.0 MB`):** [`orochi-v0.3.4-macos-arm64`](https://github.com/1picassoai/orochi/releases/download/v0.3.4/orochi-v0.3.4-macos-arm64)
 
 Or build from source in ~3 seconds using stock macOS Command Line Tools:
 ```bash
