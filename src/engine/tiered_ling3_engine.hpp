@@ -503,13 +503,13 @@ public:
         };
         std::function<void(uint32_t)> skip_val = [&](uint32_t t) {
             size_t sz = scalar_sz(t);
-            if (sz > 0) { ::fseeko(fp, (off_t)sz, SEEK_CUR); return; }
-            if (t == 8) { uint64_t n = 0; rd_exact(&n, 8, 1); ::fseeko(fp, (off_t)n, SEEK_CUR); return; }
+            if (sz > 0) { orochi::os_io::fseek64(fp, (int64_t)sz, SEEK_CUR); return; }
+            if (t == 8) { uint64_t n = 0; rd_exact(&n, 8, 1); orochi::os_io::fseek64(fp, (int64_t)n, SEEK_CUR); return; }
             if (t == 9) {
                 uint32_t et = 0; uint64_t ln = 0;
                 rd_exact(&et, 4, 1); rd_exact(&ln, 8, 1);
                 size_t esz = scalar_sz(et);
-                if (esz > 0) ::fseeko(fp, (off_t)(ln * esz), SEEK_CUR);
+                if (esz > 0) orochi::os_io::fseek64(fp, (int64_t)(ln * esz), SEEK_CUR);
                 else for (uint64_t i = 0; i < ln; ++i) skip_val(et);
             }
         };

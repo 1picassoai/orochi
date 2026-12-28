@@ -184,7 +184,7 @@ int run_mgpu_cli(int argc, char** argv) {
             mgpu::read_proc_mem_gib(rss_g, hwm_g);
             char hbuf[768];
             std::snprintf(hbuf, sizeof(hbuf),
-                "{\"status\":\"ok\",\"version\":\"0.3.0\",\"mode\":\"mgpu-tp\",\"gpus\":%zu,\"tp\":%zu,"
+                "{\"status\":\"ok\",\"version\":\"0.3.4\",\"mode\":\"mgpu-tp\",\"gpus\":%zu,\"tp\":%zu,"
                 "\"model\":\"%s\",\"vram_gib\":%.2f,\"total_vram_gib\":%.2f,"
                 "\"host_rss_gib\":%.3f,\"host_hwm_gib\":%.3f,\"max_ctx\":%d,\"cuda_pct\":0,\"prefill_b\":%u}",
                 tp.gpus.size(), tp.gpus.size(), mlabel.c_str(),
@@ -267,7 +267,7 @@ int run_mgpu_cli(int argc, char** argv) {
             mgpu::read_proc_mem_gib(rss_g, hwm_g);
             char hbuf[1024];
             std::snprintf(hbuf, sizeof(hbuf),
-                "{\"status\":\"ok\",\"version\":\"0.3.0\",\"mode\":\"mgpu-pp-spec\",\"gpus\":%zu,"
+                "{\"status\":\"ok\",\"version\":\"0.3.4\",\"mode\":\"mgpu-pp-spec\",\"gpus\":%zu,"
                 "\"model\":\"%s\",\"draft_model\":\"%s\",\"spec_k\":%d,"
                 "\"vram_gib\":%.2f,\"target_vram_gib\":%.2f,\"draft_vram_gib\":%.2f,"
                 "\"total_vram_gib\":%.2f,\"host_rss_gib\":%.3f,\"host_hwm_gib\":%.3f,"
@@ -348,7 +348,7 @@ int run_mgpu_cli(int argc, char** argv) {
         mgpu::read_proc_mem_gib(rss_g, hwm_g);
         char hbuf[768];
         std::snprintf(hbuf, sizeof(hbuf),
-            "{\"status\":\"ok\",\"version\":\"0.3.0\",\"mode\":\"mgpu-pp\",\"gpus\":%zu,"
+            "{\"status\":\"ok\",\"version\":\"0.3.4\",\"mode\":\"mgpu-pp\",\"gpus\":%zu,"
             "\"model\":\"%s\",\"vram_gib\":%.2f,\"total_vram_gib\":%.2f,"
             "\"host_rss_gib\":%.3f,\"host_hwm_gib\":%.3f,\"max_ctx\":%d,\"cuda_pct\":0,\"prefill_b\":%u}",
             runner.stages.size(), mlabel.c_str(),

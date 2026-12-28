@@ -8,6 +8,7 @@
 //   - Parses all multi-shard GGUF v2/v3 metadata, Llama-3.1 rope_freqs.weight, Qwen3 QK-Norm, and embedded BPE.
 #include "vk_device_ctx.hpp"
 #include "../iq_quant.hpp"
+#include "../os_io_compat.hpp"
 #include "../tiered_common.hpp"
 #include "../../bpe_tokenizer.hpp"
 
@@ -17,13 +18,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <filesystem>
 #include <functional>
 #include <string>
-#include <sys/stat.h>
 #include <thread>
-#include <unistd.h>
 #include <unordered_map>
 #include <vector>
 
@@ -468,8 +466,8 @@ public:
     ~GgufDirectStreamer() { close_all(); }
 
     void close_all() {
-        for (int fd : shard_direct_fds) if (fd >= 0) ::close(fd);
-        for (int fd : shard_fds) if (fd >= 0) ::close(fd);
+        for (int fd : shard_direct_fds) orochi::os_io::close_fd(fd);
+        for (int fd : shard_fds) orochi::os_io::close_fd(fd);
         shard_direct_fds.clear();
         shard_fds.clear();
     }
@@ -507,14 +505,7 @@ public:
     }
 
     static bool pread_exact(int fd, void* dst, size_t n, uint64_t off) {
-        uint8_t* p = (uint8_t*)dst;
-        size_t got = 0;
-        while (got < n) {
-            ssize_t r = ::pread(fd, p + got, n - got, (off_t)(off + got));
-            if (r <= 0) return false;
-            got += (size_t)r;
-        }
-        return true;
+        return orochi::os_io::pread_exact(fd, dst, n, off);
     }
 
     // 4KB-aligned O_DIRECT pread with tiny 4 MiB reusable bounce buffer + POSIX_FADV_DONTNEED fallback.
@@ -583,14 +574,14 @@ public:
         std::vector<int32_t> tok_types;
 
         for (int si = 0; si < (int)shard_paths.size(); ++si) {
-            int fd = ::open(shard_paths[si].c_str(), O_RDONLY);
+            int fd = orochi::os_io::open_ro(shard_paths[si].c_str());
             if (fd < 0) {
                 std::fprintf(stderr, "[MGPU ERR] Cannot open GGUF shard: %s\n", shard_paths[si].c_str());
                 return false;
             }
-            struct stat st{};
-            ::fstat(fd, &st);
-            total_disk_bytes += (uint64_t)st.st_size;
+            uint64_t fsz64 = 0;
+            orochi::os_io::fstat_size(fd, fsz64);
+            total_disk_bytes += fsz64;
             shard_fds.push_back(fd);
 
             int dfd = -1;
@@ -1118,11 +1109,11 @@ private:
                           std::vector<std::string>& tok_strs,
                           std::vector<int32_t>& tok_types,
                           std::vector<std::string>& tok_merges) {
-        int dfd = ::dup(fd);
+        int dfd = orochi::os_io::dup_fd(fd);
         if (dfd < 0) return false;
-        FILE* fp = ::fdopen(dfd, "rb");
-        if (!fp) { ::close(dfd); return false; }
-        ::fseeko(fp, 0, SEEK_SET);
+        FILE* fp = orochi::os_io::fdopen_rb(dfd);
+        if (!fp) { orochi::os_io::close_fd(dfd); return false; }
+        orochi::os_io::fseek64(fp, 0, SEEK_SET);
 
         char magic[4];
         uint32_t ver = 0;
@@ -1157,13 +1148,13 @@ private:
         };
         std::function<void(uint32_t)> skip_val = [&](uint32_t t) {
             size_t sz = scalar_sz(t);
-            if (sz > 0) { ::fseeko(fp, (off_t)sz, SEEK_CUR); return; }
-            if (t == 8) { uint64_t n = 0; rd(&n, 8, 1); ::fseeko(fp, (off_t)n, SEEK_CUR); return; }
+            if (sz > 0) { orochi::os_io::fseek64(fp, (int64_t)sz, SEEK_CUR); return; }
+            if (t == 8) { uint64_t n = 0; rd(&n, 8, 1); orochi::os_io::fseek64(fp, (int64_t)n, SEEK_CUR); return; }
             if (t == 9) {
                 uint32_t et = 0; uint64_t ln = 0;
                 rd(&et, 4, 1); rd(&ln, 8, 1);
                 size_t esz = scalar_sz(et);
-                if (esz > 0) ::fseeko(fp, (off_t)(ln * esz), SEEK_CUR);
+                if (esz > 0) orochi::os_io::fseek64(fp, (int64_t)(ln * esz), SEEK_CUR);
                 else for (uint64_t i = 0; i < ln && io_ok; ++i) skip_val(et);
             }
         };
@@ -1235,7 +1226,7 @@ private:
             local.push_back(std::move(ti));
         }
 
-        uint64_t cur_pos = (uint64_t)::ftello(fp);
+        uint64_t cur_pos = (uint64_t)orochi::os_io::ftell64(fp);
         if (alignment == 0) alignment = 32;
         uint64_t data_base = ((cur_pos + alignment - 1ULL) / alignment) * alignment;
         for (auto& t : local) {

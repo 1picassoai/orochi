@@ -363,12 +363,11 @@ public:
         }
 
         // Single reusable 16 MiB raw scratch + 4 MiB O_DIRECT bounce buffer (freed right after load!)
-        void* p_raw = nullptr;
-        void* p_bnc = nullptr;
-        if (::posix_memalign(&p_raw, 4096, 16ULL * 1024ULL * 1024ULL) != 0 ||
-            ::posix_memalign(&p_bnc, 4096,  4ULL * 1024ULL * 1024ULL) != 0) {
-            if (p_raw) std::free(p_raw);
-            if (p_bnc) std::free(p_bnc);
+        void* p_raw = orochi::os_io::aligned_alloc_bytes(4096, 16ULL * 1024ULL * 1024ULL);
+        void* p_bnc = orochi::os_io::aligned_alloc_bytes(4096,  4ULL * 1024ULL * 1024ULL);
+        if (!p_raw || !p_bnc) {
+            orochi::os_io::aligned_free_bytes(p_raw);
+            orochi::os_io::aligned_free_bytes(p_bnc);
             std::fprintf(stderr, "[TP ERR] Failed allocating aligned 20 MiB I/O scratch!\n");
             return false;
         }
@@ -389,7 +388,7 @@ public:
             gpus[g].layers.resize(L);
             gpus[g].off_rope_inv = gpus[g].vk->upload_aux_f32(cfg.rope_inv_freq);
             if (gpus[g].off_rope_inv == UINT32_MAX) {
-                std::free(raw_scratch); std::free(direct_bnc);
+                orochi::os_io::aligned_free_bytes(raw_scratch); orochi::os_io::aligned_free_bytes(direct_bnc);
                 return false;
             }
         }
@@ -542,8 +541,8 @@ public:
         for (int g = 0; g < G; ++g) {
             gpus[g].vk->release_staging();
         }
-        std::free(raw_scratch);
-        std::free(direct_bnc);
+        orochi::os_io::aligned_free_bytes(raw_scratch);
+        orochi::os_io::aligned_free_bytes(direct_bnc);
         std::printf("\n");
 
         if (!load_ok) return false;

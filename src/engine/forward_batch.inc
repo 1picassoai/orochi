@@ -870,7 +870,49 @@
                 for (int i = 0; i < H; ++i) xn_fin_b[b][i] = xv[i] * inv * fw[i];
             }
         }
-        bool use_batch_lm = (B >= 2 && runtime_has_avx512f() && (int)lm_scores_b.size() >= B);
+        // Fast exact GPU LM verification path for BOTH 2-bit S2 and 4-bit S4 GPU LM heads
+        // (fixes --spec / /api/spec crash when S2 GPU LM freed model.lm_col_i8, and covers B > 8 or 3-tier hybrid!)
+        if (gpu_lm_active &&
+            ((gpu_lm_is_s2 && p_lm_s2.pipe != VK_NULL_HANDLE) ||
+             (!gpu_lm_is_s2 && p_lm_s4.pipe != VK_NULL_HANDLE))) {
+            const int V = C.vocab_size;
+            for (int b = 0; b < B; ++b) {
+                std::memcpy(io, xn_fin_b[b].data(), (size_t)H * 4);
+                begin_cmd();
+                VkBufferCopy c_xn_in{0, 0, (VkDeviceSize)H * 4};
+                vkCmdCopyBuffer(cmd, b_io.buf, b_xn.buf, 1, &c_xn_in);
+                barrier();
+                if (gpu_lm_is_s2) {
+                    if (s2_use_fwht || use_q8_dp4a) {
+                        struct FwhtPC { uint32_t N, H, s_off, mode; };
+                        FwhtPC fwx{(uint32_t)H, 0u, 0u, s2_use_fwht ? 0u : 1u};
+                        dispatch(use_q8_dp4a ? p_fwht128_q8_xn : p_fwht128_xn, &fwx, sizeof(fwx), ((uint32_t)H + 127u) / 128u);
+                        barrier_compute();
+                    }
+                    GemvS4PC lpc{(uint32_t)(lm_s2_mat.off_q >> 4), (uint32_t)(lm_s2_mat.off_sz >> 2), 0u, 0u,
+                                 (uint32_t)V, (uint32_t)H, lm_s2_g256 ? 2u : 0u, 1.0f};
+                    dispatch(p_lm_s2, &lpc, sizeof(lpc), use_q8_dp4a ? (((uint32_t)V + 7u) / 8u) : (((uint32_t)V + 15u) / 16u));
+                } else {
+                    GemvS4PC lpc{(uint32_t)(lm_s4_mat.off_q >> 4), (uint32_t)(lm_s4_mat.off_s >> 2), 0u, 0u,
+                                 (uint32_t)V, (uint32_t)H, 0u, 1.0f};
+                    dispatch(p_lm_s4, &lpc, sizeof(lpc), ((uint32_t)V + 7u) / 8u);
+                }
+                barrier();
+                VkBufferCopy c_lm{0, 0, (VkDeviceSize)V * 4};
+                vkCmdCopyBuffer(cmd, b_lm_out.buf, b_lm_rb.buf, 1, &c_lm);
+                submit_and_wait();
+                int tok = cpu_lm_sample(xn_fin_b[b].data(), (const float*)b_lm_rb.mapped);
+                out_next_toks[b] = tok;
+                if (b + 1 < B && tok != tok_ids[b + 1]) {
+                    match_end = b;
+                    break;
+                }
+            }
+            sp_lm_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tv_lm0).count();
+            if (out_match_end) *out_match_end = match_end;
+            return;
+        }
+        bool use_batch_lm = (B >= 2 && runtime_has_avx512f() && (int)lm_scores_b.size() >= B && !model.lm_col_i8.empty());
         if (use_batch_lm) {
             int V = C.vocab_size;
             int C_ACT = std::min(H, std::max(lm_c_act, 512));

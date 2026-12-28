@@ -10,6 +10,7 @@
 //   - Live EphemeralTTT hook (`live_delta_hook`) & batched 4-tap BF16 extractor (`extract_sequence_taps`)
 
 #include "../bpe_tokenizer.hpp"
+#include "../engine/os_io_compat.hpp"
 
 #include <vulkan/vulkan.h>
 
@@ -22,7 +23,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -30,10 +30,7 @@
 #include <numeric>
 #include <random>
 #include <string>
-#include <sys/mman.h>
-#include <sys/stat.h>
 #include <thread>
-#include <unistd.h>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -266,13 +263,13 @@ public:
 
     bool open(const std::string& path) {
         close();
-        fd_ = ::open(path.c_str(), O_RDONLY);
+        fd_ = orochi::os_io::open_ro(path.c_str());
         if (fd_ < 0) return false;
-        struct stat st{};
-        if (::fstat(fd_, &st) != 0 || st.st_size < 16) { close(); return false; }
-        file_size_ = (size_t)st.st_size;
-        mapped_ = ::mmap(nullptr, file_size_, PROT_READ, MAP_PRIVATE, fd_, 0);
-        if (mapped_ == MAP_FAILED) { mapped_ = nullptr; close(); return false; }
+        uint64_t fsz64 = 0;
+        if (!orochi::os_io::fstat_size(fd_, fsz64) || fsz64 < 16) { close(); return false; }
+        file_size_ = (size_t)fsz64;
+        mapped_ = const_cast<uint8_t*>(orochi::os_io::mmap_ro(fd_, file_size_));
+        if (!mapped_) { close(); return false; }
         const uint8_t* base = static_cast<const uint8_t*>(mapped_);
         uint64_t hdr_len = 0;
         std::memcpy(&hdr_len, base, 8);
@@ -284,8 +281,8 @@ public:
     }
 
     void close() {
-        if (mapped_) { ::munmap(mapped_, file_size_); mapped_ = nullptr; }
-        if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
+        if (mapped_) { orochi::os_io::munmap_ro(mapped_, file_size_); mapped_ = nullptr; }
+        if (fd_ >= 0) { orochi::os_io::close_fd(fd_); fd_ = -1; }
         file_size_ = 0;
         data_base_ = nullptr;
         data_size_ = 0;
@@ -1105,18 +1102,11 @@ private:
         cands.emplace_back("build/ouro_ops.spv");
         cands.emplace_back("shaders/ouro_ops.spv");
         cands.emplace_back("./ouro_ops.spv");
-        char exe_buf[1024];
-        ssize_t n = ::readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1);
-        if (n > 0) {
-            exe_buf[n] = '\0';
-            std::string ep(exe_buf);
-            size_t sl = ep.find_last_of('/');
-            if (sl != std::string::npos) {
-                std::string dir = ep.substr(0, sl);
-                cands.emplace_back(dir + "/ouro_ops.spv");
-                cands.emplace_back(dir + "/build/ouro_ops.spv");
-                cands.emplace_back(dir + "/../build/ouro_ops.spv");
-            }
+        std::string dir = orochi::os_io::exe_dir();
+        if (!dir.empty()) {
+            cands.emplace_back(dir + "/ouro_ops.spv");
+            cands.emplace_back(dir + "/build/ouro_ops.spv");
+            cands.emplace_back(dir + "/../build/ouro_ops.spv");
         }
         cands.emplace_back("/root/orochi/build/ouro_ops.spv");
         for (const auto& p : cands) {

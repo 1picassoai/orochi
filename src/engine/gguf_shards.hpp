@@ -4,6 +4,7 @@
 //   - Keeps file descriptors open for O(1) pread() of cold experts & 110.6 GB Engram table (0 RAM/VRAM bloat!)
 //   - Parses all deepseek41.* hyperparameters + GPT-2 BPE tokenizer directly from shard 1.
 #include "iq_quant.hpp"
+#include "os_io_compat.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -12,15 +13,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <filesystem>
 #include <functional>
 #include <mutex>
 #include <string>
-#include <sys/mman.h>
-#include <sys/stat.h>
 #include <thread>
-#include <unistd.h>
 #include <unordered_map>
 #include <vector>
 
@@ -468,19 +465,19 @@ struct GgufShardSet {
 
     ~GgufShardSet() {
         for (size_t i = 0; i < shard_mmaps.size(); ++i) {
-            if (shard_mmaps[i] && shard_mmaps[i] != MAP_FAILED)
-                ::munmap((void*)shard_mmaps[i], shard_sizes[i]);
+            if (shard_mmaps[i])
+                orochi::os_io::munmap_ro(shard_mmaps[i], shard_sizes[i]);
         }
-        for (int fd : shard_direct_fds) if (fd >= 0) ::close(fd);
-        for (int fd : shard_fds) if (fd >= 0) ::close(fd);
-        if (ple_direct_fd >= 0) ::close(ple_direct_fd);
-        if (ple_fd >= 0) ::close(ple_fd);
+        for (int fd : shard_direct_fds) orochi::os_io::close_fd(fd);
+        for (int fd : shard_fds) orochi::os_io::close_fd(fd);
+        orochi::os_io::close_fd(ple_direct_fd);
+        orochi::os_io::close_fd(ple_fd);
     }
 
     const uint8_t* tensor_ptr(const TensorLoc& t, uint64_t rel_off = 0) const {
         if (t.shard_idx < 0 || t.shard_idx >= (int)shard_mmaps.size()) return nullptr;
         const uint8_t* base = shard_mmaps[t.shard_idx];
-        if (!base || base == MAP_FAILED) return nullptr;
+        if (!base) return nullptr;
         return base + t.file_offset + rel_off;
     }
 
@@ -490,18 +487,11 @@ struct GgufShardSet {
         uintptr_t addr = (uintptr_t)p;
         uintptr_t aligned = addr & ~(uintptr_t)4095;
         size_t len = (size_t)(addr - aligned) + nbytes;
-        ::posix_madvise((void*)aligned, len, POSIX_MADV_WILLNEED);
+        orochi::os_io::madvise_willneed((const void*)aligned, len);
     }
 
     static bool read_exact(int fd, void* dst, size_t n, uint64_t off) {
-        uint8_t* p = (uint8_t*)dst;
-        size_t got = 0;
-        while (got < n) {
-            ssize_t r = ::pread(fd, p + got, n - got, (off_t)(off + got));
-            if (r <= 0) return false;
-            got += (size_t)r;
-        }
-        return true;
+        return orochi::os_io::pread_exact(fd, dst, n, off);
     }
 
     // 4KB-aligned O_DIRECT pread with zero-malloc thread-local bounce buffer (bypasses OS page cache -> 12.35 GB/s seq, 0 RAM bloat!)
@@ -516,13 +506,13 @@ struct GgufShardSet {
         struct TlsDirectBuf {
             uint8_t* ptr = nullptr;
             size_t cap = 0;
-            ~TlsDirectBuf() { if (ptr) std::free(ptr); }
+            ~TlsDirectBuf() { orochi::os_io::aligned_free_bytes(ptr); }
             uint8_t* ensure(size_t need) {
                 if (need <= cap) return ptr;
                 size_t new_cap = (need + 65535ULL) & ~65535ULL;
-                void* p = nullptr;
-                if (::posix_memalign(&p, 4096, new_cap) != 0) return nullptr;
-                if (ptr) std::free(ptr);
+                void* p = orochi::os_io::aligned_alloc_bytes(4096, new_cap);
+                if (!p) return nullptr;
+                orochi::os_io::aligned_free_bytes(ptr);
                 ptr = (uint8_t*)p;
                 cap = new_cap;
                 return ptr;
@@ -708,7 +698,7 @@ struct GgufShardSet {
         bool allow_odirect = !(std::getenv("OROCHI_NO_ODIRECT") && std::atoi(std::getenv("OROCHI_NO_ODIRECT")) != 0);
         int direct_ok_cnt = 0;
         for (int si = 0; si < (int)shard_paths.size(); ++si) {
-            int fd = ::open(shard_paths[si].c_str(), O_RDONLY);
+            int fd = orochi::os_io::open_ro(shard_paths[si].c_str());
             if (fd < 0) {
                 std::fprintf(stderr, "[DSV41 ERR] Cannot open shard %s\n", shard_paths[si].c_str());
                 return false;
@@ -722,12 +712,12 @@ struct GgufShardSet {
             }
 #endif
             shard_direct_fds.push_back(dfd);
-            struct stat st{};
-            ::fstat(fd, &st);
-            size_t fsz = (size_t)st.st_size;
-            void* mp = (fsz > 0) ? ::mmap(nullptr, fsz, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
-            if (mp != MAP_FAILED) ::posix_madvise(mp, fsz, POSIX_MADV_RANDOM);
-            shard_mmaps.push_back((mp != MAP_FAILED) ? (const uint8_t*)mp : nullptr);
+            uint64_t fsz64 = 0;
+            orochi::os_io::fstat_size(fd, fsz64);
+            size_t fsz = (size_t)fsz64;
+            const uint8_t* mp = orochi::os_io::mmap_ro(fd, fsz);
+            if (mp) orochi::os_io::madvise_random(mp, fsz);
+            shard_mmaps.push_back(mp);
             shard_sizes.push_back(fsz);
             if (!parse_one_gguf(fd, si, si == 0, tok_strs, tok_types, tok_merges)) return false;
         }
@@ -780,7 +770,7 @@ struct GgufShardSet {
             }
         }
         if (!use_ple.empty()) {
-            ple_fd = ::open(use_ple.c_str(), O_RDONLY);
+            ple_fd = orochi::os_io::open_ro(use_ple.c_str());
             if (ple_fd >= 0) {
 #if defined(__linux__)
                 ::posix_fadvise(ple_fd, 0, 0, POSIX_FADV_RANDOM);
@@ -789,25 +779,25 @@ struct GgufShardSet {
                 if (parse_one_gguf(ple_fd, -2, false, d1, d2, d3)) {
                     auto it = tensors.find("per_layer_token_embd.weight");
                     if (it != tensors.end() && it->second.dims.size() >= 2 && it->second.nbytes > 0) {
-                        struct stat pst{};
-                        ::fstat(ple_fd, &pst);
+                        uint64_t ple_sz = 0;
+                        orochi::os_io::fstat_size(ple_fd, ple_sz);
                         uint64_t expected_end = it->second.file_offset + it->second.nbytes;
-                        if ((uint64_t)pst.st_size >= expected_end) {
+                        if (ple_sz >= expected_end) {
                             ple_tensor = it->second;
                             std::printf("[DSV41 ENGRAM] Active (196B conditional n-gram table, lazy NVMe pread, 0 RAM bloat): %s (%lld x %lld, type=%u)\n",
                                         use_ple.c_str(), (long long)ple_tensor.dims[0], (long long)ple_tensor.dims[1], ple_tensor.ggml_type);
                         } else {
                             std::fprintf(stderr, "[DSV41 WARN] Engram table truncated (%llu < %llu bytes), disabling Engram\n",
-                                         (unsigned long long)pst.st_size, (unsigned long long)expected_end);
-                            ::close(ple_fd);
+                                         (unsigned long long)ple_sz, (unsigned long long)expected_end);
+                            orochi::os_io::close_fd(ple_fd);
                             ple_fd = -1;
                         }
                     } else {
-                        ::close(ple_fd);
+                        orochi::os_io::close_fd(ple_fd);
                         ple_fd = -1;
                     }
                 } else {
-                    ::close(ple_fd);
+                    orochi::os_io::close_fd(ple_fd);
                     ple_fd = -1;
                 }
             }
@@ -820,9 +810,11 @@ private:
                         std::vector<std::string>& tok_strs,
                         std::vector<int32_t>& tok_types,
                         std::vector<std::string>& tok_merges) {
-        FILE* fp = ::fdopen(::dup(fd), "rb");
-        if (!fp) return false;
-        ::fseeko(fp, 0, SEEK_SET);
+        int dfd = orochi::os_io::dup_fd(fd);
+        if (dfd < 0) return false;
+        FILE* fp = orochi::os_io::fdopen_rb(dfd);
+        if (!fp) { orochi::os_io::close_fd(dfd); return false; }
+        orochi::os_io::fseek64(fp, 0, SEEK_SET);
         char magic[4]; uint32_t ver = 0; uint64_t n_tens = 0, n_kv = 0;
         if (std::fread(magic, 1, 4, fp) != 4 || std::memcmp(magic, "GGUF", 4) != 0) { std::fclose(fp); return false; }
         bool io_ok = true;
@@ -851,13 +843,13 @@ private:
         };
         std::function<void(uint32_t)> skip_val = [&](uint32_t t) {
             size_t sz = scalar_sz(t);
-            if (sz > 0) { ::fseeko(fp, (off_t)sz, SEEK_CUR); return; }
-            if (t == 8) { uint64_t n = 0; rd_exact(&n, 8, 1); ::fseeko(fp, (off_t)n, SEEK_CUR); return; }
+            if (sz > 0) { orochi::os_io::fseek64(fp, (int64_t)sz, SEEK_CUR); return; }
+            if (t == 8) { uint64_t n = 0; rd_exact(&n, 8, 1); orochi::os_io::fseek64(fp, (int64_t)n, SEEK_CUR); return; }
             if (t == 9) {
                 uint32_t et = 0; uint64_t ln = 0;
                 rd_exact(&et, 4, 1); rd_exact(&ln, 8, 1);
                 size_t esz = scalar_sz(et);
-                if (esz > 0) ::fseeko(fp, (off_t)(ln * esz), SEEK_CUR);
+                if (esz > 0) orochi::os_io::fseek64(fp, (int64_t)(ln * esz), SEEK_CUR);
                 else for (uint64_t i = 0; i < ln; ++i) skip_val(et);
             }
         };
@@ -989,7 +981,7 @@ private:
             t.nbytes = (uint64_t)row_bytes(t.ggml_type, t.dims[0]) * (uint64_t)nrows;
             local_tens.push_back(std::move(t));
         }
-        uint64_t cur_pos = (uint64_t)::ftello(fp);
+        uint64_t cur_pos = (uint64_t)orochi::os_io::ftell64(fp);
         uint64_t data_base = ((cur_pos + alignment - 1) / alignment) * alignment;
         for (auto& t : local_tens) {
             t.file_offset += data_base;

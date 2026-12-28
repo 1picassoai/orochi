@@ -306,9 +306,9 @@ struct Gemma4DraftEngine {
             uint64_t magic = 0, csz = 0;
             if (std::fread(&magic, 8, 1, cf) == 1 && magic == 0x4F524F4452414654ULL &&
                 std::fread(&csz, 8, 1, cf) == 1 && csz == slab_cur) {
-                if (std::fread(slab_host.data(), 1, slab_cur, cf) == slab_cur &&
-                    std::fread(lm_col_sc.data(), 4, H, cf) == (size_t)H &&
-                    std::fread(lm_col_i8.data(), 1, (size_t)H * V, cf) == (size_t)H * V) {
+                if (orochi::oro_fread_chunked(cf, slab_host.data(), slab_cur) &&
+                    orochi::oro_fread_chunked(cf, lm_col_sc.data(), (size_t)H * 4ULL) &&
+                    orochi::oro_fread_chunked(cf, lm_col_i8.data(), (size_t)H * V)) {
                     cache_ok = true;
                 }
             }
@@ -352,14 +352,25 @@ struct Gemma4DraftEngine {
                     }
                 }
             });
-            if (FILE* cf = std::fopen(cache_path.c_str(), "wb")) {
+            std::string tmp_path = cache_path + ".part";
+            if (FILE* cf = std::fopen(tmp_path.c_str(), "wb")) {
                 uint64_t magic = 0x4F524F4452414654ULL;
-                std::fwrite(&magic, 8, 1, cf);
-                std::fwrite(&slab_cur, 8, 1, cf);
-                std::fwrite(slab_host.data(), 1, slab_cur, cf);
-                std::fwrite(lm_col_sc.data(), 4, H, cf);
-                std::fwrite(lm_col_i8.data(), 1, (size_t)H * V, cf);
-                std::fclose(cf);
+                bool okw = (std::fwrite(&magic, 8, 1, cf) == 1) &&
+                           (std::fwrite(&slab_cur, 8, 1, cf) == 1) &&
+                           orochi::oro_fwrite_chunked(cf, slab_host.data(), slab_cur) &&
+                           orochi::oro_fwrite_chunked(cf, lm_col_sc.data(), (size_t)H * 4ULL) &&
+                           orochi::oro_fwrite_chunked(cf, lm_col_i8.data(), (size_t)H * V);
+                if (okw && std::fflush(cf) != 0) okw = false;
+                if (std::fclose(cf) != 0) okw = false;
+                if (okw) {
+#ifdef _WIN32
+                    MoveFileExA(tmp_path.c_str(), cache_path.c_str(), MOVEFILE_REPLACE_EXISTING);
+#else
+                    std::rename(tmp_path.c_str(), cache_path.c_str());
+#endif
+                } else {
+                    std::remove(tmp_path.c_str());
+                }
             }
         }
 

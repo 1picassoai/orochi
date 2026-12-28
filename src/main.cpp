@@ -1,4 +1,4 @@
-// main.cpp — OROCHI Native v0.3.0 Single-Binary CLI Entrypoint & Lightweight Dispatcher
+// main.cpp — OROCHI Native v0.3.4 Single-Binary CLI Entrypoint & Lightweight Dispatcher
 // Modular Translation Units (build/obj/*.o):
 //   src/main.cpp                - CLI parsing + GGUF shard arch sniffer (zero Vulkan/engine headers)
 //   src/server/tiered_http.cpp  - Unified HTTP/Web UI/SSE server + single OROCHI_CHAT_UI_HTML copy
@@ -77,7 +77,7 @@ static std::vector<std::string> discover_gguf_shards(const std::string& path) {
 
 static void print_usage(const char* prog) {
 #ifdef OROCHI_METAL
-    std::printf("OROCHI Native v0.3.0 (Apple Silicon Metal 4 · Strict Q3+/Q4 SoA S3_G128 · O(1) SAM B=16 Spec · OpenAI/Anthropic API)\n");
+    std::printf("OROCHI Native v0.3.4 (Apple Silicon Metal 4 · Strict Q3+/Q4 SoA S3_G128 · O(1) SAM B=16 Spec · OpenAI/Anthropic API)\n");
     std::printf("Usage:\n");
     std::printf("  %s probe [--all]\n", prog);
     std::printf("  %s bench <model.gguf> [--hot 512] [--warm 3|23|2] [--cascade 20|dense] [--tokens 96] [--ctx 16384] [--no-cache]\n", prog);
@@ -85,7 +85,7 @@ static void print_usage(const char* prog) {
     std::printf("  %s serve <model.gguf> [--port 8080] [--host 0.0.0.0] [--hot 512] [--warm 3|23|2] [--cascade 20|dense] [--ctx 16384]\n", prog);
     std::printf("  %s -m <model.gguf> --port 8080 [-c 16384]\n", prog);
 #else
-    std::printf("OROCHI Native v0.3.0 (Pure C++17 + Vulkan 1.2 · Persistent Repo Brains (.orokv) · DP4A B=64 Prefill · OpenAI + Ollama API)\n");
+    std::printf("OROCHI Native v0.3.4 (Pure C++17 + Vulkan 1.2 · Persistent Repo Brains (.orokv) · DP4A B=64 Prefill · OpenAI + Ollama API)\n");
     std::printf("Usage:\n");
     std::printf("  %s probe [--all]\n", prog);
     std::printf("  %s run|serve <model.gguf|dir> --gpus 0,1,2,3|all [--tp|--pp] [--prompt \"...\"] [--port 8080] [--ctx 8192]\n", prog);

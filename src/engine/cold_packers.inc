@@ -827,8 +827,8 @@
                         madvise(cold_s2_g.data(),  cold_s2_g.size(),  MADV_HUGEPAGE);
                         madvise(cold_s2_ud.data(), cold_s2_ud.size(), MADV_HUGEPAGE);
 #endif
-                        if (std::fread(cold_s2_g.data(), 1, cur_cg, f) != cur_cg) ok_rd = false;
-                        if (ok_rd && std::fread(cold_s2_ud.data(), 1, cur_cud, f) != cur_cud) ok_rd = false;
+                        if (!oro_fread_chunked(f, cold_s2_g.data(), cur_cg)) ok_rd = false;
+                        if (ok_rd && !oro_fread_chunked(f, cold_s2_ud.data(), cur_cud)) ok_rd = false;
                     }
                     s2_cache_hit = ok_rd;
                 }
@@ -997,13 +997,21 @@
                 hdr.cud = cur_cud;
                 bool ok_wr = (std::fwrite(&hdr, sizeof(hdr), 1, f) == 1);
                 for (int s = 0; ok_wr && s < MAX_S2_SLABS; ++s) {
-                    if (cur_s2[s] > 0) ok_wr = (std::fwrite(gpu_s2_host[s].data(), 1, cur_s2[s], f) == cur_s2[s]);
+                    if (cur_s2[s] > 0) ok_wr = oro_fwrite_chunked(f, gpu_s2_host[s].data(), cur_s2[s]);
                 }
-                if (ok_wr && cur_cg > 0)    ok_wr = (std::fwrite(cold_s2_g.data(), 1, cur_cg, f) == cur_cg);
-                if (ok_wr && cur_cud > 0)   ok_wr = (std::fwrite(cold_s2_ud.data(), 1, cur_cud, f) == cur_cud);
-                std::fclose(f);
-                if (ok_wr) std::rename(tmp.c_str(), s2_cache_path.c_str());
-                else std::remove(tmp.c_str());
+                if (ok_wr && cur_cg > 0)    ok_wr = oro_fwrite_chunked(f, cold_s2_g.data(), cur_cg);
+                if (ok_wr && cur_cud > 0)   ok_wr = oro_fwrite_chunked(f, cold_s2_ud.data(), cur_cud);
+                if (ok_wr && std::fflush(f) != 0) ok_wr = false;
+                if (std::fclose(f) != 0) ok_wr = false;
+                if (ok_wr) {
+#ifdef _WIN32
+                    MoveFileExA(tmp.c_str(), s2_cache_path.c_str(), MOVEFILE_REPLACE_EXISTING);
+#else
+                    std::rename(tmp.c_str(), s2_cache_path.c_str());
+#endif
+                } else {
+                    std::remove(tmp.c_str());
+                }
             }
         }
         for (int s = 0; s < MAX_S2_SLABS; ++s) {

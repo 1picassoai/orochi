@@ -107,7 +107,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
     }
     if (brains_dir.empty()) brains_dir = ".";
 
-    printf("[OROCHI v0.3.0 SERVER] Live on http://%s:%d\n",
+    printf("[OROCHI v0.3.4 SERVER] Live on http://%s:%d\n",
            (scfg.host == "0.0.0.0") ? "127.0.0.1" : scfg.host.c_str(), scfg.port);
     printf("  Routes: OpenAI (/v1/*) · Ollama (/api/*) · Repo Brains (/api/brains,/api/brain/mount,/api/brain/reset) · Hot-Switch (/api/switch)\n");
     if (!models_dir.empty()) printf("  Models Dir: %s\n", models_dir.c_str());
@@ -485,7 +485,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                              : ((eng.dual_brain_active && eng.use_cold_s3) ? "Mixed 4-bit / 3-bit" : "4-bit S4");
             char vbuf[32]; std::snprintf(vbuf, sizeof(vbuf), "%.3f", eng.vram_used_gib);
             char mbuf[32]; std::snprintf(mbuf, sizeof(mbuf), "%.1f", eng.brain_mount_ms);
-            os << "{\"status\":\"ok\",\"ok\":true,\"version\":\"0.3.0\""
+            os << "{\"status\":\"ok\",\"ok\":true,\"version\":\"0.3.4\""
                << ",\"model\":\"" << json_escape(active_name) << "\""
                << ",\"gpu\":\"" << json_escape(eng.gpu_name) << "\""
                << ",\"decision_model\":" << (eng.model.cfg.is_decision_model ? "true" : "false")

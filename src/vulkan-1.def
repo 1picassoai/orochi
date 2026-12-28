@@ -43,6 +43,7 @@ vkGetDeviceQueue
 vkGetFenceStatus
 vkGetPhysicalDeviceFeatures2
 vkGetPhysicalDeviceMemoryProperties
+vkGetPhysicalDeviceMemoryProperties2
 vkGetPhysicalDeviceProperties
 vkGetPhysicalDeviceProperties2
 vkGetPhysicalDeviceQueueFamilyProperties

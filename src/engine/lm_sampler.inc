@@ -3,6 +3,20 @@
         const auto& C = model.cfg;
         int H = C.hidden_size, V = C.vocab_size;
         const float* sc_buf = precomputed_scores;
+        if (!sc_buf && model.lm_col_i8.empty()) {
+            // Defensive exact BF16 fallback if Stage-1 INT8 table was freed (never dereference null lm_col_i8!)
+            const uint16_t* lmp = model.lm_bf16_ptr();
+            pool.run([&](int tid, int nt) {
+                int v0 = (tid * V) / nt, v1 = ((tid + 1) * V) / nt;
+                for (int v = v0; v < v1; ++v) {
+                    const uint16_t* row = lmp + (size_t)v * H;
+                    float acc = 0.0f;
+                    for (int i = 0; i < H; ++i) acc += bf16_to_f32(row[i]) * x[i];
+                    lm_scores[v] = acc;
+                }
+            });
+            sc_buf = lm_scores.data();
+        }
         if (!sc_buf) {
             int max_c = std::min(H, in_spec_draft ? 384 : ((V > 200000) ? ((H > 5120) ? 1536 : 1024) : 640));
             int min_c = std::min(max_c, in_spec_draft ? std::min(lm_c_act, 256) : ((V > 200000) ? ((H > 5120) ? 768 : 512) : lm_c_act));

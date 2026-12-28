@@ -395,6 +395,32 @@ struct DenseLayerWeightsV5 {
     uint64_t cpu_exp_off = 0;
 };
 
+// Windows MSVCRT _read/_write truncate counts to 32-bit int (>2 GiB single calls hang/fail on Windows).
+// Always stream large cache slabs in <=64 MiB chunks across all platforms.
+static inline bool oro_fread_chunked(FILE* f, void* ptr, size_t bytes) {
+    uint8_t* p = static_cast<uint8_t*>(ptr);
+    constexpr size_t CHUNK = 64ULL * 1024ULL * 1024ULL;
+    size_t off = 0;
+    while (off < bytes) {
+        size_t cur = std::min(CHUNK, bytes - off);
+        if (std::fread(p + off, 1, cur, f) != cur) return false;
+        off += cur;
+    }
+    return true;
+}
+
+static inline bool oro_fwrite_chunked(FILE* f, const void* ptr, size_t bytes) {
+    const uint8_t* p = static_cast<const uint8_t*>(ptr);
+    constexpr size_t CHUNK = 64ULL * 1024ULL * 1024ULL;
+    size_t off = 0;
+    while (off < bytes) {
+        size_t cur = std::min(CHUNK, bytes - off);
+        if (std::fwrite(p + off, 1, cur, f) != cur) return false;
+        off += cur;
+    }
+    return true;
+}
+
 static bool try_load_oro_cache(const std::string& cache_path, uint64_t vram_budget_bytes, JitPackedModel& out) {
     FILE* f = std::fopen(cache_path.c_str(), "rb");
     if (!f) return false;
@@ -442,7 +468,7 @@ static bool try_load_oro_cache(const std::string& cache_path, uint64_t vram_budg
     out.lm_col_sc.resize(h.n_lmsc);
 
     bool ok = true;
-    auto rd = [&](void* p, size_t bytes) { if (bytes > 0 && std::fread(p, 1, bytes, f) != bytes) ok = false; };
+    auto rd = [&](void* p, size_t bytes) { if (ok && bytes > 0 && !oro_fread_chunked(f, p, bytes)) ok = false; };
     if (is_v5) {
         std::vector<DenseLayerWeightsV5> lv5(h.n_layers);
         rd(lv5.data(), lv5.size() * sizeof(DenseLayerWeightsV5));
@@ -502,6 +528,7 @@ static void try_save_oro_cache(const std::string& cache_path, uint64_t vram_budg
     {
         size_t sl = cache_path.find_last_of("/\\");
         std::string dir = (sl != std::string::npos) ? cache_path.substr(0, sl) : ".";
+        if (dir.size() == 2 && dir[1] == ':') dir += "\\";
         ULARGE_INTEGER avail_bytes{};
         if (GetDiskFreeSpaceExA(dir.c_str(), &avail_bytes, nullptr, nullptr)) {
             uint64_t avail = (uint64_t)avail_bytes.QuadPart;
@@ -515,7 +542,8 @@ static void try_save_oro_cache(const std::string& cache_path, uint64_t vram_budg
     }
 #else
     struct statvfs sv{};
-    std::string dir = cache_path.substr(0, cache_path.rfind('/'));
+    size_t sl = cache_path.rfind('/');
+    std::string dir = (sl != std::string::npos) ? (sl == 0 ? "/" : cache_path.substr(0, sl)) : ".";
     if (statvfs(dir.c_str(), &sv) == 0) {
         uint64_t avail = (uint64_t)sv.f_bavail * (uint64_t)sv.f_frsize;
         if (avail < need + 512ULL * 1024 * 1024) {
@@ -529,6 +557,9 @@ static void try_save_oro_cache(const std::string& cache_path, uint64_t vram_budg
     std::string tmp = cache_path + ".part";
     FILE* f = std::fopen(tmp.c_str(), "wb");
     if (!f) return;
+    printf("[OROCHI CACHE] Saving %.2f GiB local cache to %s...\n",
+           (double)need / 1073741824.0, cache_path.c_str());
+    fflush(stdout);
     OroCacheHeader h{};
     std::memcpy(h.magic, "OROCHI8", 8);
     h.raw_model_bytes   = m.raw_model_bytes;
@@ -551,7 +582,7 @@ static void try_save_oro_cache(const std::string& cache_path, uint64_t vram_budg
     h.n_lmi8 = m.lm_col_i8.size(); h.n_lmsc = m.lm_col_sc.size();
 
     bool ok = true;
-    auto wr = [&](const void* p, size_t bytes) { if (bytes > 0 && std::fwrite(p, 1, bytes, f) != bytes) ok = false; };
+    auto wr = [&](const void* p, size_t bytes) { if (ok && bytes > 0 && !oro_fwrite_chunked(f, p, bytes)) ok = false; };
     wr(&h, sizeof(h));
     wr(m.layers.data(),     m.layers.size() * sizeof(DenseLayerWeights));
     wr(m.gpu_slab0.data(),  m.gpu_slab0.size());
@@ -564,7 +595,8 @@ static void try_save_oro_cache(const std::string& cache_path, uint64_t vram_budg
     wr(m.lm_bf16.data(),    m.lm_bf16.size() * 2);
     wr(m.lm_col_i8.data(),  m.lm_col_i8.size());
     wr(m.lm_col_sc.data(),  m.lm_col_sc.size() * 4);
-    std::fclose(f);
+    if (ok && std::fflush(f) != 0) ok = false;
+    if (std::fclose(f) != 0) ok = false;
     if (ok) {
 #ifdef _WIN32
         MoveFileExA(tmp.c_str(), cache_path.c_str(), MOVEFILE_REPLACE_EXISTING);
@@ -575,6 +607,8 @@ static void try_save_oro_cache(const std::string& cache_path, uint64_t vram_budg
                cache_path.c_str(), (double)need / 1073741824.0);
     } else {
         std::remove(tmp.c_str());
+        fprintf(stderr, "[OROCHI CACHE WARN] Disk cache write failed for %s — continuing without cache.\n",
+                cache_path.c_str());
     }
     fflush(stdout);
 }

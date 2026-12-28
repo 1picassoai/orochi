@@ -166,7 +166,7 @@ static inline void parse_ollama_options(const std::string& body, int default_max
 }
 
 static inline std::string ollama_version_json() {
-    return "{\"version\":\"0.3.0-orochi\"}";
+    return "{\"version\":\"0.3.4-orochi\"}";
 }
 
 static inline std::string ollama_tags_json(const std::vector<LocalModelEntry>& models,
@@ -234,7 +234,7 @@ static inline std::string llama_props_json(const std::string& active_name, const
        << ",\"n_predict\":-1,\"temperature\":" << eng.samp_temp << "},"
        << "\"total_slots\":1,"
        << "\"model_path\":\"" << json_escape(active_name) << "\","
-       << "\"orochi_version\":\"0.3.0\","
+       << "\"orochi_version\":\"0.3.4\","
        << "\"gpu\":\"" << json_escape(eng.gpu_name) << "\","
        << "\"vram_gib\":" << eng.vram_used_gib << ","
        << "\"dp4a\":" << (eng.has_dp4a ? "true" : "false") << ","

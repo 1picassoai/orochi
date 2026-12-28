@@ -638,7 +638,7 @@
                         if (FILE* f = std::fopen(a3_cache.c_str(), "rb")) {
                             A3Hdr hdr{};
                             if (std::fread(&hdr, sizeof(hdr), 1, f) == 1 && hdr.magic == A3_MAGIC && hdr.tot == cur_a3) {
-                                a3_hit = (std::fread(attn_s3_host.data(), 1, cur_a3, f) == cur_a3);
+                                a3_hit = oro_fread_chunked(f, attn_s3_host.data(), cur_a3);
                             }
                             std::fclose(f);
                         }
@@ -704,10 +704,18 @@
                             if (FILE* f = std::fopen(tmp.c_str(), "wb")) {
                                 A3Hdr hdr{A3_MAGIC, cur_a3};
                                 bool okw = (std::fwrite(&hdr, sizeof(hdr), 1, f) == 1) &&
-                                           (std::fwrite(attn_s3_host.data(), 1, cur_a3, f) == cur_a3);
-                                std::fclose(f);
-                                if (okw) std::rename(tmp.c_str(), a3_cache.c_str());
-                                else std::remove(tmp.c_str());
+                                           oro_fwrite_chunked(f, attn_s3_host.data(), cur_a3);
+                                if (okw && std::fflush(f) != 0) okw = false;
+                                if (std::fclose(f) != 0) okw = false;
+                                if (okw) {
+#ifdef _WIN32
+                                    MoveFileExA(tmp.c_str(), a3_cache.c_str(), MOVEFILE_REPLACE_EXISTING);
+#else
+                                    std::rename(tmp.c_str(), a3_cache.c_str());
+#endif
+                                } else {
+                                    std::remove(tmp.c_str());
+                                }
                             }
                         }
                     }
@@ -1880,7 +1888,7 @@
                         if (FILE* f = std::fopen(lm_cache.c_str(), "rb")) {
                             Lm2Hdr hdr{};
                             if (std::fread(&hdr, sizeof(hdr), 1, f) == 1 && hdr.magic == LM2_MAGIC && hdr.tot == lm2_tot) {
-                                lm_hit = (std::fread(lm_host.data(), 1, lm2_tot, f) == lm2_tot);
+                                lm_hit = oro_fread_chunked(f, lm_host.data(), lm2_tot);
                             }
                             std::fclose(f);
                         }
@@ -1908,10 +1916,18 @@
                             if (FILE* f = std::fopen(tmp.c_str(), "wb")) {
                                 Lm2Hdr hdr{LM2_MAGIC, lm2_tot};
                                 bool okw = (std::fwrite(&hdr, sizeof(hdr), 1, f) == 1) &&
-                                           (std::fwrite(lm_host.data(), 1, lm2_tot, f) == lm2_tot);
-                                std::fclose(f);
-                                if (okw) std::rename(tmp.c_str(), lm_cache.c_str());
-                                else std::remove(tmp.c_str());
+                                           oro_fwrite_chunked(f, lm_host.data(), lm2_tot);
+                                if (okw && std::fflush(f) != 0) okw = false;
+                                if (std::fclose(f) != 0) okw = false;
+                                if (okw) {
+#ifdef _WIN32
+                                    MoveFileExA(tmp.c_str(), lm_cache.c_str(), MOVEFILE_REPLACE_EXISTING);
+#else
+                                    std::rename(tmp.c_str(), lm_cache.c_str());
+#endif
+                                } else {
+                                    std::remove(tmp.c_str());
+                                }
                             }
                         }
                     }

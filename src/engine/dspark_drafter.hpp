@@ -15,11 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <fcntl.h>
 #include <string>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <unordered_map>
 #include <vector>
 
@@ -142,8 +138,8 @@ public:
     double stat_draft_ms = 0.0;
 
     ~DSparkDrafter() {
-        if (mmap_base && mmap_base != MAP_FAILED) ::munmap((void*)mmap_base, mmap_size);
-        if (fd >= 0) ::close(fd);
+        orochi::os_io::munmap_ro(mmap_base, mmap_size);
+        orochi::os_io::close_fd(fd);
     }
 
     void reset_kv() {
@@ -498,14 +494,13 @@ public:
               const GgufShardSet& target_shards,
               const TensorLoc& tok_embd_loc) {
         auto t0 = std::chrono::steady_clock::now();
-        fd = ::open(gguf_path.c_str(), O_RDONLY);
+        fd = orochi::os_io::open_ro(gguf_path.c_str());
         if (fd < 0) return false;
-        struct stat st{};
-        if (::fstat(fd, &st) != 0 || st.st_size < 64) { ::close(fd); fd = -1; return false; }
-        mmap_size = (size_t)st.st_size;
-        void* mp = ::mmap(nullptr, mmap_size, PROT_READ, MAP_SHARED, fd, 0);
-        if (mp == MAP_FAILED) { ::close(fd); fd = -1; return false; }
-        mmap_base = (const uint8_t*)mp;
+        uint64_t fsz64 = 0;
+        if (!orochi::os_io::fstat_size(fd, fsz64) || fsz64 < 64) { orochi::os_io::close_fd(fd); fd = -1; return false; }
+        mmap_size = (size_t)fsz64;
+        mmap_base = orochi::os_io::mmap_ro(fd, mmap_size);
+        if (!mmap_base) { orochi::os_io::close_fd(fd); fd = -1; return false; }
 
         // Lightweight GGUF v3 header + KV + tensor table parser
         size_t cur = 0;
@@ -784,7 +779,7 @@ public:
         for (const auto& r : release_ranges) {
             size_t a0 = (r.first + pg - 1) & ~(pg - 1);
             size_t a1 = (r.first + r.second) & ~(pg - 1);
-            if (a1 > a0) ::madvise((void*)(mmap_base + a0), a1 - a0, MADV_DONTNEED);
+            if (a1 > a0) orochi::os_io::madvise_dontneed(mmap_base + a0, a1 - a0);
         }
 
         // Pre-dequantize target mask token embedding once
