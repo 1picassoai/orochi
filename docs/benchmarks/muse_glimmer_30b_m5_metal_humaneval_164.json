@@ -1,0 +1,1491 @@
+{
+  "benchmark": "OpenAI HumanEval (pass@1)",
+  "engine": "OROCHI v0.3.3 Native Apple Silicon Metal 4.0",
+  "hardware": "Base 16 GB Apple M5 (11.17 GiB Unified GPU)",
+  "model": "Muse-Glimmer-1.5-30B-INT4-Q4_K + DFlash-2 (strict Q3+/Q4, cascade=100%)",
+  "thinking": false,
+  "verify": false,
+  "total": 164,
+  "passed": 156,
+  "pass_at_1_pct": 95.12,
+  "avg_tps": 16.89,
+  "elapsed_sec": 3323.8,
+  "results": [
+    {
+      "task_id": "HumanEval/0",
+      "passed": true,
+      "tps": 31.82,
+      "pf_tps": 17.04,
+      "tokens": 164,
+      "sec": 24.1,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/1",
+      "passed": true,
+      "tps": 27.88,
+      "pf_tps": 20.15,
+      "tokens": 206,
+      "sec": 13.2,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/2",
+      "passed": true,
+      "tps": 30.25,
+      "pf_tps": 62.65,
+      "tokens": 89,
+      "sec": 4.57,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/3",
+      "passed": true,
+      "tps": 29.26,
+      "pf_tps": 58.03,
+      "tokens": 149,
+      "sec": 7.42,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/4",
+      "passed": true,
+      "tps": 25.03,
+      "pf_tps": 60.88,
+      "tokens": 156,
+      "sec": 8.3,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/5",
+      "passed": true,
+      "tps": 24.97,
+      "pf_tps": 58.08,
+      "tokens": 128,
+      "sec": 6.89,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/6",
+      "passed": true,
+      "tps": 27.07,
+      "pf_tps": 23.33,
+      "tokens": 190,
+      "sec": 11.67,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/7",
+      "passed": true,
+      "tps": 29.54,
+      "pf_tps": 66.44,
+      "tokens": 104,
+      "sec": 4.87,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/8",
+      "passed": true,
+      "tps": 24.62,
+      "pf_tps": 57.18,
+      "tokens": 149,
+      "sec": 8.06,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/9",
+      "passed": true,
+      "tps": 23.29,
+      "pf_tps": 53.45,
+      "tokens": 142,
+      "sec": 8.31,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/10",
+      "passed": true,
+      "tps": 16.12,
+      "pf_tps": 32.4,
+      "tokens": 215,
+      "sec": 17.91,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/11",
+      "passed": true,
+      "tps": 18.82,
+      "pf_tps": 56.82,
+      "tokens": 124,
+      "sec": 8.43,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/12",
+      "passed": true,
+      "tps": 24.83,
+      "pf_tps": 35.53,
+      "tokens": 117,
+      "sec": 7.99,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/13",
+      "passed": true,
+      "tps": 21.16,
+      "pf_tps": 13.72,
+      "tokens": 104,
+      "sec": 10.57,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/14",
+      "passed": true,
+      "tps": 10.58,
+      "pf_tps": 25.27,
+      "tokens": 74,
+      "sec": 9.94,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/15",
+      "passed": true,
+      "tps": 22.5,
+      "pf_tps": 34.82,
+      "tokens": 83,
+      "sec": 5.99,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/16",
+      "passed": true,
+      "tps": 18.64,
+      "pf_tps": 49.72,
+      "tokens": 79,
+      "sec": 5.98,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/17",
+      "passed": true,
+      "tps": 21.97,
+      "pf_tps": 54.61,
+      "tokens": 369,
+      "sec": 20.18,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/18",
+      "passed": true,
+      "tps": 25.02,
+      "pf_tps": 49.9,
+      "tokens": 142,
+      "sec": 7.72,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/19",
+      "passed": true,
+      "tps": 23.1,
+      "pf_tps": 52.5,
+      "tokens": 208,
+      "sec": 11.33,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/20",
+      "passed": true,
+      "tps": 23.1,
+      "pf_tps": 58.75,
+      "tokens": 267,
+      "sec": 14.87,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/21",
+      "passed": true,
+      "tps": 24.0,
+      "pf_tps": 27.03,
+      "tokens": 178,
+      "sec": 13.94,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/22",
+      "passed": true,
+      "tps": 16.54,
+      "pf_tps": 16.62,
+      "tokens": 113,
+      "sec": 12.84,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/23",
+      "passed": true,
+      "tps": 20.47,
+      "pf_tps": 23.85,
+      "tokens": 46,
+      "sec": 4.56,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/24",
+      "passed": true,
+      "tps": 4.25,
+      "pf_tps": 11.37,
+      "tokens": 97,
+      "sec": 29.55,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/25",
+      "passed": true,
+      "tps": 10.61,
+      "pf_tps": 13.33,
+      "tokens": 234,
+      "sec": 32.37,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/26",
+      "passed": true,
+      "tps": 8.55,
+      "pf_tps": 7.37,
+      "tokens": 124,
+      "sec": 26.2,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/27",
+      "passed": true,
+      "tps": 12.87,
+      "pf_tps": 46.82,
+      "tokens": 94,
+      "sec": 10.24,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/28",
+      "passed": true,
+      "tps": 11.08,
+      "pf_tps": 8.79,
+      "tokens": 61,
+      "sec": 12.37,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/29",
+      "passed": true,
+      "tps": 14.72,
+      "pf_tps": 33.89,
+      "tokens": 99,
+      "sec": 9.9,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/30",
+      "passed": true,
+      "tps": 10.53,
+      "pf_tps": 26.99,
+      "tokens": 125,
+      "sec": 16.5,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/31",
+      "passed": true,
+      "tps": 13.83,
+      "pf_tps": 35.31,
+      "tokens": 189,
+      "sec": 18.83,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/32",
+      "passed": true,
+      "tps": 11.72,
+      "pf_tps": 16.72,
+      "tokens": 759,
+      "sec": 80.85,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/33",
+      "passed": true,
+      "tps": 22.71,
+      "pf_tps": 43.1,
+      "tokens": 212,
+      "sec": 13.33,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/34",
+      "passed": true,
+      "tps": 21.5,
+      "pf_tps": 14.75,
+      "tokens": 89,
+      "sec": 9.37,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/35",
+      "passed": true,
+      "tps": 9.09,
+      "pf_tps": 41.32,
+      "tokens": 85,
+      "sec": 11.85,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/36",
+      "passed": true,
+      "tps": 19.64,
+      "pf_tps": 31.04,
+      "tokens": 131,
+      "sec": 9.86,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/37",
+      "passed": true,
+      "tps": 11.07,
+      "pf_tps": 14.57,
+      "tokens": 151,
+      "sec": 22.24,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/38",
+      "passed": true,
+      "tps": 21.1,
+      "pf_tps": 33.13,
+      "tokens": 239,
+      "sec": 16.27,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/39",
+      "passed": true,
+      "tps": 17.53,
+      "pf_tps": 30.81,
+      "tokens": 262,
+      "sec": 18.25,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/40",
+      "passed": true,
+      "tps": 28.21,
+      "pf_tps": 34.8,
+      "tokens": 230,
+      "sec": 12.9,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/41",
+      "passed": true,
+      "tps": 6.78,
+      "pf_tps": 21.55,
+      "tokens": 158,
+      "sec": 30.9,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/42",
+      "passed": true,
+      "tps": 14.23,
+      "pf_tps": 9.4,
+      "tokens": 118,
+      "sec": 23.8,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/43",
+      "passed": true,
+      "tps": 3.94,
+      "pf_tps": 5.66,
+      "tokens": 186,
+      "sec": 75.86,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/44",
+      "passed": true,
+      "tps": 8.94,
+      "pf_tps": 10.34,
+      "tokens": 145,
+      "sec": 26.1,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/45",
+      "passed": true,
+      "tps": 3.85,
+      "pf_tps": 13.15,
+      "tokens": 53,
+      "sec": 17.44,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/46",
+      "passed": true,
+      "tps": 13.56,
+      "pf_tps": 42.82,
+      "tokens": 352,
+      "sec": 30.3,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/47",
+      "passed": true,
+      "tps": 12.16,
+      "pf_tps": 44.45,
+      "tokens": 142,
+      "sec": 14.05,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/48",
+      "passed": true,
+      "tps": 22.06,
+      "pf_tps": 26.21,
+      "tokens": 77,
+      "sec": 6.42,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/49",
+      "passed": true,
+      "tps": 15.5,
+      "pf_tps": 42.9,
+      "tokens": 193,
+      "sec": 16.66,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/50",
+      "passed": true,
+      "tps": 8.62,
+      "pf_tps": 15.42,
+      "tokens": 120,
+      "sec": 21.87,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/51",
+      "passed": true,
+      "tps": 15.44,
+      "pf_tps": 10.03,
+      "tokens": 138,
+      "sec": 22.17,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/52",
+      "passed": true,
+      "tps": 11.44,
+      "pf_tps": 13.9,
+      "tokens": 88,
+      "sec": 14.02,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/53",
+      "passed": true,
+      "tps": 22.84,
+      "pf_tps": 13.58,
+      "tokens": 61,
+      "sec": 6.98,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/54",
+      "passed": true,
+      "tps": 17.05,
+      "pf_tps": 41.77,
+      "tokens": 143,
+      "sec": 11.76,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/55",
+      "passed": true,
+      "tps": 17.18,
+      "pf_tps": 18.76,
+      "tokens": 94,
+      "sec": 8.58,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/56",
+      "passed": true,
+      "tps": 23.0,
+      "pf_tps": 38.04,
+      "tokens": 151,
+      "sec": 9.41,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/57",
+      "passed": true,
+      "tps": 23.32,
+      "pf_tps": 23.17,
+      "tokens": 152,
+      "sec": 11.34,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/58",
+      "passed": true,
+      "tps": 20.88,
+      "pf_tps": 50.62,
+      "tokens": 127,
+      "sec": 8.65,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/59",
+      "passed": true,
+      "tps": 10.36,
+      "pf_tps": 39.84,
+      "tokens": 210,
+      "sec": 22.32,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/60",
+      "passed": true,
+      "tps": 15.87,
+      "pf_tps": 30.03,
+      "tokens": 93,
+      "sec": 11.07,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/61",
+      "passed": true,
+      "tps": 19.97,
+      "pf_tps": 7.34,
+      "tokens": 143,
+      "sec": 19.71,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/62",
+      "passed": true,
+      "tps": 11.58,
+      "pf_tps": 37.11,
+      "tokens": 125,
+      "sec": 13.79,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/63",
+      "passed": true,
+      "tps": 16.54,
+      "pf_tps": 52.82,
+      "tokens": 232,
+      "sec": 16.95,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/64",
+      "passed": true,
+      "tps": 20.85,
+      "pf_tps": 42.56,
+      "tokens": 195,
+      "sec": 12.48,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/65",
+      "passed": true,
+      "tps": 9.52,
+      "pf_tps": 35.36,
+      "tokens": 173,
+      "sec": 20.79,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/66",
+      "passed": true,
+      "tps": 17.74,
+      "pf_tps": 36.33,
+      "tokens": 42,
+      "sec": 5.77,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/67",
+      "passed": true,
+      "tps": 17.54,
+      "pf_tps": 44.41,
+      "tokens": 292,
+      "sec": 21.99,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/68",
+      "passed": true,
+      "tps": 19.72,
+      "pf_tps": 38.22,
+      "tokens": 92,
+      "sec": 13.22,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/69",
+      "passed": true,
+      "tps": 10.83,
+      "pf_tps": 12.22,
+      "tokens": 56,
+      "sec": 20.1,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/70",
+      "passed": true,
+      "tps": 22.23,
+      "pf_tps": 21.17,
+      "tokens": 210,
+      "sec": 15.54,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/71",
+      "passed": true,
+      "tps": 20.38,
+      "pf_tps": 39.87,
+      "tokens": 217,
+      "sec": 13.98,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/72",
+      "passed": true,
+      "tps": 11.39,
+      "pf_tps": 44.31,
+      "tokens": 28,
+      "sec": 7.68,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/73",
+      "passed": true,
+      "tps": 17.95,
+      "pf_tps": 28.82,
+      "tokens": 199,
+      "sec": 16.65,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/74",
+      "passed": true,
+      "tps": 17.66,
+      "pf_tps": 29.26,
+      "tokens": 62,
+      "sec": 10.28,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/75",
+      "passed": true,
+      "tps": 16.35,
+      "pf_tps": 38.54,
+      "tokens": 296,
+      "sec": 20.42,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/76",
+      "passed": true,
+      "tps": 10.3,
+      "pf_tps": 25.91,
+      "tokens": 443,
+      "sec": 48.57,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/77",
+      "passed": true,
+      "tps": 12.36,
+      "pf_tps": 24.87,
+      "tokens": 233,
+      "sec": 23.62,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/78",
+      "passed": true,
+      "tps": 16.71,
+      "pf_tps": 48.69,
+      "tokens": 44,
+      "sec": 9.44,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/79",
+      "passed": true,
+      "tps": 22.5,
+      "pf_tps": 37.89,
+      "tokens": 204,
+      "sec": 13.01,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/80",
+      "passed": true,
+      "tps": 24.99,
+      "pf_tps": 45.96,
+      "tokens": 175,
+      "sec": 9.7,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/81",
+      "passed": true,
+      "tps": 18.94,
+      "pf_tps": 49.01,
+      "tokens": 222,
+      "sec": 17.52,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/82",
+      "passed": true,
+      "tps": 14.94,
+      "pf_tps": 16.14,
+      "tokens": 166,
+      "sec": 16.18,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/83",
+      "passed": true,
+      "tps": 11.68,
+      "pf_tps": 27.7,
+      "tokens": 169,
+      "sec": 16.32,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/84",
+      "passed": true,
+      "tps": 14.99,
+      "pf_tps": 12.67,
+      "tokens": 207,
+      "sec": 25.78,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/85",
+      "passed": true,
+      "tps": 20.68,
+      "pf_tps": 27.8,
+      "tokens": 95,
+      "sec": 6.67,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/86",
+      "passed": true,
+      "tps": 12.22,
+      "pf_tps": 43.15,
+      "tokens": 239,
+      "sec": 22.73,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/87",
+      "passed": true,
+      "tps": 23.48,
+      "pf_tps": 46.2,
+      "tokens": 72,
+      "sec": 8.75,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/88",
+      "passed": true,
+      "tps": 24.9,
+      "pf_tps": 61.27,
+      "tokens": 261,
+      "sec": 14.09,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/89",
+      "passed": true,
+      "tps": 22.29,
+      "pf_tps": 25.46,
+      "tokens": 218,
+      "sec": 14.3,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/90",
+      "passed": true,
+      "tps": 24.43,
+      "pf_tps": 48.01,
+      "tokens": 160,
+      "sec": 9.19,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/91",
+      "passed": true,
+      "tps": 13.55,
+      "pf_tps": 38.6,
+      "tokens": 201,
+      "sec": 17.76,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/92",
+      "passed": false,
+      "tps": 8.63,
+      "pf_tps": 49.68,
+      "tokens": 231,
+      "sec": 29.77,
+      "err": " line 49, in check\n    assert candidate(3.0,4,7)==False, \"This prints if this assert fails 10 (also good for debugging!)\"\nAssertionError: This prints if this assert fails 10 (also good for debugging!)"
+    },
+    {
+      "task_id": "HumanEval/93",
+      "passed": false,
+      "tps": 14.13,
+      "pf_tps": 20.59,
+      "tokens": 123,
+      "sec": 14.35,
+      "err": "qbh5s.py\", line 18, in check\n    assert candidate('TEST') == 'tgst', \"This prints if this assert fails 1 (good for debugging!)\"\nAssertionError: This prints if this assert fails 1 (good for debugging!)"
+    },
+    {
+      "task_id": "HumanEval/94",
+      "passed": true,
+      "tps": 15.94,
+      "pf_tps": 55.84,
+      "tokens": 162,
+      "sec": 16.11,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/95",
+      "passed": true,
+      "tps": 11.62,
+      "pf_tps": 54.02,
+      "tokens": 107,
+      "sec": 12.74,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/96",
+      "passed": true,
+      "tps": 18.25,
+      "pf_tps": 40.43,
+      "tokens": 257,
+      "sec": 18.05,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/97",
+      "passed": true,
+      "tps": 19.8,
+      "pf_tps": 42.59,
+      "tokens": 144,
+      "sec": 10.02,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/98",
+      "passed": true,
+      "tps": 19.61,
+      "pf_tps": 39.6,
+      "tokens": 118,
+      "sec": 8.02,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/99",
+      "passed": true,
+      "tps": 12.09,
+      "pf_tps": 30.75,
+      "tokens": 524,
+      "sec": 48.7,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/100",
+      "passed": true,
+      "tps": 23.17,
+      "pf_tps": 41.0,
+      "tokens": 186,
+      "sec": 11.48,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/101",
+      "passed": true,
+      "tps": 17.53,
+      "pf_tps": 20.94,
+      "tokens": 131,
+      "sec": 13.15,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/102",
+      "passed": true,
+      "tps": 23.15,
+      "pf_tps": 38.18,
+      "tokens": 150,
+      "sec": 9.22,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/103",
+      "passed": false,
+      "tps": 13.06,
+      "pf_tps": 28.61,
+      "tokens": 84,
+      "sec": 11.94,
+      "err": ", line 32, in <module>\n    check(rounded_avg)\n  File \"/var/folders/cj/d_zx23hs2llb2v6cfhbtb_w80000gn/T/tmpwpp3xvsu.py\", line 16, in check\n    assert candidate(964,977) == \"0b1111001010\"\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/104",
+      "passed": true,
+      "tps": 13.82,
+      "pf_tps": 22.43,
+      "tokens": 226,
+      "sec": 21.84,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/105",
+      "passed": true,
+      "tps": 19.72,
+      "pf_tps": 55.22,
+      "tokens": 121,
+      "sec": 11.34,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/106",
+      "passed": true,
+      "tps": 19.03,
+      "pf_tps": 52.24,
+      "tokens": 101,
+      "sec": 7.77,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/107",
+      "passed": true,
+      "tps": 20.82,
+      "pf_tps": 27.88,
+      "tokens": 279,
+      "sec": 21.18,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/108",
+      "passed": true,
+      "tps": 8.71,
+      "pf_tps": 12.48,
+      "tokens": 259,
+      "sec": 40.64,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/109",
+      "passed": true,
+      "tps": 6.99,
+      "pf_tps": 35.24,
+      "tokens": 140,
+      "sec": 29.32,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/110",
+      "passed": true,
+      "tps": 21.51,
+      "pf_tps": 37.12,
+      "tokens": 288,
+      "sec": 18.77,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/111",
+      "passed": true,
+      "tps": 29.14,
+      "pf_tps": 48.48,
+      "tokens": 215,
+      "sec": 10.58,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/112",
+      "passed": true,
+      "tps": 19.38,
+      "pf_tps": 32.86,
+      "tokens": 199,
+      "sec": 15.33,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/113",
+      "passed": true,
+      "tps": 10.64,
+      "pf_tps": 30.69,
+      "tokens": 366,
+      "sec": 40.4,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/114",
+      "passed": true,
+      "tps": 14.32,
+      "pf_tps": 46.69,
+      "tokens": 175,
+      "sec": 14.91,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/115",
+      "passed": false,
+      "tps": 9.68,
+      "pf_tps": 36.98,
+      "tokens": 66,
+      "sec": 17.16,
+      "err": "ule>\n    check(max_fill)\n  File \"/var/folders/cj/d_zx23hs2llb2v6cfhbtb_w80000gn/T/tmpw_nl5rfd.py\", line 25, in check\n    assert candidate([[1,1,1,1], [1,1,1,1]], 9) == 2, \"Error\"\nAssertionError: Error"
+    },
+    {
+      "task_id": "HumanEval/116",
+      "passed": false,
+      "tps": 5.12,
+      "pf_tps": 23.28,
+      "tokens": 1024,
+      "sec": 208.07,
+      "err": "File \"/var/folders/cj/d_zx23hs2llb2v6cfhbtb_w80000gn/T/tmp5hlbfym0.py\", line 1\n    ```python\n    ^\nSyntaxError: invalid syntax"
+    },
+    {
+      "task_id": "HumanEval/117",
+      "passed": true,
+      "tps": 14.95,
+      "pf_tps": 22.16,
+      "tokens": 79,
+      "sec": 13.76,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/118",
+      "passed": true,
+      "tps": 12.85,
+      "pf_tps": 24.11,
+      "tokens": 77,
+      "sec": 12.46,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/119",
+      "passed": true,
+      "tps": 15.87,
+      "pf_tps": 47.67,
+      "tokens": 266,
+      "sec": 20.36,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/120",
+      "passed": true,
+      "tps": 17.43,
+      "pf_tps": 43.67,
+      "tokens": 256,
+      "sec": 20.86,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/121",
+      "passed": false,
+      "tps": 2.24,
+      "pf_tps": 8.86,
+      "tokens": 164,
+      "sec": 85.85,
+      "err": "hna.py\", line 32, in <module>\n    check(solution)\n  File \"/var/folders/cj/d_zx23hs2llb2v6cfhbtb_w80000gn/T/tmp402x7hna.py\", line 20, in check\n    assert candidate([5, 8, 7, 1])    == 12\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/122",
+      "passed": true,
+      "tps": 8.49,
+      "pf_tps": 19.83,
+      "tokens": 131,
+      "sec": 23.61,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/123",
+      "passed": true,
+      "tps": 15.96,
+      "pf_tps": 19.73,
+      "tokens": 317,
+      "sec": 33.26,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/124",
+      "passed": true,
+      "tps": 15.49,
+      "pf_tps": 16.59,
+      "tokens": 243,
+      "sec": 33.6,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/125",
+      "passed": true,
+      "tps": 16.47,
+      "pf_tps": 36.54,
+      "tokens": 101,
+      "sec": 10.38,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/126",
+      "passed": true,
+      "tps": 9.03,
+      "pf_tps": 46.14,
+      "tokens": 360,
+      "sec": 45.46,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/127",
+      "passed": true,
+      "tps": 19.91,
+      "pf_tps": 44.52,
+      "tokens": 151,
+      "sec": 13.44,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/128",
+      "passed": true,
+      "tps": 14.71,
+      "pf_tps": 44.63,
+      "tokens": 212,
+      "sec": 17.58,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/129",
+      "passed": true,
+      "tps": 9.6,
+      "pf_tps": 47.8,
+      "tokens": 433,
+      "sec": 53.63,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/130",
+      "passed": true,
+      "tps": 10.81,
+      "pf_tps": 38.51,
+      "tokens": 550,
+      "sec": 57.22,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/131",
+      "passed": true,
+      "tps": 16.41,
+      "pf_tps": 11.75,
+      "tokens": 137,
+      "sec": 16.27,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/132",
+      "passed": false,
+      "tps": 4.32,
+      "pf_tps": 41.52,
+      "tokens": 1024,
+      "sec": 242.47,
+      "err": "File \"/var/folders/cj/d_zx23hs2llb2v6cfhbtb_w80000gn/T/tmp9jc0s89a.py\", line 1\n    ```python\n    ^\nSyntaxError: invalid syntax"
+    },
+    {
+      "task_id": "HumanEval/133",
+      "passed": true,
+      "tps": 9.68,
+      "pf_tps": 8.26,
+      "tokens": 40,
+      "sec": 24.5,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/134",
+      "passed": true,
+      "tps": 7.51,
+      "pf_tps": 26.19,
+      "tokens": 182,
+      "sec": 30.25,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/135",
+      "passed": true,
+      "tps": 16.85,
+      "pf_tps": 32.38,
+      "tokens": 140,
+      "sec": 11.81,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/136",
+      "passed": true,
+      "tps": 24.0,
+      "pf_tps": 36.53,
+      "tokens": 216,
+      "sec": 13.22,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/137",
+      "passed": true,
+      "tps": 14.3,
+      "pf_tps": 38.09,
+      "tokens": 114,
+      "sec": 11.85,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/138",
+      "passed": true,
+      "tps": 19.41,
+      "pf_tps": 16.8,
+      "tokens": 104,
+      "sec": 10.13,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/139",
+      "passed": true,
+      "tps": 19.97,
+      "pf_tps": 36.73,
+      "tokens": 158,
+      "sec": 10.69,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/140",
+      "passed": true,
+      "tps": 21.82,
+      "pf_tps": 47.78,
+      "tokens": 209,
+      "sec": 12.17,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/141",
+      "passed": true,
+      "tps": 15.42,
+      "pf_tps": 35.5,
+      "tokens": 365,
+      "sec": 29.96,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/142",
+      "passed": true,
+      "tps": 21.25,
+      "pf_tps": 18.05,
+      "tokens": 73,
+      "sec": 13.58,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/143",
+      "passed": true,
+      "tps": 23.06,
+      "pf_tps": 43.72,
+      "tokens": 120,
+      "sec": 8.91,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/144",
+      "passed": true,
+      "tps": 14.59,
+      "pf_tps": 53.65,
+      "tokens": 256,
+      "sec": 20.97,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/145",
+      "passed": false,
+      "tps": 12.39,
+      "pf_tps": 36.19,
+      "tokens": 157,
+      "sec": 16.24,
+      "err": "  check(order_by_points)\n  File \"/var/folders/cj/d_zx23hs2llb2v6cfhbtb_w80000gn/T/tmp6th_zvhm.py\", line 21, in check\n    assert candidate([1, 11, -1, -11, -12]) == [-1, -11, 1, -12, 11]\nAssertionError"
+    },
+    {
+      "task_id": "HumanEval/146",
+      "passed": true,
+      "tps": 17.58,
+      "pf_tps": 40.04,
+      "tokens": 79,
+      "sec": 7.94,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/147",
+      "passed": true,
+      "tps": 17.66,
+      "pf_tps": 44.47,
+      "tokens": 386,
+      "sec": 26.2,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/148",
+      "passed": true,
+      "tps": 13.44,
+      "pf_tps": 26.63,
+      "tokens": 115,
+      "sec": 18.36,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/149",
+      "passed": true,
+      "tps": 25.26,
+      "pf_tps": 36.23,
+      "tokens": 220,
+      "sec": 14.18,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/150",
+      "passed": true,
+      "tps": 19.32,
+      "pf_tps": 29.75,
+      "tokens": 160,
+      "sec": 11.73,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/151",
+      "passed": true,
+      "tps": 14.4,
+      "pf_tps": 32.94,
+      "tokens": 198,
+      "sec": 18.19,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/152",
+      "passed": true,
+      "tps": 10.6,
+      "pf_tps": 50.43,
+      "tokens": 28,
+      "sec": 7.9,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/153",
+      "passed": true,
+      "tps": 16.39,
+      "pf_tps": 41.26,
+      "tokens": 373,
+      "sec": 29.71,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/154",
+      "passed": true,
+      "tps": 14.55,
+      "pf_tps": 31.17,
+      "tokens": 98,
+      "sec": 11.68,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/155",
+      "passed": true,
+      "tps": 24.32,
+      "pf_tps": 33.68,
+      "tokens": 123,
+      "sec": 7.21,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/156",
+      "passed": true,
+      "tps": 18.3,
+      "pf_tps": 47.55,
+      "tokens": 281,
+      "sec": 17.83,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/157",
+      "passed": true,
+      "tps": 17.07,
+      "pf_tps": 17.42,
+      "tokens": 143,
+      "sec": 16.5,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/158",
+      "passed": true,
+      "tps": 17.23,
+      "pf_tps": 21.28,
+      "tokens": 80,
+      "sec": 10.93,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/159",
+      "passed": true,
+      "tps": 18.07,
+      "pf_tps": 50.91,
+      "tokens": 32,
+      "sec": 7.61,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/160",
+      "passed": true,
+      "tps": 20.82,
+      "pf_tps": 51.8,
+      "tokens": 247,
+      "sec": 16.12,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/161",
+      "passed": true,
+      "tps": 16.17,
+      "pf_tps": 32.34,
+      "tokens": 47,
+      "sec": 6.45,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/162",
+      "passed": true,
+      "tps": 11.22,
+      "pf_tps": 45.39,
+      "tokens": 114,
+      "sec": 12.59,
+      "err": ""
+    },
+    {
+      "task_id": "HumanEval/163",
+      "passed": true,
+      "tps": 21.74,
+      "pf_tps": 17.12,
+      "tokens": 156,
+      "sec": 13.65,
+      "err": ""
+    }
+  ]
+}

@@ -76,6 +76,15 @@ static std::vector<std::string> discover_gguf_shards(const std::string& path) {
 }
 
 static void print_usage(const char* prog) {
+#ifdef OROCHI_METAL
+    std::printf("OROCHI Native v0.3.0 (Apple Silicon Metal 4 · Strict Q3+/Q4 SoA S3_G128 · O(1) SAM B=16 Spec · OpenAI/Anthropic API)\n");
+    std::printf("Usage:\n");
+    std::printf("  %s probe [--all]\n", prog);
+    std::printf("  %s bench <model.gguf> [--hot 512] [--warm 3|23|2] [--cascade 20|dense] [--tokens 96] [--ctx 16384] [--no-cache]\n", prog);
+    std::printf("  %s run   <model.gguf> [--prompt \"...\"] [--max-tokens 2048] [--ctx 16384] [--temp 0.0] [--spec|--no-spec] [--cascade 20|dense]\n", prog);
+    std::printf("  %s serve <model.gguf> [--port 8080] [--host 0.0.0.0] [--hot 512] [--warm 3|23|2] [--cascade 20|dense] [--ctx 16384]\n", prog);
+    std::printf("  %s -m <model.gguf> --port 8080 [-c 16384]\n", prog);
+#else
     std::printf("OROCHI Native v0.3.0 (Pure C++17 + Vulkan 1.2 · Persistent Repo Brains (.orokv) · DP4A B=64 Prefill · OpenAI + Ollama API)\n");
     std::printf("Usage:\n");
     std::printf("  %s probe [--all]\n", prog);
@@ -86,12 +95,13 @@ static void print_usage(const char* prog) {
     std::printf("  %s run <model.gguf|hf-repo|local-dir> --port 8080 [--models-dir <dir>] [--brains-dir <dir>] [--ctx 32768]\n", prog);
     std::printf("  %s -m <model.gguf> --port 8080 [-c 32768]    (llama-server compatible flags)\n", prog);
     std::printf("  %s decide <hf-repo-or-local-dir> --request '<json-or-@file>' [--repeat 1]\n", prog);
+#endif
 }
 
 int main(int argc, char** argv) {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
-#else
+#elif defined(__linux__)
     struct stat nv_st{};
     if (!std::getenv("VK_ICD_FILENAMES") && stat("/dev/nvidiactl", &nv_st) == 0 && file_exists("/etc/vulkan/icd.d/nvidia_icd.json")) {
         setenv("VK_ICD_FILENAMES", "/etc/vulkan/icd.d/nvidia_icd.json", 0);
@@ -110,17 +120,19 @@ int main(int argc, char** argv) {
         print_usage(argv[0]);
         return 0;
     }
+#ifndef OROCHI_METAL
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--gpus") == 0 || std::strcmp(argv[i], "--tp") == 0 || std::strcmp(argv[i], "--pp") == 0) {
             return run_mgpu_cli(argc, argv);
         }
     }
+#endif
 
     CliOptions opt;
     opt.prog = argv[0];
 
     int hw_threads = std::max(1, (int)std::thread::hardware_concurrency());
-#ifndef _WIN32
+#ifdef __linux__
     if (FILE* cf = std::fopen("/sys/fs/cgroup/cpu.max", "r")) {
         long long q = 0, p = 0;
         if (std::fscanf(cf, "%lld %lld", &q, &p) == 2 && q > 0 && p > 0) {
@@ -147,7 +159,9 @@ int main(int argc, char** argv) {
     int arg_i = 1;
     if (argc >= 2) {
         std::string cmd = argv[1];
-        if (cmd == "run" || cmd == "serve") {
+        if (cmd == "run" || cmd == "serve" || cmd == "bench") {
+            if (cmd == "serve") opt.is_serve_cmd = true;
+            if (cmd == "bench") opt.is_bench_cmd = true;
             arg_i = 2;
             if (arg_i < argc && argv[arg_i][0] != '-') opt.spec = argv[arg_i++];
         } else if (cmd == "pack") {
@@ -176,18 +190,27 @@ int main(int argc, char** argv) {
         else if (a == "--host" && i + 1 < argc) opt.host = argv[++i];
         else if (a == "--models-dir" && i + 1 < argc) opt.models_dir = argv[++i];
         else if ((a == "--ctx" || a == "-c" || a == "--ctx-size" || a == "--max-ctx") && i + 1 < argc) opt.ctx = std::atoi(argv[++i]);
-        else if ((a == "--max-tokens" || a == "-n" || a == "--n-predict") && i + 1 < argc) {
+        else if ((a == "--max-tokens" || a == "--tokens" || a == "-n" || a == "--n-predict") && i + 1 < argc) {
             int v = std::atoi(argv[++i]);
             if (opt.is_pack_cmd) opt.pack_max_toks = v;
             else                 opt.max_tok = v;
         }
+        else if (a == "--hot" && i + 1 < argc) opt.hot_neurons = std::atoi(argv[++i]);
+        else if (a == "--warm" && i + 1 < argc) opt.warm_mode = std::atoi(argv[++i]);
+        else if (a == "--cascade" && i + 1 < argc) {
+            std::string cv = argv[++i];
+            if (cv == "dense" || cv == "off" || cv == "none" || cv == "false") opt.cascade_pct = 100;
+            else opt.cascade_pct = std::clamp(std::atoi(cv.c_str()), 10, 100);
+        }
+        else if (a == "--no-cascade" || a == "--dense") opt.cascade_pct = 100;
         else if ((a == "--threads" || a == "-t") && i + 1 < argc) opt.threads = std::atoi(argv[++i]);
         else if (a == "--temp" && i + 1 < argc) { opt.temp = std::strtof(argv[++i], nullptr); opt.temp_set = true; }
-        else if (a == "--spec") opt.enable_spec = true;
-        else if (a == "--no-spec") opt.enable_spec = false;
+        else if (a == "--spec") { opt.enable_spec = true; opt.spec_set = true; }
+        else if (a == "--no-spec") { opt.enable_spec = false; opt.spec_set = true; }
         else if (a == "--no-cache") opt.use_cache = false;
         else if (a == "--ple" && i + 1 < argc) opt.ple_path = argv[++i];
         else if (a == "--no-engram") opt.ple_path = "none";
+        else if ((a == "--draft" || a == "--dflash") && i + 1 < argc) opt.draft_path = argv[++i];
         else if (a == "--student" && i + 1 < argc) opt.student_path = argv[++i];
         else if (a == "--student-ctx" && i + 1 < argc) opt.student_ctx = std::max(2048, std::atoi(argv[++i]));
         else if (a == "--ouro" && i + 1 < argc) opt.ouro_path = argv[++i];
@@ -195,12 +218,24 @@ int main(int argc, char** argv) {
         else if (a == "--exit-threshold" && i + 1 < argc) opt.exit_threshold = std::clamp(std::strtof(argv[++i], nullptr), 0.1f, 1.0f);
         else if (a == "--selftest") opt.run_selftest = true;
     }
+    if (opt.draft_path.empty()) {
+        if (const char* de = std::getenv("OROCHI_DRAFT_MODEL")) {
+            if (*de) opt.draft_path = de;
+        }
+    }
     if (opt.student_path.empty()) {
         if (const char* se = std::getenv("OROCHI_STUDENT_MODEL")) {
             if (*se) opt.student_path = se;
         }
     }
 
+#ifdef OROCHI_METAL
+    if (opt.spec.empty()) {
+        print_usage(argv[0]);
+        return 0;
+    }
+    return run_metal(opt);
+#else
     if (!opt.ouro_path.empty() || !opt.ling_path.empty()) {
         return run_ouro_ling(opt);
     }
@@ -246,4 +281,5 @@ int main(int argc, char** argv) {
     }
 
     return run_dense(opt);
+#endif
 }

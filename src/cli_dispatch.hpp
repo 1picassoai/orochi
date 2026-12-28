@@ -12,13 +12,19 @@ struct CliOptions {
     std::string prog = "orochi";
     bool is_decide_cmd = false;
     bool is_pack_cmd = false;
+    bool is_bench_cmd = false;
+    bool is_serve_cmd = false;
     bool run_selftest = false;
     bool temp_set = false;
     bool use_cache = true;
     bool enable_spec = false;
+    bool spec_set = false;
     int port = 0;
     int ctx = 0;
     int max_tok = 32768;
+    int hot_neurons = 512;
+    int warm_mode = 3;
+    int cascade_pct = 20;
     int dec_repeat = 1;
     int pack_max_toks = 0;
     int threads = 8;
@@ -33,6 +39,7 @@ struct CliOptions {
     std::string brain_path;
     std::string brains_dir;
     std::string ple_path;
+    std::string draft_path;
     std::string student_path;
     int student_ctx = 16384;
     std::string ouro_path;
@@ -59,10 +66,14 @@ std::unique_ptr<StudentEngine> create_student_engine(const std::string& gguf_pat
 
 int run_probe_gpu();
 int run_probe_all_gpus();
+#ifdef OROCHI_METAL
+int run_metal(const CliOptions& opt);
+#else
 int run_dsv41(const CliOptions& opt);
 int run_qwen35(const CliOptions& opt);
 int run_dense(const CliOptions& opt);
 int run_ouro_ling(const CliOptions& opt);
 int run_mgpu_cli(int argc, char** argv);
+#endif
 
 } // namespace orochi

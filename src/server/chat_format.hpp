@@ -123,8 +123,12 @@ inline std::string format_chat_msgs(const BpeTokenizer& tok, const ModelConfig& 
         std::string sys_low = sys_extra;
         for (char& ch : sys_low) if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
         if (sys_low.find("reasoning strength:") == std::string::npos) {
-            // Use Meta's trained "low" reasoning strength (8) for crisp, bounded CoT instead of 2000+ tok thinking loops
-            sys_body += "\n\nReasoning strength: 8.";
+            // Meta official reasoning_effort_map: low=8, medium=32, high=256, xhigh=512
+            // Always keep system prompt constant at medium (32.) for both Think:OFF and Think:ON so:
+            // (a) Think:ON reasons concisely (~150-450 tok) instead of 2,000+ token rambling, and
+            // (b) toggling Think OFF <-> ON mid-chat preserves ~99% KV cache prefix reuse.
+            // Thinking is controlled strictly via the final assistant prefix (to=self vs to=user).
+            sys_body += "\n\nReasoning strength: 32.";
         }
         if (sys_low.find("# valid recipients:") == std::string::npos) {
             sys_body += "\n\nUse the appropriate recipient for each message:\n\n"
@@ -137,7 +141,13 @@ inline std::string format_chat_msgs(const BpeTokenizer& tok, const ModelConfig& 
         for (size_t i = start_m; i < msgs.size(); ++i) {
             const auto& m = msgs[i];
             if (m.first == "assistant") {
-                s += "<|start|>assistant to=user<|message|>" + m.second + "<|eot|>";
+                if (m.second.find("<|eom|><|start|>assistant to=user<|message|>") != std::string::npos ||
+                    m.second.find("<|eot|><|start|>assistant to=user<|message|>") != std::string::npos) {
+                    // Exact multi-turn Think:ON preservation -> 99% KV cache prefix reuse across turns!
+                    s += "<|start|>assistant to=self<|message|>" + m.second + "<|eot|>";
+                } else {
+                    s += "<|start|>assistant to=user<|message|>" + m.second + "<|eot|>";
+                }
             } else {
                 s += "<|start|>" + m.first + "<|message|>" + m.second + "<|eot|>";
             }
@@ -270,7 +280,7 @@ inline std::string format_brain_system_prefix(const BpeTokenizer& tok, const Mod
         std::string s = (tok.token_to_id("<|begin_of_text|>") >= 0) ? "<|begin_of_text|>" : "";
         std::string sys_body = "You are an open source large language model trained by Meta Superintelligence Labs\n\n"
                                "Knowledge cutoff: 2026-02-28.\n\n" + sys_text +
-                               "\n\nReasoning strength: 8.\n\n"
+                               "\n\nReasoning strength: 32.\n\n"
                                "Use the appropriate recipient for each message:\n\n"
                                "- \"self\": private reasoning and tool planning.\n"
                                "- \"commentary\": user-visible intermediate updates while the assistant will continue working, including messages sent to the user before or between tool calls.\n"

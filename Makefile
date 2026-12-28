@@ -1,6 +1,39 @@
+UNAME_S := $(shell uname -s)
+
+ifeq ($(UNAME_S),Darwin)
+
+CXX := clang++
+BUILD := build
+OBJ := $(BUILD)/obj_metal
+METAL_CXXFLAGS := -O3 -std=c++17 -fno-rtti -DOROCHI_METAL -Isrc -pthread -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-function
+METAL_OBJCXXFLAGS := $(METAL_CXXFLAGS) -ObjC++ -fobjc-arc
+METAL_LDFLAGS := -framework Metal -framework Foundation -lpthread
+METAL_HDRS := $(wildcard src/metal/*.hpp) $(wildcard src/metal/shaders/*.hpp) $(wildcard src/server/*.hpp) src/cli_dispatch.hpp src/bpe_tokenizer.hpp src/model_config.hpp src/gguf_jit.hpp src/safetensors_jit.hpp
+
+all: $(BUILD)/orochi
+
+$(BUILD) $(OBJ):
+	mkdir -p $@
+
+$(OBJ)/main.o: src/main.cpp src/cli_dispatch.hpp | $(OBJ)
+	$(CXX) $(METAL_CXXFLAGS) -c $< -o $@
+
+$(OBJ)/run_metal.o: src/run_metal.mm $(METAL_HDRS) | $(OBJ)
+	$(CXX) $(METAL_OBJCXXFLAGS) -c $< -o $@
+
+$(BUILD)/orochi: $(OBJ)/main.o $(OBJ)/run_metal.o | $(BUILD)
+	$(CXX) $(OBJ)/main.o $(OBJ)/run_metal.o -o $@ $(METAL_LDFLAGS)
+
+clean:
+	rm -rf $(BUILD)
+
+.PHONY: all clean
+
+else
+
 CXX ?= g++
 CXXFLAGS ?= -O2 -ftree-vectorize -fno-rtti -std=c++17 -march=native -ffunction-sections -fdata-sections -pthread -Wall -Wextra -Wno-missing-field-initializers
-LDFLAGS ?= -Wl,--gc-sections -lvulkan -lpthread
+LDFLAGS ?= -Wl,--gc-sections -lvulkan -lpthread -lm
 
 BUILD := build
 OBJ   := $(BUILD)/obj
@@ -16,7 +49,7 @@ SPVS  := $(BUILD)/gemv_s4_off.spv $(BUILD)/gemv_s4_swiglu.spv $(BUILD)/gemv_s2_o
 
 SRCS := src/main.cpp src/server/tiered_http.cpp src/run_dsv41.cpp src/run_qwen35.cpp src/run_dense.cpp src/run_ouro_ling.cpp src/run_mgpu.cpp
 OBJS := $(patsubst src/%.cpp,$(OBJ)/%.o,$(SRCS)) $(OBJ)/embedded_spv.o
-DEPS := $(OBJS:.o=.d)
+DEPS := $(patsubst src/%.cpp,$(OBJ)/%.d,$(SRCS))
 
 all: $(BUILD)/orochi
 
@@ -134,3 +167,5 @@ clean:
 	rm -rf $(BUILD)
 
 .PHONY: all windows verify clean
+
+endif

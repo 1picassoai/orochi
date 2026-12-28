@@ -1,5 +1,6 @@
 # Build artifacts & compiled binaries
 build/
+dist/
 release-*/
 *.o
 *.so
@@ -9,11 +10,18 @@ release-*/
 *.spv
 *.ptx
 *.cubin
+*.air
+*.metallib
+*.dmg
+*.pkg
 
 # Local model weights & JIT caches
+models/
 *.gguf
 *.safetensors
 *.orokv
+*.orom*
+*.orodf*
 *.slab
 *.host_slab
 *.cache

@@ -4,7 +4,9 @@
 // Supports Standard GQA Dense, Hybrid DeltaNet Dense (Qwen3.5-27B 55.6 GB), AND Hybrid/Standard MoE (Qwen3.5-35B-A3B 71.9 GB, Qwen3-30B-A3B, Mixtral)!
 #include "model_config.hpp"
 
+#if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
+#endif
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
