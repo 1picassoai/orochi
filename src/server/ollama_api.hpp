@@ -99,7 +99,10 @@ static inline std::vector<LocalModelEntry> discover_local_models(
 }
 
 static inline void pin_core_lm_tokens(DenseVulkanEngine& eng, const BpeTokenizer& tok) {
-    for (const char* eos_tok : {"<turn|>", "<|im_end|>", "<|endoftext|>", "<|eot_id|>", "<end_of_turn>", "<|eot|>", "<|end_of_text|>"}) {
+    for (const char* eos_tok : {
+             "<turn|>", "<|im_end|>", "<|endoftext|>", "<|eot_id|>", "<end_of_turn>", "<|eot|>", "<|end_of_text|>",
+             "<\xef\xbd\x9c" "end" "\xe2\x96\x81" "of" "\xe2\x96\x81" "sentence" "\xef\xbd\x9c>",
+             "<[end" "\xe2\x96\x81" "of" "\xe2\x96\x81" "sentence]>"}) {
         if (int eid = tok.token_to_id(eos_tok); eid >= 0) {
             if (!is_eos(eng.model.cfg, eid)) eng.model.cfg.eos_token_ids.push_back(eid);
         }
@@ -125,7 +128,12 @@ static inline void pin_core_lm_tokens(DenseVulkanEngine& eng, const BpeTokenizer
     for (const char* ws : {"\n", "\n\n", "\t", "\r\n", "  ", "    ", "        ", "()", "{}", "[]", "=>", "==", "===", "!==", "&&", "||", "->"}) {
         pin_str(ws);
     }
-    for (const char* ctl : {"<|eom|>", "<|eot|>", "<|start|>", "<|message|>", "<|end_of_text|>", "</think>", "<think>", "<channel|>", "<|channel>"}) {
+    for (const char* ctl : {
+             "<|eom|>", "<|eot|>", "<|start|>", "<|message|>", "<|end_of_text|>", "</think>", "<think>", "<channel|>", "<|channel>",
+             "<\xef\xbd\x9c" "User" "\xef\xbd\x9c>", "<\xef\xbd\x9c" "Assistant" "\xef\xbd\x9c>",
+             "<\xef\xbd\x9c" "end" "\xe2\x96\x81" "of" "\xe2\x96\x81" "sentence" "\xef\xbd\x9c>",
+             "<[begin" "\xe2\x96\x81" "of" "\xe2\x96\x81" "sentence]>",
+             "<[end" "\xe2\x96\x81" "of" "\xe2\x96\x81" "sentence]>"}) {
         add_pin(tok.token_to_id(ctl));
     }
 }

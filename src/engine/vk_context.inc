@@ -7,14 +7,21 @@
         uint32_t nd = 0; ORO_VK_CHECK(vkEnumeratePhysicalDevices(instance, &nd, nullptr));
         if (nd == 0) { fprintf(stderr, "[OROCHI ERR] No Vulkan GPU found!\n"); return false; }
         std::vector<VkPhysicalDevice> devs(nd); ORO_VK_CHECK(vkEnumeratePhysicalDevices(instance, &nd, devs.data()));
-        phys = devs[0];
-        for (auto d : devs) {
-            VkPhysicalDeviceProperties pr{}; vkGetPhysicalDeviceProperties(d, &pr);
-            if (pr.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) { phys = d; break; }
+        uint32_t selected_gpu_idx = 0u;
+        if (preferred_gpu_index >= 0 && (uint32_t)preferred_gpu_index < nd) {
+            selected_gpu_idx = (uint32_t)preferred_gpu_index;
+            phys = devs[selected_gpu_idx];
+        } else {
+            phys = devs[0];
+            for (uint32_t i = 0; i < nd; ++i) {
+                VkPhysicalDeviceProperties pr{}; vkGetPhysicalDeviceProperties(devs[i], &pr);
+                if (pr.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) { phys = devs[i]; selected_gpu_idx = i; break; }
+            }
         }
         VkPhysicalDeviceProperties props{}; vkGetPhysicalDeviceProperties(phys, &props);
         gpu_name = props.deviceName;
         vkGetPhysicalDeviceMemoryProperties(phys, &mem_props);
+        total_vram_bytes = 0;
         for (uint32_t i = 0; i < mem_props.memoryHeapCount; ++i) {
             if (mem_props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
                 total_vram_bytes = std::max<uint64_t>(total_vram_bytes, mem_props.memoryHeaps[i].size);
@@ -53,7 +60,7 @@
         if (ext_cnt > 0) vkEnumerateDeviceExtensionProperties(phys, nullptr, &ext_cnt, exts.data());
 
         {
-            VulkanGpuInfo ginfo = query_vulkan_gpu_info(phys, 0u);
+            VulkanGpuInfo ginfo = query_vulkan_gpu_info(phys, selected_gpu_idx);
             driver_name = ginfo.driver_name;
             min_subgroup_size = ginfo.min_subgroup_size;
             max_subgroup_size = ginfo.max_subgroup_size;

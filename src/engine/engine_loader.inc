@@ -2,6 +2,14 @@
     bool load_model(const std::string& meta_dir, const std::string& hf_repo, int ctx, int n_threads, bool use_cache = true) {
         pool.init(n_threads);
         if (!probe_gpu(false)) return false;
+        if (total_vram_hw_bytes > 0) total_vram_bytes = total_vram_hw_bytes;
+        if (explicit_vram_cap_bytes > 0 && explicit_vram_cap_bytes < total_vram_bytes) {
+            total_vram_bytes = explicit_vram_cap_bytes;
+            printf("[OROCHI VRAM CAP] Explicit room budget capped to %.2f GiB (of %.2f GiB HW)\n",
+                   (double)total_vram_bytes / 1073741824.0,
+                   (double)total_vram_hw_bytes / 1073741824.0);
+            fflush(stdout);
+        }
         if (const char* vcap = std::getenv("OROCHI_VRAM_CAP_MB")) {
             uint64_t cap_b = (uint64_t)std::max(2048, std::atoi(vcap)) * 1048576ULL;
             if (cap_b < total_vram_bytes) {
@@ -247,7 +255,8 @@
                             const auto& L = model.layers[li];
                             if (L.is_lin || (L.wq.K % 128 != 0) || (L.wo.K % 128 != 0)) { all_qo_128 = false; break; }
                         }
-                        bool use_a3_g256 = gpu_s3_use_g256; // 3.125-bit g256 on tight 8 GB GPUs (+64 MiB for GPU MLP!)
+                        // Always use crisp 3.25-bit g128 (never coarse g256) for Attention W_q+W_o to protect long-context & code-review precision (+64 MiB VRAM only)
+                        bool use_a3_g256 = false;
                         int a3_sh = use_a3_g256 ? 8 : 7;
                         if (all_qo_128) {
                             for (int li = 0; li < C.num_hidden_layers; ++li) {

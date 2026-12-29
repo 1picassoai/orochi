@@ -171,6 +171,20 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
         for (const char* k : {"\"think\"", "\"thinking\"", "\"enable_thinking\""}) {
             if (b.find(k) != std::string::npos) return parse_req_bool(b, k, false);
         }
+        size_t rp = b.find("\"reasoning_effort\"");
+        if (rp != std::string::npos) {
+            size_t c = b.find(':', rp + 18);
+            size_t q1 = (c != std::string::npos) ? b.find('"', c + 1) : std::string::npos;
+            size_t q2 = (q1 != std::string::npos) ? b.find('"', q1 + 1) : std::string::npos;
+            if (q1 != std::string::npos && q2 != std::string::npos) {
+                std::string v = b.substr(q1 + 1, q2 - q1 - 1);
+                for (char& ch : v) ch = (char)std::tolower((unsigned char)ch);
+                return (v != "none" && v != "off" && v != "0" && v != "false");
+            }
+        }
+        if (const char* dt = std::getenv("OROCHI_DEFAULT_THINK")) {
+            return std::atoi(dt) != 0;
+        }
         return false;
     };
     auto parse_max_tokens = [&](const std::string& b) -> int {

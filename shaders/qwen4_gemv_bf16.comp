@@ -1,0 +1,204 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+
+// ============================================================================
+// qwen4_gemv_bf16.comp — Pure Vulkan 1.2 BF16 GEMV & Fused SwiGLU Compute Shader
+// Target: Qwen/Qwen3.8-Flash-Next (180B raw official BF16, qwen4_exp_text)
+//
+// Zero CUDA, Zero FP16 storage extension required:
+//   Reads packed uint32 (2 BF16 weights per 32-bit load) and unpacks via
+//   uintBitsToFloat((u & 0xFFFFu) << 16u) / uintBitsToFloat(u & 0xFFFF0000u)
+//   for full GDDR7 / HBM memory bandwidth.
+//
+// Workgroup geometry:
+//   local_size_x = 128 = 4 rows x 32 lanes per workgroup.
+//   Dispatch: ((M + 3u) / 4u, 1, 1)
+//
+// Push constants:
+//   M            : output rows (for mode=2 SwiGLU, M = intermediate_size I;
+//                  W has shape [2*I, K] with gate in [0..I-1] and up in [I..2*I-1])
+//   K            : input dimension (must be even; 2 BF16 weights per uint32)
+//   w_u32_offset : starting uint32 offset of W inside binding 0
+//   mode         : 0 => y[row]  = dot(W[row], x)
+//                  1 => y[row] += scale * dot(W[row], x)
+//                  2 => y[row]  = silu(dot(W_gate[row], x)) * dot(W_up[row], x)
+//   scale        : scalar multiplier used by mode=1
+// ============================================================================
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint  w[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { float x[]; };
+layout(std430, set = 0, binding = 2) buffer          YBuf { float y[]; };
+
+layout(push_constant) uniform PC {
+    uint  M;
+    uint  K;
+    uint  w_u32_offset;
+    uint  mode;
+    float scale;
+} pc;
+
+// Fallback shared memory used only on GPUs whose subgroup size != 32 (e.g. Wave64).
+// On Wave32 GPUs (NVIDIA RTX / AMD RDNA Wave32), pure subgroupAdd is used with zero barriers.
+shared float s_red[128];
+
+float row_sum_32(float val, uint sub_row, uint lane) {
+    if (gl_SubgroupSize == 32u) {
+        return subgroupAdd(val);
+    }
+    uint idx = (sub_row << 5u) | lane;
+    s_red[idx] = val;
+    barrier();
+    for (uint stride = 16u; stride > 0u; stride >>= 1u) {
+        if (lane < stride) {
+            s_red[idx] += s_red[idx + stride];
+        }
+        barrier();
+    }
+    float res = s_red[sub_row << 5u];
+    barrier();
+    return res;
+}
+
+float silu(float v) {
+    return v / (1.0 + exp(-clamp(v, -80.0, 80.0)));
+}
+
+void main() {
+    uint tid     = gl_LocalInvocationID.x;
+    uint sub_row = tid >> 5u;             // 0..3
+    uint lane    = tid & 31u;             // 0..31
+    uint row     = (gl_WorkGroupID.x << 2u) + sub_row;
+    uint batch_t = gl_WorkGroupID.y;
+    bool active_row = (row < pc.M);
+
+    uint k_u32   = pc.K >> 1u;            // 2 BF16 weights per uint32
+    uint row_off = pc.w_u32_offset + row * k_u32;
+    uint x_off   = batch_t * pc.K;
+    uint y_off   = batch_t * pc.M;
+
+    if (pc.mode == 2u) {
+        // ====================================================================
+        // Mode 2: Fused SwiGLU gate_up GEMV
+        //   W_gate = W[row, 0..K-1], W_up = W[row + M, 0..K-1]
+        //   Reads x[] once and dots with both gate and up rows simultaneously.
+        // ====================================================================
+        uint up_off = row_off + pc.M * k_u32;
+        float acc_g = 0.0;
+        float acc_u = 0.0;
+
+        if (active_row) {
+            uint k = lane;
+            // 4x unrolled main loop: 128 uint32 (256 BF16 weights) per iteration across 32 lanes
+            uint k_end4 = (k_u32 >= 96u) ? (k_u32 - 96u) : 0u;
+            for (; k < k_end4; k += 128u) {
+                uint k0 = k;
+                uint k1 = k + 32u;
+                uint k2 = k + 64u;
+                uint k3 = k + 96u;
+
+                uint g0 = w[row_off + k0];
+                uint g1 = w[row_off + k1];
+                uint g2 = w[row_off + k2];
+                uint g3 = w[row_off + k3];
+
+                uint u0 = w[up_off + k0];
+                uint u1 = w[up_off + k1];
+                uint u2 = w[up_off + k2];
+                uint u3 = w[up_off + k3];
+
+                float x0a = x[x_off + (k0 << 1u)];
+                float x0b = x[x_off + ((k0 << 1u) | 1u)];
+                acc_g = fma(uintBitsToFloat((g0 & 0xFFFFu) << 16u), x0a, acc_g);
+                acc_g = fma(uintBitsToFloat(g0 & 0xFFFF0000u),      x0b, acc_g);
+                acc_u = fma(uintBitsToFloat((u0 & 0xFFFFu) << 16u), x0a, acc_u);
+                acc_u = fma(uintBitsToFloat(u0 & 0xFFFF0000u),      x0b, acc_u);
+
+                float x1a = x[x_off + (k1 << 1u)];
+                float x1b = x[x_off + ((k1 << 1u) | 1u)];
+                acc_g = fma(uintBitsToFloat((g1 & 0xFFFFu) << 16u), x1a, acc_g);
+                acc_g = fma(uintBitsToFloat(g1 & 0xFFFF0000u),      x1b, acc_g);
+                acc_u = fma(uintBitsToFloat((u1 & 0xFFFFu) << 16u), x1a, acc_u);
+                acc_u = fma(uintBitsToFloat(u1 & 0xFFFF0000u),      x1b, acc_u);
+
+                float x2a = x[x_off + (k2 << 1u)];
+                float x2b = x[x_off + ((k2 << 1u) | 1u)];
+                acc_g = fma(uintBitsToFloat((g2 & 0xFFFFu) << 16u), x2a, acc_g);
+                acc_g = fma(uintBitsToFloat(g2 & 0xFFFF0000u),      x2b, acc_g);
+                acc_u = fma(uintBitsToFloat((u2 & 0xFFFFu) << 16u), x2a, acc_u);
+                acc_u = fma(uintBitsToFloat(u2 & 0xFFFF0000u),      x2b, acc_u);
+
+                float x3a = x[x_off + (k3 << 1u)];
+                float x3b = x[x_off + ((k3 << 1u) | 1u)];
+                acc_g = fma(uintBitsToFloat((g3 & 0xFFFFu) << 16u), x3a, acc_g);
+                acc_g = fma(uintBitsToFloat(g3 & 0xFFFF0000u),      x3b, acc_g);
+                acc_u = fma(uintBitsToFloat((u3 & 0xFFFFu) << 16u), x3a, acc_u);
+                acc_u = fma(uintBitsToFloat(u3 & 0xFFFF0000u),      x3b, acc_u);
+            }
+            for (; k < k_u32; k += 32u) {
+                uint gw = w[row_off + k];
+                uint uw = w[up_off + k];
+                float xa = x[x_off + (k << 1u)];
+                float xb = x[x_off + ((k << 1u) | 1u)];
+                acc_g = fma(uintBitsToFloat((gw & 0xFFFFu) << 16u), xa, acc_g);
+                acc_g = fma(uintBitsToFloat(gw & 0xFFFF0000u),       xb, acc_g);
+                acc_u = fma(uintBitsToFloat((uw & 0xFFFFu) << 16u), xa, acc_u);
+                acc_u = fma(uintBitsToFloat(uw & 0xFFFF0000u),       xb, acc_u);
+            }
+        }
+
+        float sum_g = row_sum_32(acc_g, sub_row, lane);
+        float sum_u = row_sum_32(acc_u, sub_row, lane);
+        if (active_row && lane == 0u) {
+            y[y_off + row] = silu(sum_g) * sum_u;
+        }
+        return;
+    }
+
+    // ========================================================================
+    // Mode 0 (write) & Mode 1 (scaled accumulate): y[row] = / += scale * dot(W[row], x)
+    // ========================================================================
+    float acc = 0.0;
+    if (active_row) {
+        uint k = lane;
+        uint k_end4 = (k_u32 >= 96u) ? (k_u32 - 96u) : 0u;
+        for (; k < k_end4; k += 128u) {
+            uint k0 = k;
+            uint k1 = k + 32u;
+            uint k2 = k + 64u;
+            uint k3 = k + 96u;
+
+            uint p0 = w[row_off + k0];
+            uint p1 = w[row_off + k1];
+            uint p2 = w[row_off + k2];
+            uint p3 = w[row_off + k3];
+
+            acc = fma(uintBitsToFloat((p0 & 0xFFFFu) << 16u), x[x_off + (k0 << 1u)],        acc);
+            acc = fma(uintBitsToFloat(p0 & 0xFFFF0000u),      x[x_off + ((k0 << 1u) | 1u)], acc);
+
+            acc = fma(uintBitsToFloat((p1 & 0xFFFFu) << 16u), x[x_off + (k1 << 1u)],        acc);
+            acc = fma(uintBitsToFloat(p1 & 0xFFFF0000u),      x[x_off + ((k1 << 1u) | 1u)], acc);
+
+            acc = fma(uintBitsToFloat((p2 & 0xFFFFu) << 16u), x[x_off + (k2 << 1u)],        acc);
+            acc = fma(uintBitsToFloat(p2 & 0xFFFF0000u),      x[x_off + ((k2 << 1u) | 1u)], acc);
+
+            acc = fma(uintBitsToFloat((p3 & 0xFFFFu) << 16u), x[x_off + (k3 << 1u)],        acc);
+            acc = fma(uintBitsToFloat(p3 & 0xFFFF0000u),      x[x_off + ((k3 << 1u) | 1u)], acc);
+        }
+        for (; k < k_u32; k += 32u) {
+            uint pw = w[row_off + k];
+            acc = fma(uintBitsToFloat((pw & 0xFFFFu) << 16u), x[x_off + (k << 1u)],        acc);
+            acc = fma(uintBitsToFloat(pw & 0xFFFF0000u),      x[x_off + ((k << 1u) | 1u)], acc);
+        }
+    }
+
+    float sum = row_sum_32(acc, sub_row, lane);
+    if (active_row && lane == 0u) {
+        if (pc.mode == 1u) {
+            y[y_off + row] = fma(pc.scale, sum, y[y_off + row]);
+        } else {
+            y[y_off + row] = sum;
+        }
+    }
+}

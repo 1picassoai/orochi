@@ -1,0 +1,617 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+
+// ============================================================================
+// qwen4_ops.comp — Unified Multi-Op Pure Vulkan 1.2 Compute Shader
+// Target: Qwen/Qwen3.8-Flash-Next (180B raw official BF16, qwen4_exp_text)
+//
+// Exact 1-to-1 match with modeling_qwen4_exp.py:
+//   op=0 : Grouped RMSNorm (1.0 + weight)
+//          p0=group_size, p1=num_groups, p2=w_off_f32, p3=shared_w(0/1), f0=eps
+//          Dispatch: (num_groups, 1, 1)
+//
+//   op=1 : Scaled SiLU: out[i] = silu(in[i] * f0) (in-place safe)
+//          p0=N, f0=scale (0.25 for HC silu(down / 4.0))
+//          Dispatch: ((N + 255) / 256, 1, 1)
+//
+//   op=2 : Hyper-Connection mix-collapse
+//          normed[hc, H] (buf_a), up_logits[hc, H] (buf_b) -> out[H] (buf_out)
+//          out[h] = (1/hc) * sum_c sigmoid(up[c,h]) * normed[c,h]
+//          p0=H, p1=hc_count (4), f0=inv_hc (0.25)
+//          Dispatch: ((H + 255) / 256, 1, 1)
+//
+//   op=3 : Hyper-Connection residual inject
+//          sub_out[H] (buf_a), inj_logits[hc] (buf_b), hyper[hc, H] (buf_out in-place)
+//          hyper[c, h] += (2.0 * sigmoid(inj_logits[c] * f0)) * sub_out[h]
+//          p0=H, p1=hc_count (4), f0=inv_hc (0.25)
+//          Dispatch: ((hc_count * H + 255) / 256, 1, 1)
+//
+//   op=4 : DeltaNet Causal Depthwise Conv1D (kernel=4) + SiLU + 3-slot state update
+//          in_qkv[C] (buf_a), conv_w[C,4] (buf_misc @ p1), conv_st[C,3] (buf_state @ p2)
+//          -> out_qkv[C] (buf_out)
+//          p0=C (10240), p1=w_off_f32, p2=st_off_f32
+//          Dispatch: ((C + 255) / 256, 1, 1)
+//
+//   op=5 : DeltaNet Recurrent Gated Delta Rule step + Qwen4ExpTextRMSNormGated
+//          qkv_act (buf_a), z (buf_b), ab (buf_c: a[0..nv-1], b[nv..2*nv-1]),
+//          misc @ p2: [A_log(nv), dt_bias(nv), norm_w(128)], state (buf_state)
+//          -> out[nv*128] (buf_out)
+//          p0=lin_idx, p1=(num_k_heads<<16)|num_v_heads, p2=misc_off_f32,
+//          p3=gate_act(0=sigmoid, 1=silu), f0=rms_eps(1e-6), f1=l2_eps(1e-6)
+//          Dispatch: (num_v_heads, 1, 1)
+//
+//   op=6 : QSA Full Attention step (24 Q, 2 KV, head_dim=256, partial RoPE 64)
+//          q_gate[nq*512] (buf_a), kv_cur[2*nkv*256] (buf_b),
+//          misc @ p2: [q_norm(256), k_norm(256)], kv_cache (buf_kv BF16x2),
+//          qsa_indices (buf_idx) -> out[nq*256] (buf_out)
+//          p0=pos, p1=kv_layer_base_u32, p2=norm_off_f32,
+//          p3=(nkv<<24)|num_indices (num_indices=0 => causal 0..pos),
+//          f0=rope_theta(10e6), f1=rms_eps(1e-6)
+//          Dispatch: (num_q_heads, 1, 1)
+//
+//   op=7 : MoE Router Top-K Softmax + Shared Expert Sigmoid Gate Scale + AXPY
+//          p2=0: Router Top-K Softmax: buf_a[num_experts] -> buf_idx[top_k], buf_out[top_k]
+//                p0=num_experts (512), p1=top_k (10), p3=skip_norm(0=normalize, 1=raw)
+//                Dispatch: (1, 1, 1)
+//          p2=1: Shared gate accumulate: buf_out[i] += sigmoid(buf_b[0]) * buf_a[i]
+//                p0=H. Dispatch: ((H + 255) / 256, 1, 1)
+//          p2=2: Shared gate overwrite:  buf_out[i]  = sigmoid(buf_b[0]) * buf_a[i]
+//                p0=H. Dispatch: ((H + 255) / 256, 1, 1)
+//          p2=3: Vector AXPY:            buf_out[i] += f0 * buf_a[i]
+//                p0=N. Dispatch: ((N + 255) / 256, 1, 1)
+// ============================================================================
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer BufA     { float buf_a[]; };
+layout(std430, set = 0, binding = 1) readonly buffer BufB     { float buf_b[]; };
+layout(std430, set = 0, binding = 2) readonly buffer BufC     { float buf_c[]; };
+layout(std430, set = 0, binding = 3) readonly buffer BufMisc  { float buf_misc[]; };
+layout(std430, set = 0, binding = 4) buffer          BufState { float buf_state[]; };
+layout(std430, set = 0, binding = 5) buffer          BufKV    { uint  buf_kv[]; };
+layout(std430, set = 0, binding = 6) buffer          BufIdx   { int   buf_idx[]; };
+layout(std430, set = 0, binding = 7) buffer          BufOut   { float buf_out[]; };
+
+layout(push_constant) uniform PC {
+    uint  op;
+    uint  p0;
+    uint  p1;
+    uint  p2;
+    uint  p3;
+    float f0;
+    float f1;
+} pc;
+
+// Shared memory budget: ~9.25 KiB total (well within Vulkan 1.2 16 KiB guarantee)
+shared float s_red[256];
+shared uint  s_red_idx[256];
+shared float s_a[256];
+shared float s_b[256];
+shared float s_c[256];
+shared float s_probs[1024];
+shared float s_topk_val[32];
+shared uint  s_topk_idx[32];
+
+// ============================================================================
+// Portable workgroup reductions (Wave16 / Wave32 / Wave64 safe)
+// ============================================================================
+float wg_sum_256(float v) {
+    float sg = subgroupAdd(v);
+    if (gl_SubgroupInvocationID == 0u) {
+        s_red[gl_SubgroupID] = sg;
+    }
+    barrier();
+    float tot = 0.0;
+    for (uint i = 0u; i < gl_NumSubgroups; ++i) {
+        tot += s_red[i];
+    }
+    barrier();
+    return tot;
+}
+
+float wg_max_256(float v) {
+    float sg = subgroupMax(v);
+    if (gl_SubgroupInvocationID == 0u) {
+        s_red[gl_SubgroupID] = sg;
+    }
+    barrier();
+    float best = s_red[0u];
+    for (uint i = 1u; i < gl_NumSubgroups; ++i) {
+        best = max(best, s_red[i]);
+    }
+    barrier();
+    return best;
+}
+
+float sigmoid_f(float x) {
+    return 1.0 / (1.0 + exp(-clamp(x, -80.0, 80.0)));
+}
+
+float silu_f(float x) {
+    return x * sigmoid_f(x);
+}
+
+float softplus_f(float x) {
+    if (x > 20.0)  return x;
+    if (x < -20.0) return exp(x);
+    return log(1.0 + exp(x));
+}
+
+// Round-to-nearest-even FP32x2 -> BF16x2
+uint pack_bf16x2(float a, float b) {
+    uint ua = floatBitsToUint(a);
+    uint ub = floatBitsToUint(b);
+    if ((ua & 0x7F800000u) != 0x7F800000u) ua += 0x7FFFu + ((ua >> 16u) & 1u);
+    if ((ub & 0x7F800000u) != 0x7F800000u) ub += 0x7FFFu + ((ub >> 16u) & 1u);
+    return (ua >> 16u) | (ub & 0xFFFF0000u);
+}
+
+// ============================================================================
+// OP 0: Grouped RMSNorm (1.0 + weight) — Qwen4ExpTextRMSNorm
+// ============================================================================
+void op_rmsnorm() {
+    uint g = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    uint group_size = pc.p0;
+    uint num_groups = pc.p1;
+    if (g >= num_groups) return;
+
+    uint base = g * group_size;
+    float ss = 0.0;
+    for (uint i = tid; i < group_size; i += 256u) {
+        float v = buf_a[base + i];
+        ss = fma(v, v, ss);
+    }
+    float total_ss = wg_sum_256(ss);
+    float inv_rms = inversesqrt(total_ss / float(group_size) + pc.f0);
+
+    uint w_base = pc.p2;
+    if (pc.p3 == 0u) {
+        w_base += base;
+    } else if (pc.p3 > 1u) {
+        w_base += (g % pc.p3) * group_size;
+    }
+    for (uint i = tid; i < group_size; i += 256u) {
+        float v = buf_a[base + i];
+        float w = 1.0 + buf_misc[w_base + i];
+        buf_out[base + i] = v * inv_rms * w;
+    }
+}
+
+// ============================================================================
+// OP 1: Scaled SiLU: out[i] = silu(in[i] * f0)
+// ============================================================================
+void op_silu_scale() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.p0) return;
+    float v = buf_a[i] * pc.f0;
+    buf_out[i] = silu_f(v);
+}
+
+// ============================================================================
+// OP 2: Hyper-Connection mix-collapse (supports batched B = max(p2, 1))
+//   out[t, h] = (1/hc) * sum_c sigmoid(up[t, c, h]) * normed[t, c, h]
+// ============================================================================
+void op_hc_mix_collapse() {
+    uint gid = gl_GlobalInvocationID.x;
+    uint H = pc.p0;
+    uint hc = pc.p1;
+    uint B = (pc.p2 > 0u) ? pc.p2 : 1u;
+    if (gid >= B * H) return;
+    uint t = gid / H;
+    uint h = gid - t * H;
+    uint t_hc_base = t * hc * H;
+    float inv_hc = (pc.f0 > 0.0) ? pc.f0 : (1.0 / float(hc));
+
+    float acc = 0.0;
+    for (uint c = 0u; c < hc; ++c) {
+        uint idx = t_hc_base + c * H + h;
+        acc = fma(sigmoid_f(buf_b[idx]), buf_a[idx], acc);
+    }
+    buf_out[gid] = acc * inv_hc;
+}
+
+// ============================================================================
+// OP 3: Hyper-Connection residual inject (supports batched B = max(p2, 1))
+//   hyper[t, c, h] += (2.0 * sigmoid(inj_logits[t, c] * inv_hc)) * sub_out[t, h]
+// ============================================================================
+void op_hc_residual_inject() {
+    uint idx = gl_GlobalInvocationID.x;
+    uint H = pc.p0;
+    uint hc = pc.p1;
+    uint B = (pc.p2 > 0u) ? pc.p2 : 1u;
+    uint stride = hc * H;
+    uint total = B * stride;
+    if (idx >= total) return;
+
+    uint t = idx / stride;
+    uint rem = idx - t * stride;
+    uint c = rem / H;
+    uint h = rem - c * H;
+    float inv_hc = (pc.f0 > 0.0) ? pc.f0 : (1.0 / float(hc));
+    float w_inj = 2.0 * sigmoid_f(buf_b[t * hc + c] * inv_hc);
+    buf_out[idx] = fma(w_inj, buf_a[t * H + h], buf_out[idx]);
+}
+
+// ============================================================================
+// OP 4: DeltaNet Causal Depthwise Conv1D (kernel=4) + SiLU + 3-slot state
+//       Supports batched sequential B = max(p3, 1) tokens in ONE dispatch!
+// ============================================================================
+void op_deltanet_conv1d() {
+    uint c = gl_GlobalInvocationID.x;
+    uint C = pc.p0;
+    if (c >= C) return;
+
+    uint wb = pc.p1 + (c << 2u);   // [C, 4]
+    uint sb = pc.p2 + c * 3u;      // [C, 3] oldest -> newest
+    uint B  = (pc.p3 > 0u) ? pc.p3 : 1u;
+
+    float w0 = buf_misc[wb + 0u];
+    float w1 = buf_misc[wb + 1u];
+    float w2 = buf_misc[wb + 2u];
+    float w3 = buf_misc[wb + 3u];
+
+    float s0 = buf_state[sb + 0u];
+    float s1 = buf_state[sb + 1u];
+    float s2 = buf_state[sb + 2u];
+
+    for (uint t = 0u; t < B; ++t) {
+        uint tc = t * C + c;
+        float s3 = buf_a[tc];
+        float acc = fma(s0, w0,
+                    fma(s1, w1,
+                    fma(s2, w2,
+                        s3 * w3)));
+        buf_out[tc] = silu_f(acc);
+        s0 = s1;
+        s1 = s2;
+        s2 = s3;
+    }
+
+    buf_state[sb + 0u] = s0;
+    buf_state[sb + 1u] = s1;
+    buf_state[sb + 2u] = s2;
+}
+
+// ============================================================================
+// OP 5: DeltaNet Recurrent Gated Delta Rule step + Qwen4ExpTextRMSNormGated
+//   256 threads per value head:
+//     half_id=0 (tid 0..127)   processes k-rows r = 0..63  for all d = 0..127
+//     half_id=1 (tid 128..255) processes k-rows r = 64..127 for all d = 0..127
+//   Supports batched sequential B = max(p3 >> 8, 1) tokens in ONE dispatch!
+// ============================================================================
+void op_deltanet_step() {
+    uint hv      = gl_WorkGroupID.x;
+    uint tid     = gl_LocalInvocationID.x;
+    uint half_id = tid >> 7u;        // 0 or 1
+    uint d       = tid & 127u;       // 0..127 (head_dim = 128)
+
+    uint num_k_heads = pc.p1 >> 16u;
+    uint num_v_heads = pc.p1 & 0xFFFFu;
+    if (hv >= num_v_heads) return;
+
+    uint gqa      = num_v_heads / num_k_heads;
+    uint hk       = hv / gqa;          // matches repeat_interleave(num_v // num_k)
+    uint k_base   = num_k_heads * 128u;
+    uint v_base   = k_base << 1u;
+    uint val_dim  = num_v_heads * 128u;
+    uint conv_dim = v_base + val_dim;
+
+    uint gate_act = pc.p3 & 1u;
+    uint B        = pc.p3 >> 8u;
+    if (B == 0u) B = 1u;
+
+    float alog    = buf_misc[pc.p2 + hv];
+    float dtb     = buf_misc[pc.p2 + num_v_heads + hv];
+    float neg_ea  = -exp(alog);
+    float l2_eps  = (pc.f1 > 0.0) ? pc.f1 : 1e-6;
+    float rms_eps = (pc.f0 > 0.0) ? pc.f0 : 1e-6;
+    float nw      = (half_id == 0u) ? buf_misc[pc.p2 + (num_v_heads << 1u) + d] : 0.0;
+
+    uint state_base = (pc.p0 * num_v_heads + hv) * 16384u + d;
+    uint r_start    = half_id * 64u;
+    uint r_end      = r_start + 64u;
+
+    for (uint t = 0u; t < B; ++t) {
+        uint qkv_t = t * conv_dim;
+        uint z_t   = t * val_dim;
+        uint ab_t  = t * (num_v_heads << 1u);
+
+        // 1. Decay & Beta from a[t, hv], b[t, hv], A_log[hv], dt_bias[hv]
+        float a_val = buf_c[ab_t + hv];
+        float b_val = buf_c[ab_t + num_v_heads + hv];
+        float g     = neg_ea * softplus_f(a_val + dtb);
+        float decay = exp(g);
+        float beta  = sigmoid_f(b_val);
+
+        // 2. Load & L2-normalize Q[t, hk] and K[t, hk] (eps = f1 = 1e-6)
+        float qv = (half_id == 0u) ? buf_a[qkv_t + hk * 128u + d] : 0.0;
+        float kv = (half_id == 1u) ? buf_a[qkv_t + k_base + hk * 128u + d] : 0.0;
+
+        float q_norm2 = wg_sum_256(qv * qv);
+        float k_norm2 = wg_sum_256(kv * kv);
+
+        if (half_id == 0u) {
+            // s_a[0..127] = L2-normed Q / sqrt(128)
+            s_a[d] = qv * inversesqrt(q_norm2 + l2_eps) * 0.08838834764831845;
+        } else {
+            // s_a[128..255] = L2-normed K
+            s_a[128u + d] = kv * inversesqrt(k_norm2 + l2_eps);
+        }
+        barrier();
+
+        float v_d = buf_a[qkv_t + v_base + hv * 128u + d];
+
+        // 3. Pass 1: kv_mem = sum_r (S[r, d] * decay) * k[r] (split across 2 halves)
+        float kv_part = 0.0;
+        for (uint r = r_start; r < r_end; ++r) {
+            float sv = buf_state[state_base + (r << 7u)] * decay;
+            kv_part = fma(sv, s_a[128u + r], kv_part);
+        }
+        s_b[tid] = kv_part;
+        barrier();
+
+        float kv_mem = s_b[d] + s_b[128u + d];
+        float delta  = (v_d - kv_mem) * beta;
+
+        // 4. Pass 2: Fused state update S[r,d] = S[r,d]*decay + k[r]*delta & query dot
+        float out_part = 0.0;
+        for (uint r = r_start; r < r_end; ++r) {
+            uint idx = state_base + (r << 7u);
+            float sn = fma(s_a[128u + r], delta, buf_state[idx] * decay);
+            buf_state[idx] = sn;
+            out_part = fma(sn, s_a[r], out_part);
+        }
+        s_c[tid] = out_part;
+        barrier();
+
+        // 5. Qwen4ExpTextRMSNormGated (direct * norm_weight, NOT 1+w, * sigmoid(z) or silu(z))
+        float out_d = (half_id == 0u) ? (s_c[d] + s_c[128u + d]) : 0.0;
+        float o_ss  = wg_sum_256(out_d * out_d);
+        if (half_id == 0u) {
+            float inv_rms = inversesqrt(o_ss / 128.0 + rms_eps);
+            float zv = buf_b[z_t + hv * 128u + d];
+            float gate_v = (gate_act == 1u) ? silu_f(zv) : sigmoid_f(zv);
+            buf_out[z_t + hv * 128u + d] = (out_d * inv_rms * nw) * gate_v;
+        }
+    }
+}
+
+// ============================================================================
+// OP 6: QSA Full Attention step (24 Q heads, 2 KV heads, head_dim=256, partial RoPE 64)
+//   - p3 = (nkv << 24) | (tok_idx << 20) | num_indices
+//   - tok_idx in [0..15] selects token slice in q_gate, kv_cur, qsa_indices (stride 4096), out
+// ============================================================================
+void op_qsa_attn_step() {
+    uint h   = gl_WorkGroupID.x;
+    uint d   = gl_LocalInvocationID.x;   // 0..255 (head_dim = 256)
+    uint nq  = gl_NumWorkGroups.x;
+    uint nkv = (pc.p3 >> 24u);
+    if (nkv == 0u) nkv = 2u;
+    uint tok_idx     = (pc.p3 >> 20u) & 0xFu;
+    uint num_indices = pc.p3 & 0x000FFFFFu;
+
+    uint gqa = nq / nkv;
+    uint hk  = h / gqa;
+    uint pos = pc.p0;
+    float rms_eps = (pc.f1 > 0.0) ? pc.f1 : 1e-6;
+
+    uint q_tok_off   = tok_idx * nq * 512u;
+    uint kv_tok_off  = tok_idx * nkv * 512u;
+    uint out_tok_off = tok_idx * nq * 256u;
+    uint idx_tok_off = tok_idx * 4096u;
+
+    // 1. Load Q[tok, h, d], gate[tok, h, d], K[tok, hk, d], V[tok, hk, d]
+    float q_raw    = buf_a[q_tok_off + h * 512u + d];
+    float gate_val = buf_a[q_tok_off + h * 512u + 256u + d];
+    float k_raw    = buf_b[kv_tok_off + hk * 256u + d];
+    float v_cur    = buf_b[kv_tok_off + (nkv + hk) * 256u + d];
+
+    // 2. Q & K RMSNorm with (1.0 + weight)
+    float q_ss = wg_sum_256(q_raw * q_raw);
+    float k_ss = wg_sum_256(k_raw * k_raw);
+    float q_n  = q_raw * inversesqrt(q_ss / 256.0 + rms_eps) * (1.0 + buf_misc[pc.p2 + d]);
+    float k_n  = k_raw * inversesqrt(k_ss / 256.0 + rms_eps) * (1.0 + buf_misc[pc.p2 + 256u + d]);
+
+    s_a[d] = q_n;
+    s_b[d] = k_n;
+    s_c[d] = v_cur;
+    barrier();
+
+    // 3. Partial RoPE (rotary_dim = 64, half = 32, rotate_half convention)
+    if (d < 32u) {
+        float theta = (pc.f0 > 0.0) ? pc.f0 : 10000000.0;
+        float inv_freq = pow(theta, -float(d << 1u) / 64.0);
+        float ang = float(pos) * inv_freq;
+        float cs = cos(ang);
+        float sn = sin(ang);
+
+        float q0 = s_a[d], q1 = s_a[d + 32u];
+        float k0 = s_b[d], k1 = s_b[d + 32u];
+        s_a[d]       = q0 * cs - q1 * sn;
+        s_a[d + 32u] = q1 * cs + q0 * sn;
+        s_b[d]       = k0 * cs - k1 * sn;
+        s_b[d + 32u] = k1 * cs + k0 * sn;
+    }
+    barrier();
+
+    // 4. Write current K & V to BF16x2 KV cache (one leader Q-head per KV group)
+    if ((h % gqa) == 0u && d < 128u) {
+        uint kv_off = pc.p1 + (pos * nkv + hk) * 256u;
+        buf_kv[kv_off + d]        = pack_bf16x2(s_b[d << 1u], s_b[(d << 1u) | 1u]);
+        buf_kv[kv_off + 128u + d] = pack_bf16x2(s_c[d << 1u], s_c[(d << 1u) | 1u]);
+    }
+
+    // 5. Online Softmax Attention over 0..pos (dense) or QSA top-K indices (sparse)
+    // Pre-scale Q by 1/sqrt(256) = 0.0625
+    float q_d   = s_a[d] * 0.0625;
+    float m_i   = -1e30;
+    float l_i   = 0.0;
+    float acc_d = 0.0;
+
+    uint total_steps = (num_indices == 0u) ? (pos + 1u) : num_indices;
+    uint d_pair = d >> 1u;
+    bool is_hi  = ((d & 1u) != 0u);
+
+    for (uint step = 0u; step < total_steps; ++step) {
+        int t_signed = (num_indices == 0u) ? int(step) : buf_idx[idx_tok_off + step];
+        if (t_signed < 0 || uint(t_signed) > pos) continue;
+        uint t = uint(t_signed);
+
+        float kt_d;
+        float vt_d;
+        if (t == pos) {
+            kt_d = s_b[d];
+            vt_d = v_cur;
+        } else {
+            uint kv_off = pc.p1 + (t * nkv + hk) * 256u;
+            uint kp = buf_kv[kv_off + d_pair];
+            uint vp = buf_kv[kv_off + 128u + d_pair];
+            kt_d = is_hi ? uintBitsToFloat(kp & 0xFFFF0000u) : uintBitsToFloat((kp & 0xFFFFu) << 16u);
+            vt_d = is_hi ? uintBitsToFloat(vp & 0xFFFF0000u) : uintBitsToFloat((vp & 0xFFFFu) << 16u);
+        }
+
+        float score = wg_sum_256(q_d * kt_d);
+        float m_new = max(m_i, score);
+        float alpha = exp(m_i - m_new);
+        float p_val = exp(score - m_new);
+        acc_d = fma(acc_d, alpha, p_val * vt_d);
+        l_i   = fma(l_i, alpha, p_val);
+        m_i   = m_new;
+    }
+
+    // 6. Normalize & apply sigmoid output gate
+    float out_d = (l_i > 0.0) ? (acc_d / l_i) : 0.0;
+    buf_out[out_tok_off + h * 256u + d] = out_d * sigmoid_f(gate_val);
+}
+
+// ============================================================================
+// OP 7: MoE Router Top-K Softmax + Shared Expert Sigmoid Gate Scale + AXPY
+// ============================================================================
+void op_moe_router_and_gate() {
+    uint sub_op = pc.p2;
+    if (sub_op == 1u) {
+        // Shared expert sigmoid gate accumulate (batched B = max(p1, 1)):
+        //   out[t, h] += sigmoid(sg_logit[t]) * shared_out[t, h]
+        uint H   = pc.p0;
+        uint B   = (pc.p1 > 0u) ? pc.p1 : 1u;
+        uint gid = gl_GlobalInvocationID.x;
+        if (gid >= B * H) return;
+        uint t = gid / H;
+        float g = sigmoid_f(buf_b[t]);
+        buf_out[gid] = fma(g, buf_a[gid], buf_out[gid]);
+        return;
+    }
+    if (sub_op == 2u) {
+        // Shared expert sigmoid gate initialize (batched B = max(p1, 1)):
+        //   out[t, h] = sigmoid(sg_logit[t]) * shared_out[t, h]
+        uint H   = pc.p0;
+        uint B   = (pc.p1 > 0u) ? pc.p1 : 1u;
+        uint gid = gl_GlobalInvocationID.x;
+        if (gid >= B * H) return;
+        uint t = gid / H;
+        float g = sigmoid_f(buf_b[t]);
+        buf_out[gid] = g * buf_a[gid];
+        return;
+    }
+    if (sub_op == 3u) {
+        // Vector AXPY helper (with optional src offset p1 and dst offset p3):
+        //   out[p3 + i] += f0 * buf_a[p1 + i]
+        uint i = gl_GlobalInvocationID.x;
+        if (i >= pc.p0) return;
+        buf_out[pc.p3 + i] = fma(pc.f0, buf_a[pc.p1 + i], buf_out[pc.p3 + i]);
+        return;
+    }
+
+    // sub_op == 0: MoE Router Top-K Softmax (1 workgroup of 256 threads per token t = WorkGroupID.x)
+    uint t   = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    uint num_experts = min(pc.p0, 1024u);
+    uint top_k       = min(pc.p1, 32u);
+    uint logits_base = t * pc.p0;
+    uint out_base    = t * 32u;
+
+    // 1. Numerically stable Softmax over num_experts
+    float local_max = -1e30;
+    for (uint e = tid; e < num_experts; e += 256u) {
+        local_max = max(local_max, buf_a[logits_base + e]);
+    }
+    float max_logit = wg_max_256(local_max);
+
+    float local_sum = 0.0;
+    for (uint e = tid; e < num_experts; e += 256u) {
+        float ev = exp(buf_a[logits_base + e] - max_logit);
+        s_probs[e] = ev;
+        local_sum += ev;
+    }
+    float sum_exp = wg_sum_256(local_sum);
+    float inv_sum = (sum_exp > 0.0) ? (1.0 / sum_exp) : 0.0;
+    for (uint e = tid; e < num_experts; e += 256u) {
+        s_probs[e] *= inv_sum;
+    }
+    barrier();
+
+    // 2. Deterministic Top-K selection across 256 threads
+    for (uint k = 0u; k < top_k; ++k) {
+        float best_v = -1.0;
+        uint  best_i = 0u;
+        for (uint e = tid; e < num_experts; e += 256u) {
+            float p = s_probs[e];
+            if (p > best_v || (p == best_v && e < best_i)) {
+                best_v = p;
+                best_i = e;
+            }
+        }
+        s_red[tid]     = best_v;
+        s_red_idx[tid] = best_i;
+        barrier();
+
+        for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+            if (tid < stride) {
+                float v0 = s_red[tid];
+                float v1 = s_red[tid + stride];
+                uint  i0 = s_red_idx[tid];
+                uint  i1 = s_red_idx[tid + stride];
+                if (v1 > v0 || (v1 == v0 && i1 < i0)) {
+                    s_red[tid]     = v1;
+                    s_red_idx[tid] = i1;
+                }
+            }
+            barrier();
+        }
+
+        if (tid == 0u) {
+            s_topk_val[k] = s_red[0u];
+            s_topk_idx[k] = s_red_idx[0u];
+            s_probs[s_red_idx[0u]] = -2.0; // Mask selected expert
+        }
+        barrier();
+    }
+
+    // 3. Optional norm_topk_prob (default p3 == 0 => normalize) & write outputs
+    if (tid == 0u) {
+        float top_sum = 0.0;
+        for (uint k = 0u; k < top_k; ++k) {
+            top_sum += s_topk_val[k];
+        }
+        float inv_top = (pc.p3 == 0u && top_sum > 0.0) ? (1.0 / top_sum) : 1.0;
+        for (uint k = 0u; k < top_k; ++k) {
+            buf_idx[out_base + k] = int(s_topk_idx[k]);
+            buf_out[out_base + k] = s_topk_val[k] * inv_top;
+        }
+    }
+}
+
+void main() {
+    switch (pc.op) {
+        case 0u: op_rmsnorm();             break;
+        case 1u: op_silu_scale();          break;
+        case 2u: op_hc_mix_collapse();     break;
+        case 3u: op_hc_residual_inject();  break;
+        case 4u: op_deltanet_conv1d();     break;
+        case 5u: op_deltanet_step();       break;
+        case 6u: op_qsa_attn_step();       break;
+        case 7u: op_moe_router_and_gate(); break;
+        default: break;
+    }
+}

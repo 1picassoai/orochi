@@ -1,4 +1,4 @@
-// main.cpp — OROCHI Native v0.3.4 Single-Binary CLI Entrypoint & Lightweight Dispatcher
+// main.cpp — OROCHI Native v0.3.5 Single-Binary CLI Entrypoint & Lightweight Dispatcher
 // Modular Translation Units (build/obj/*.o):
 //   src/main.cpp                - CLI parsing + GGUF shard arch sniffer (zero Vulkan/engine headers)
 //   src/server/tiered_http.cpp  - Unified HTTP/Web UI/SSE server + single OROCHI_CHAT_UI_HTML copy
@@ -77,7 +77,7 @@ static std::vector<std::string> discover_gguf_shards(const std::string& path) {
 
 static void print_usage(const char* prog) {
 #ifdef OROCHI_METAL
-    std::printf("OROCHI Native v0.3.4 (Apple Silicon Metal 4 · Strict Q3+/Q4 SoA S3_G128 · O(1) SAM B=16 Spec · OpenAI/Anthropic API)\n");
+    std::printf("OROCHI Native v0.3.5 (Apple Silicon Metal 4 · Strict Q3+/Q4 SoA S3_G128 · O(1) SAM B=16 Spec · OpenAI/Anthropic API)\n");
     std::printf("Usage:\n");
     std::printf("  %s probe [--all]\n", prog);
     std::printf("  %s bench <model.gguf> [--hot 512] [--warm 3|23|2] [--cascade 20|dense] [--tokens 96] [--ctx 16384] [--no-cache]\n", prog);
@@ -85,7 +85,7 @@ static void print_usage(const char* prog) {
     std::printf("  %s serve <model.gguf> [--port 8080] [--host 0.0.0.0] [--hot 512] [--warm 3|23|2] [--cascade 20|dense] [--ctx 16384]\n", prog);
     std::printf("  %s -m <model.gguf> --port 8080 [-c 16384]\n", prog);
 #else
-    std::printf("OROCHI Native v0.3.4 (Pure C++17 + Vulkan 1.2 · Persistent Repo Brains (.orokv) · DP4A B=64 Prefill · OpenAI + Ollama API)\n");
+    std::printf("OROCHI Native v0.3.5 (Pure C++17 + Vulkan 1.2 · Qwen3.8 180B Split-K QSA · Dual-Hemisphere ONI DRIFT · OpenAI + Ollama API)\n");
     std::printf("Usage:\n");
     std::printf("  %s probe [--all]\n", prog);
     std::printf("  %s run|serve <model.gguf|dir> --gpus 0,1,2,3|all [--tp|--pp] [--prompt \"...\"] [--port 8080] [--ctx 8192]\n", prog);
@@ -95,6 +95,7 @@ static void print_usage(const char* prog) {
     std::printf("  %s run <model.gguf|hf-repo|local-dir> --port 8080 [--models-dir <dir>] [--brains-dir <dir>] [--ctx 32768]\n", prog);
     std::printf("  %s -m <model.gguf> --port 8080 [-c 32768]    (llama-server compatible flags)\n", prog);
     std::printf("  %s decide <hf-repo-or-local-dir> --request '<json-or-@file>' [--repeat 1]\n", prog);
+    std::printf("  %s drift --left <m1> --right <m2> [--split 0.5] [--left-gpu N] [--right-gpu N] [--left-vram-gb X] [--right-vram-gb Y] [--mode full|fast|left|right] [--rounds 3] [--ctx 16384] [--port 8080] [--prompt \"...\"]\n", prog);
 #endif
 }
 
@@ -173,6 +174,9 @@ int main(int argc, char** argv) {
             opt.is_decide_cmd = true;
             arg_i = 2;
             if (arg_i < argc && argv[arg_i][0] != '-') opt.spec = argv[arg_i++];
+        } else if (cmd == "drift") {
+            opt.is_drift_cmd = true;
+            arg_i = 2;
         }
     }
 
@@ -216,7 +220,18 @@ int main(int argc, char** argv) {
         else if (a == "--ouro" && i + 1 < argc) opt.ouro_path = argv[++i];
         else if (a == "--ling" && i + 1 < argc) opt.ling_path = argv[++i];
         else if (a == "--exit-threshold" && i + 1 < argc) opt.exit_threshold = std::clamp(std::strtof(argv[++i], nullptr), 0.1f, 1.0f);
+        else if (a == "--bench") opt.is_bench_cmd = true;
+        else if (a == "--verify-tokens" && i + 1 < argc) opt.verify_tokens = argv[++i];
         else if (a == "--selftest") opt.run_selftest = true;
+        else if (a == "--left" && i + 1 < argc) opt.left_spec = argv[++i];
+        else if (a == "--right" && i + 1 < argc) opt.right_spec = argv[++i];
+        else if (a == "--split" && i + 1 < argc) opt.drift_split = std::clamp(std::strtof(argv[++i], nullptr), 0.1f, 0.9f);
+        else if (a == "--left-gpu" && i + 1 < argc) opt.left_gpu = std::atoi(argv[++i]);
+        else if (a == "--right-gpu" && i + 1 < argc) opt.right_gpu = std::atoi(argv[++i]);
+        else if (a == "--left-vram-gb" && i + 1 < argc) opt.left_vram_gb = std::max(0.0, std::strtod(argv[++i], nullptr));
+        else if (a == "--right-vram-gb" && i + 1 < argc) opt.right_vram_gb = std::max(0.0, std::strtod(argv[++i], nullptr));
+        else if (a == "--mode" && i + 1 < argc) opt.drift_mode = argv[++i];
+        else if (a == "--rounds" && i + 1 < argc) opt.drift_rounds = std::clamp(std::atoi(argv[++i]), 0, 10);
     }
     if (opt.draft_path.empty()) {
         if (const char* de = std::getenv("OROCHI_DRAFT_MODEL")) {
@@ -236,6 +251,10 @@ int main(int argc, char** argv) {
     }
     return run_metal(opt);
 #else
+    if (opt.is_drift_cmd || (!opt.left_spec.empty() && !opt.right_spec.empty())) {
+        return run_drift(opt);
+    }
+
     if (!opt.ouro_path.empty() || !opt.ling_path.empty()) {
         return run_ouro_ling(opt);
     }
@@ -243,6 +262,29 @@ int main(int argc, char** argv) {
     if (opt.spec.empty()) {
         print_usage(argv[0]);
         return 0;
+    }
+
+    // Native Qwen/Qwen3.8-Flash-Next (180B raw official BF16, qwen4_exp_text) Dispatch
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        if (fs::is_directory(opt.spec, ec)) {
+            std::string cfg_path = opt.spec;
+            if (!cfg_path.empty() && cfg_path.back() != '/' && cfg_path.back() != '\\') cfg_path.push_back('/');
+            cfg_path += "config.json";
+            if (file_exists(cfg_path)) {
+                FILE* cf = std::fopen(cfg_path.c_str(), "rb");
+                if (cf) {
+                    std::string cfg_buf(65536, '\0');
+                    size_t n = std::fread(&cfg_buf[0], 1, cfg_buf.size(), cf);
+                    std::fclose(cf);
+                    cfg_buf.resize(n);
+                    if (cfg_buf.find("qwen4_exp") != std::string::npos) {
+                        return run_qwen4_exp(opt);
+                    }
+                }
+            }
+        }
     }
 
     // Native DeepSeek-V4.1-Flash-1214 (763B), Qwen3.5-397B-A17B (397B), & Ling-3.0-Flash (bailingmoe3) Dispatch

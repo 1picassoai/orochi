@@ -129,7 +129,9 @@
                 for (const auto& pr : top) if (pr.second == vid) return;
                 top.push_back({sc_buf[vid], vid});
             };
-            if (!from_gpu_lm) {
+            // Pin core syntax + special channel/stop tokens on BOTH CPU Stage-1 and 2-bit GPU LM Head
+            // so coarse 2-bit Stage-1 scores can never drop <|eom|>/<|start|>/<|message|> or key syntax before exact BF16 rerank!
+            if (!from_gpu_lm || gpu_lm_is_s2) {
                 if (!lm_pinned_ids.empty()) {
                     for (int vid : lm_pinned_ids) ensure_pin(vid);
                 } else {

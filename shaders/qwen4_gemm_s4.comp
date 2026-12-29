@@ -1,0 +1,229 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+
+// ============================================================================
+// qwen4_gemm_s4.comp — Pure Vulkan 1.2 Batched (B <= 16) Block-32 S4 GEMM &
+//                      Fused SwiGLU Compute Shader
+// Target: Qwen/Qwen3.8-Flash-Next (180B, qwen4_exp_text)
+//
+// Reads each 5-uint32 Block-32 S4 weight block ONCE from VRAM and computes
+// B <= 16 token dot products simultaneously in registers (up to 16x higher
+// GPU arithmetic intensity during prefill and batched hot-expert execution!).
+//
+// Exact bit-compatible Block-32 S4 format with qwen4_gemv_s4.comp & CPU AVX2:
+//   5 uint32 words per 32 weights along K (K must be a multiple of 32):
+//     word[0]    : float32 scale s
+//     word[1..4] : 32 offset-binary 4-bit nibbles u = q + 8 (XOR 0x88888888u -> signed)
+//
+// Workgroup geometry:
+//   local_size_x = 128 = 4 rows x 32 lanes per workgroup.
+//   Dispatch: ((M + 3u) / 4u, 1, 1)
+//
+// Layout:
+//   X : [B, K] row-major FP32 starting at x_f32_offset (must be multiple of 4)
+//   Y : [B, M] row-major FP32 starting at y_f32_offset
+// ============================================================================
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint  w[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4  x4[]; };
+layout(std430, set = 0, binding = 2) buffer          YBuf { float y[]; };
+
+layout(push_constant) uniform PC {
+    uint  M;
+    uint  K;
+    uint  B;
+    uint  w_u32_offset;
+    uint  x_f32_offset;
+    uint  y_f32_offset;
+    uint  mode;         // 0: y = W@x, 1: y += scale*(W@x), 2: y = silu(Wg@x)*(Wu@x)
+    float scale;
+} pc;
+
+// Fallback shared memory used only on GPUs whose subgroup size != 32 (e.g. Wave64).
+shared float s_red[128];
+
+float row_sum_32(float val, uint sub_row, uint lane) {
+    if (gl_SubgroupSize == 32u) {
+        return subgroupAdd(val);
+    }
+    uint idx = (sub_row << 5u) | lane;
+    s_red[idx] = val;
+    barrier();
+    for (uint stride = 16u; stride > 0u; stride >>= 1u) {
+        if (lane < stride) {
+            s_red[idx] += s_red[idx + stride];
+        }
+        barrier();
+    }
+    float res = s_red[sub_row << 5u];
+    barrier();
+    return res;
+}
+
+float silu(float v) {
+    return v / (1.0 + exp(-clamp(v, -80.0, 80.0)));
+}
+
+void main() {
+    uint B = min(pc.B, 16u);
+    if (B == 0u) return;
+
+    uint tid        = gl_LocalInvocationID.x;
+    uint sub_row    = tid >> 5u;             // 0..3
+    uint lane       = tid & 31u;             // 0..31
+    uint row        = (gl_WorkGroupID.x << 2u) + sub_row;
+    bool active_row = (row < pc.M);
+
+    uint n_blocks  = pc.K >> 5u;             // K / 32 blocks per row
+    uint row_words = n_blocks * 5u;          // 5 uint32 words per block
+    uint row_off   = pc.w_u32_offset + row * row_words;
+    uint x_base4   = pc.x_f32_offset >> 2u;  // vec4 offset into X
+    uint k4        = pc.K >> 2u;             // vec4 stride between tokens in X
+
+    if (pc.mode == 2u) {
+        // ====================================================================
+        // Mode 2: Batched Fused SwiGLU gate_up GEMM
+        //   W_gate = W[row, 0..K-1], W_up = W[row + M, 0..K-1]
+        // ====================================================================
+        uint up_off = row_off + pc.M * row_words;
+        float acc_g[16];
+        float acc_u[16];
+        for (uint t = 0u; t < 16u; ++t) {
+            acc_g[t] = 0.0;
+            acc_u[t] = 0.0;
+        }
+
+        if (active_row) {
+            for (uint blk = lane; blk < n_blocks; blk += 32u) {
+                uint blk_u32 = blk * 5u;
+                uint g_off   = row_off + blk_u32;
+                uint u_off   = up_off  + blk_u32;
+
+                float gs = uintBitsToFloat(w[g_off]);
+                float us = uintBitsToFloat(w[u_off]);
+                uint blk_x4 = x_base4 + (blk << 3u);
+
+                for (uint wi = 0u; wi < 4u; ++wi) {
+                    int gp = int(w[g_off + 1u + wi] ^ 0x88888888u);
+                    int up = int(w[u_off + 1u + wi] ^ 0x88888888u);
+
+                    vec4 wg0 = vec4(
+                        float(bitfieldExtract(gp,  0, 4)),
+                        float(bitfieldExtract(gp,  4, 4)),
+                        float(bitfieldExtract(gp,  8, 4)),
+                        float(bitfieldExtract(gp, 12, 4))) * gs;
+                    vec4 wg1 = vec4(
+                        float(bitfieldExtract(gp, 16, 4)),
+                        float(bitfieldExtract(gp, 20, 4)),
+                        float(bitfieldExtract(gp, 24, 4)),
+                        float(bitfieldExtract(gp, 28, 4))) * gs;
+
+                    vec4 wu0 = vec4(
+                        float(bitfieldExtract(up,  0, 4)),
+                        float(bitfieldExtract(up,  4, 4)),
+                        float(bitfieldExtract(up,  8, 4)),
+                        float(bitfieldExtract(up, 12, 4))) * us;
+                    vec4 wu1 = vec4(
+                        float(bitfieldExtract(up, 16, 4)),
+                        float(bitfieldExtract(up, 20, 4)),
+                        float(bitfieldExtract(up, 24, 4)),
+                        float(bitfieldExtract(up, 28, 4))) * us;
+
+                    uint off4 = blk_x4 + (wi << 1u);
+                    if (B == 16u) {
+                        for (uint t = 0u; t < 16u; ++t) {
+                            uint tb4 = off4 + t * k4;
+                            vec4 v0 = x4[tb4];
+                            vec4 v1 = x4[tb4 + 1u];
+                            acc_g[t] += dot(wg0, v0) + dot(wg1, v1);
+                            acc_u[t] += dot(wu0, v0) + dot(wu1, v1);
+                        }
+                    } else {
+                        for (uint t = 0u; t < 16u; ++t) {
+                            if (t < B) {
+                                uint tb4 = off4 + t * k4;
+                                vec4 v0 = x4[tb4];
+                                vec4 v1 = x4[tb4 + 1u];
+                                acc_g[t] += dot(wg0, v0) + dot(wg1, v1);
+                                acc_u[t] += dot(wu0, v0) + dot(wu1, v1);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for (uint t = 0u; t < 16u; ++t) {
+            if (t < B) {
+                float sum_g = row_sum_32(acc_g[t], sub_row, lane);
+                float sum_u = row_sum_32(acc_u[t], sub_row, lane);
+                if (active_row && lane == 0u) {
+                    y[pc.y_f32_offset + t * pc.M + row] = silu(sum_g) * sum_u;
+                }
+            }
+        }
+        return;
+    }
+
+    // ========================================================================
+    // Mode 0 (write) & Mode 1 (scaled accumulate):
+    //   y[t, row] = / += scale * dot(W[row], x[t])
+    // ========================================================================
+    float acc[16];
+    for (uint t = 0u; t < 16u; ++t) {
+        acc[t] = 0.0;
+    }
+
+    if (active_row) {
+        for (uint blk = lane; blk < n_blocks; blk += 32u) {
+            uint boff = row_off + blk * 5u;
+            float s   = uintBitsToFloat(w[boff]);
+            uint blk_x4 = x_base4 + (blk << 3u);
+
+            for (uint wi = 0u; wi < 4u; ++wi) {
+                int p = int(w[boff + 1u + wi] ^ 0x88888888u);
+                vec4 w0 = vec4(
+                    float(bitfieldExtract(p,  0, 4)),
+                    float(bitfieldExtract(p,  4, 4)),
+                    float(bitfieldExtract(p,  8, 4)),
+                    float(bitfieldExtract(p, 12, 4))) * s;
+                vec4 w1 = vec4(
+                    float(bitfieldExtract(p, 16, 4)),
+                    float(bitfieldExtract(p, 20, 4)),
+                    float(bitfieldExtract(p, 24, 4)),
+                    float(bitfieldExtract(p, 28, 4))) * s;
+
+                uint off4 = blk_x4 + (wi << 1u);
+                if (B == 16u) {
+                    for (uint t = 0u; t < 16u; ++t) {
+                        uint tb4 = off4 + t * k4;
+                        acc[t] += dot(w0, x4[tb4]) + dot(w1, x4[tb4 + 1u]);
+                    }
+                } else {
+                    for (uint t = 0u; t < 16u; ++t) {
+                        if (t < B) {
+                            uint tb4 = off4 + t * k4;
+                            acc[t] += dot(w0, x4[tb4]) + dot(w1, x4[tb4 + 1u]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for (uint t = 0u; t < 16u; ++t) {
+        if (t < B) {
+            float sum = row_sum_32(acc[t], sub_row, lane);
+            if (active_row && lane == 0u) {
+                uint yidx = pc.y_f32_offset + t * pc.M + row;
+                if (pc.mode == 1u) {
+                    y[yidx] = fma(pc.scale, sum, y[yidx]);
+                } else {
+                    y[yidx] = sum;
+                }
+            }
+        }
+    }
+}

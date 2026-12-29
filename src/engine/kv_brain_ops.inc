@@ -222,7 +222,7 @@
             err_out = "Cannot open output file for writing: " + tmp_path;
             return false;
         }
-        static std::vector<char> io_buf(4 * 1024 * 1024);
+        std::vector<char> io_buf(4 * 1024 * 1024);
         std::setvbuf(f, io_buf.data(), _IOFBF, io_buf.size());
 
         auto write_exact = [&](const void* ptr, size_t nbytes) -> bool {
@@ -353,7 +353,7 @@
             err_out = "Cannot open brain file: " + path;
             return false;
         }
-        static std::vector<char> io_buf(4 * 1024 * 1024);
+        std::vector<char> io_buf(4 * 1024 * 1024);
         std::setvbuf(f, io_buf.data(), _IOFBF, io_buf.size());
 
         auto read_exact = [&](void* ptr, size_t nbytes) -> bool {

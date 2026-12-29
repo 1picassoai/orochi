@@ -225,8 +225,8 @@ function renderMolochBadge(j,box){
     mbox.className='moloch-box repair';
     mbox.style.display='block';
     const b=document.createElement('div');b.className='moloch-badge repair';
-    const l=document.createElement('span');l.textContent='TinyBrain (Student): rectifying with Teacher & Compiler feedback...';
-    const r=document.createElement('span');r.className='moloch-meta';r.textContent='BigBrain -> TinyBrain -> Compiler';
+    const l=document.createElement('span');l.textContent='OROCHI Compiler Loop: self-repairing with compiler feedback...';
+    const r=document.createElement('span');r.className='moloch-meta';r.textContent='Model -> Compiler -> Auto-Repair';
     b.appendChild(l);b.appendChild(r);mbox.appendChild(b);
     return;
   }
@@ -507,7 +507,7 @@ async function refreshBrains(){
 fetch('/health').then(r=>r.json()).then(d=>{
   if(window.OrochiOuroUI) window.OrochiOuroUI.initControls();
   curModel=d.model||'';
-  mname.textContent=d.ouro_ling?`OROCHI · Ouro-2.6B + Ling-3.0-Flash · Ephemeral GPU TTT`:(d.moloch?`MOLOCH v${d.moloch} · AI-on-SoC`:`OROCHI v${d.version||'0.3.4'} · Vulkan 1.2`);
+  mname.textContent=d.ouro_ling?`OROCHI · Ouro-2.6B + Ling-3.0-Flash · Ephemeral GPU TTT`:(d.moloch?`MOLOCH v${d.moloch} · AI-on-SoC`:`OROCHI v${d.version||'0.3.5'} · Vulkan 1.2`);
   inp.placeholder=d.ouro_ling?'Paste any coding task (single or multi-file)...':`Ask ${d.model||'MOLOCH'}...`;
   sVram.textContent=`${d.vram_gib.toFixed(2)} GiB`;
   sSt.textContent=d.ouro_ling?'OURO+LING':(d.brain?'BRAIN READY':(d.dp4a?`DP4A B=${d.prefill_b||64}`:'READY'));

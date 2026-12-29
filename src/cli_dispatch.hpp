@@ -44,7 +44,18 @@ struct CliOptions {
     int student_ctx = 16384;
     std::string ouro_path;
     std::string ling_path;
+    std::string verify_tokens;
     float exit_threshold = 1.0f;
+    bool is_drift_cmd = false;
+    std::string left_spec;
+    std::string right_spec;
+    float drift_split = 0.5f;
+    int left_gpu = -1;
+    int right_gpu = -1;
+    double left_vram_gb = 0.0;
+    double right_vram_gb = 0.0;
+    std::string drift_mode = "full";
+    int drift_rounds = 3;
 };
 
 struct StudentEngine {
@@ -71,8 +82,10 @@ int run_metal(const CliOptions& opt);
 #else
 int run_dsv41(const CliOptions& opt);
 int run_qwen35(const CliOptions& opt);
+int run_qwen4_exp(const CliOptions& opt);
 int run_dense(const CliOptions& opt);
 int run_ouro_ling(const CliOptions& opt);
+int run_drift(const CliOptions& opt);
 int run_mgpu_cli(int argc, char** argv);
 #endif
 

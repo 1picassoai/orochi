@@ -1308,7 +1308,18 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
             int max_tok = ModelConfig::get_int(body, "max_tokens", eng.max_ctx);
             double temp = ModelConfig::get_double(body, "temperature", 0.2);
             bool stream = ModelConfig::get_bool(body, "stream", false);
-            bool think  = ModelConfig::get_bool(body, "think", false) || ModelConfig::get_bool(body, "enable_thinking", false);
+            bool think  = ModelConfig::get_bool(body, "think", false) ||
+                          ModelConfig::get_bool(body, "thinking", false) ||
+                          ModelConfig::get_bool(body, "enable_thinking", false);
+            {
+                std::string reff = ModelConfig::get_str(body, "reasoning_effort", "");
+                if (!reff.empty()) {
+                    for (char& ch : reff) ch = (char)std::tolower((unsigned char)ch);
+                    think = (reff != "none" && reff != "off" && reff != "0" && reff != "false");
+                } else if (!think && std::getenv("OROCHI_DEFAULT_THINK") && std::atoi(std::getenv("OROCHI_DEFAULT_THINK")) != 0) {
+                    think = true;
+                }
+            }
 
             bg.cancel_req.store(true);
             if (bg_worker.joinable()) bg_worker.join();
@@ -1396,12 +1407,39 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
             double dt = std::max(1e-6, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
             double pf_ms = std::chrono::duration<double, std::milli>(t0 - t_pf0).count();
             std::string text = tok.decode(gen);
+            // Split reasoning channel into OpenAI-compatible reasoning_content + clean content when thinking was active
+            std::string reasoning_out;
+            std::string content_out = text;
+            if (think) {
+                static const char* kSplitMarkers[] = {
+                    "<|eom|><|start|>assistant to=user<|message|>",
+                    "<|eot|><|start|>assistant to=user<|message|>",
+                    "</think>",
+                    "<channel|>"
+                };
+                for (const char* mk : kSplitMarkers) {
+                    size_t mp = text.find(mk);
+                    if (mp != std::string::npos) {
+                        reasoning_out = text.substr(0, mp);
+                        content_out   = text.substr(mp + std::strlen(mk));
+                        while (!content_out.empty() && (content_out.front() == '\n' || content_out.front() == '\r')) {
+                            content_out.erase(content_out.begin());
+                        }
+                        break;
+                    }
+                }
+            }
             char meta[384];
             std::snprintf(meta, sizeof(meta), ",\"usage\":{\"prompt_tokens\":%zu,\"completion_tokens\":%zu},\"orochi_cached_tokens\":%zu,\"orochi_prefill_ms\":%.1f,\"orochi_tps\":%.2f,\"orochi_vram_gib\":%.3f}",
                           ids.size(), gen.size(), pf_start, pf_ms, (double)gen.size() / dt, eng.vram_used_gib);
+            std::string msg_json = "{\"role\":\"assistant\",\"content\":\"" + json_escape(content_out) + "\"";
+            if (!reasoning_out.empty()) {
+                msg_json += ",\"reasoning_content\":\"" + json_escape(reasoning_out) + "\"";
+            }
+            msg_json += "}";
             std::string resp = "{\"id\":\"chatcmpl-orochi\",\"object\":\"chat.completion\",\"model\":\"" + json_escape(active_name) +
-                               "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"" + json_escape(text) +
-                               "\"},\"finish_reason\":\"stop\"}]" + meta;
+                               "\",\"choices\":[{\"index\":0,\"message\":" + msg_json +
+                               ",\"finish_reason\":\"stop\"}]" + meta;
             reply_http(200, resp);
             if (!text.empty()) {
                 cached_msgs = msgs;

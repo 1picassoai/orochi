@@ -109,9 +109,36 @@ public:
             }
             size_t dc = js.find("\"decoder\"");
             if (dc != std::string::npos) {
-                std::string dhead = js.substr(dc, std::min<size_t>(1024, js.size() - dc));
-                if (dhead.find("ByteFallback") != std::string::npos || dhead.find("Metaspace") != std::string::npos ||
-                    dhead.find("\xE2\x96\x81") != std::string::npos || dhead.find("\\u2581") != std::string::npos) {
+                // Scope strictly to the "decoder" JSON value (never spill into post_processor/added_tokens containing "▁"!)
+                size_t d_colon = js.find(':', dc + 9);
+                std::string dhead;
+                if (d_colon != std::string::npos) {
+                    size_t p = d_colon + 1;
+                    skip_ws(js, p);
+                    if (p < js.size() && js[p] == '{') {
+                        int depth = 0;
+                        bool in_s = false;
+                        size_t start = p;
+                        while (p < js.size() && p - start < 2048) {
+                            char c = js[p];
+                            if (in_s) {
+                                if (c == '\\' && p + 1 < js.size()) { p += 2; continue; }
+                                if (c == '"') in_s = false;
+                            } else {
+                                if (c == '"') in_s = true;
+                                else if (c == '{') ++depth;
+                                else if (c == '}') { if (--depth == 0) { ++p; break; } }
+                            }
+                            ++p;
+                        }
+                        dhead = js.substr(start, p - start);
+                    }
+                }
+                if (dhead.find("ByteFallback") != std::string::npos || dhead.find("Metaspace") != std::string::npos) {
+                    use_metaspace = true;
+                } else if (dhead.find("ByteLevel") != std::string::npos) {
+                    use_metaspace = false;
+                } else if (dhead.find("\xE2\x96\x81") != std::string::npos || dhead.find("\\u2581") != std::string::npos) {
                     use_metaspace = true;
                 }
             }
@@ -226,6 +253,13 @@ public:
 
     void bpe_encode_chunk(const std::string& raw, std::vector<int>& out) const {
         if (raw.empty()) return;
+        // Guard against O(N^2) blowup on pathological long runs (e.g., thousands of spaces/symbols)
+        if (raw.size() > 128) {
+            for (size_t off = 0; off < raw.size(); off += 128) {
+                bpe_encode_chunk(raw.substr(off, std::min<size_t>(128, raw.size() - off)), out);
+            }
+            return;
+        }
         std::vector<std::string> syms;
         syms.reserve(raw.size());
         for (unsigned char b : raw) syms.push_back(byte_to_u8[b]);

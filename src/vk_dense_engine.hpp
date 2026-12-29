@@ -43,6 +43,8 @@ public:
     std::string driver_name;
     uint64_t total_vram_bytes = 0;
     uint64_t total_vram_hw_bytes = 0;
+    int preferred_gpu_index = -1;         // -1 = default discrete GPU; >= 0 = explicit Vulkan physical device index
+    uint64_t explicit_vram_cap_bytes = 0; // 0 = full VRAM / env cap; > 0 = cap total_vram_bytes cleanly without env vars
     double measured_bw_gbs = 0.0;
     double vram_used_gib = 0.0;
     bool has_dp4a = false;

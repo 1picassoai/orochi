@@ -54,9 +54,76 @@ inline std::vector<std::pair<std::string, std::string>> parse_messages(const std
     return msgs;
 }
 
+inline std::string trim_ws(const std::string& x) {
+    size_t a = 0, b = x.size();
+    while (a < b && (x[a] == ' ' || x[a] == '\n' || x[a] == '\r' || x[a] == '\t')) ++a;
+    while (b > a && (x[b-1] == ' ' || x[b-1] == '\n' || x[b-1] == '\r' || x[b-1] == '\t')) --b;
+    return x.substr(a, b - a);
+}
+
+inline std::string strip_think_block(const std::string& x) {
+    static const char* kEnds[] = {
+        "<|eom|><|start|>assistant to=user<|message|>",
+        "<|start|>assistant to=user<|message|>",
+        "<|eom|>",
+        "</think>",
+        "<channel|>"
+    };
+    for (const char* tag : kEnds) {
+        size_t p = x.rfind(tag);
+        if (p != std::string::npos) return trim_ws(x.substr(p + std::strlen(tag)));
+    }
+    return trim_ws(x);
+}
+
+// Exact UTF-8 special token literals for DeepSeek-R1 (fullwidth vertical bar U+FF5C = \xef\xbd\x9c,
+// lower one-eighth block U+2581 = \xe2\x96\x81) and ByteDance Seed-Coder.
+inline constexpr const char* kDsUserTok = "<\xef\xbd\x9c" "User" "\xef\xbd\x9c>";
+inline constexpr const char* kDsAsstTok = "<\xef\xbd\x9c" "Assistant" "\xef\xbd\x9c>";
+inline constexpr const char* kDsBosTok  = "<\xef\xbd\x9c" "begin" "\xe2\x96\x81" "of" "\xe2\x96\x81" "sentence" "\xef\xbd\x9c>";
+inline constexpr const char* kDsEosTok  = "<\xef\xbd\x9c" "end" "\xe2\x96\x81" "of" "\xe2\x96\x81" "sentence" "\xef\xbd\x9c>";
+inline constexpr const char* kScBosTok  = "<[begin" "\xe2\x96\x81" "of" "\xe2\x96\x81" "sentence]>";
+inline constexpr const char* kScEosTok  = "<[end" "\xe2\x96\x81" "of" "\xe2\x96\x81" "sentence]>";
+
 inline std::string format_chat_msgs(const BpeTokenizer& tok, const ModelConfig& C,
                                     const std::vector<std::pair<std::string, std::string>>& msgs,
                                     bool enable_think = false) {
+    // DeepSeek-R1 (e.g. DeepSeek-R1-0528-Qwen3-8B) — check BEFORE <|im_start|> because Qwen3-based R1 retains <|im_start|> in vocab
+    if (tok.token_to_id(kDsUserTok) >= 0 && tok.token_to_id(kDsAsstTok) >= 0) {
+        std::string sys_prompt;
+        for (const auto& m : msgs) {
+            if (m.first == "system") {
+                if (!sys_prompt.empty()) sys_prompt += "\n\n";
+                sys_prompt += m.second;
+            }
+        }
+        std::string s = (tok.token_to_id(kDsBosTok) >= 0) ? std::string(kDsBosTok) : std::string();
+        s += sys_prompt;
+        bool last_was_user = false;
+        for (const auto& m : msgs) {
+            if (m.first == "user") {
+                s += std::string(kDsUserTok) + m.second + kDsAsstTok;
+                last_was_user = true;
+            } else if (m.first == "assistant") {
+                s += strip_think_block(m.second) + kDsEosTok;
+                last_was_user = false;
+            }
+        }
+        if (!last_was_user) s += kDsAsstTok;
+        if (tok.token_to_id("<think>") >= 0) {
+            s += enable_think ? "<think>\n" : "<think>\n\n</think>\n\n";
+        }
+        return s;
+    }
+    // Seed-Coder (ByteDance-Seed/Seed-Coder-8B-Instruct)
+    if (tok.token_to_id(kScBosTok) >= 0 && tok.token_to_id(kScEosTok) >= 0) {
+        std::string s;
+        for (const auto& m : msgs) {
+            s += std::string(kScBosTok) + m.first + "\n" + trim_ws(m.second) + kScEosTok;
+        }
+        s += std::string(kScBosTok) + "assistant\n";
+        return s;
+    }
     if (tok.token_to_id("<|im_start|>") >= 0) {
         bool is_q3_think = (C.supports_thinking && tok.token_to_id("<think>") >= 0);
         std::string s;
@@ -172,6 +239,33 @@ inline std::string format_chat_msgs(const BpeTokenizer& tok, const ModelConfig& 
 inline std::string format_chat_suffix(const BpeTokenizer& tok, const ModelConfig& C,
                                       const std::vector<std::pair<std::string, std::string>>& msgs,
                                       size_t start_idx, bool enable_think = false) {
+    if (tok.token_to_id(kDsUserTok) >= 0 && tok.token_to_id(kDsAsstTok) >= 0) {
+        std::string s = kDsEosTok;
+        bool last_was_user = false;
+        for (size_t i = start_idx; i < msgs.size(); ++i) {
+            const auto& m = msgs[i];
+            if (m.first == "user" || m.first == "system") {
+                s += std::string(kDsUserTok) + m.second + kDsAsstTok;
+                last_was_user = true;
+            } else if (m.first == "assistant") {
+                s += strip_think_block(m.second) + kDsEosTok;
+                last_was_user = false;
+            }
+        }
+        if (!last_was_user) s += kDsAsstTok;
+        if (tok.token_to_id("<think>") >= 0) {
+            s += enable_think ? "<think>\n" : "<think>\n\n</think>\n\n";
+        }
+        return s;
+    }
+    if (tok.token_to_id(kScBosTok) >= 0 && tok.token_to_id(kScEosTok) >= 0) {
+        std::string s = kScEosTok;
+        for (size_t i = start_idx; i < msgs.size(); ++i) {
+            s += std::string(kScBosTok) + msgs[i].first + "\n" + trim_ws(msgs[i].second) + kScEosTok;
+        }
+        s += std::string(kScBosTok) + "assistant\n";
+        return s;
+    }
     if (tok.token_to_id("<|im_start|>") >= 0) {
         bool is_q3_think = (C.supports_thinking && tok.token_to_id("<think>") >= 0);
         std::string s = "<|im_end|>\n";
@@ -237,28 +331,6 @@ inline std::string format_chat_suffix(const BpeTokenizer& tok, const ModelConfig
     return s + "assistant:";
 }
 
-inline std::string trim_ws(const std::string& x) {
-    size_t a = 0, b = x.size();
-    while (a < b && (x[a] == ' ' || x[a] == '\n' || x[a] == '\r' || x[a] == '\t')) ++a;
-    while (b > a && (x[b-1] == ' ' || x[b-1] == '\n' || x[b-1] == '\r' || x[b-1] == '\t')) --b;
-    return x.substr(a, b - a);
-}
-
-inline std::string strip_think_block(const std::string& x) {
-    static const char* kEnds[] = {
-        "<|eom|><|start|>assistant to=user<|message|>",
-        "<|start|>assistant to=user<|message|>",
-        "<|eom|>",
-        "</think>",
-        "<channel|>"
-    };
-    for (const char* tag : kEnds) {
-        size_t p = x.rfind(tag);
-        if (p != std::string::npos) return trim_ws(x.substr(p + std::strlen(tag)));
-    }
-    return trim_ws(x);
-}
-
 inline std::string format_chat(const BpeTokenizer& tok, const ModelConfig& C, const std::string& user_msg) {
     return format_chat_msgs(tok, C, {{"user", user_msg}}, false);
 }
@@ -267,6 +339,13 @@ inline std::string format_chat(const BpeTokenizer& tok, const ModelConfig& C, co
 inline std::string format_brain_system_prefix(const BpeTokenizer& tok, const ModelConfig& C,
                                               const std::string& sys_text) {
     (void)C;
+    if (tok.token_to_id(kDsUserTok) >= 0 && tok.token_to_id(kDsAsstTok) >= 0) {
+        std::string bos = (tok.token_to_id(kDsBosTok) >= 0) ? std::string(kDsBosTok) : std::string();
+        return bos + sys_text;
+    }
+    if (tok.token_to_id(kScBosTok) >= 0 && tok.token_to_id(kScEosTok) >= 0) {
+        return std::string(kScBosTok) + "system\n" + trim_ws(sys_text) + kScEosTok;
+    }
     if (tok.token_to_id("<|im_start|>") >= 0) {
         return "<|im_start|>system\n" + sys_text + "<|im_end|>\n";
     }
@@ -302,6 +381,33 @@ inline std::string format_brain_system_prefix(const BpeTokenizer& tok, const Mod
 inline std::string format_brain_followup(const BpeTokenizer& tok, const ModelConfig& C,
                                          const std::vector<std::pair<std::string, std::string>>& msgs,
                                          bool enable_think = false) {
+    if (tok.token_to_id(kDsUserTok) >= 0 && tok.token_to_id(kDsAsstTok) >= 0) {
+        std::string s;
+        bool last_was_user = false;
+        for (const auto& m : msgs) {
+            if (m.first == "assistant") {
+                s += strip_think_block(m.second) + kDsEosTok;
+                last_was_user = false;
+            } else {
+                s += std::string(kDsUserTok) + m.second + kDsAsstTok;
+                last_was_user = true;
+            }
+        }
+        if (!last_was_user) s += kDsAsstTok;
+        if (tok.token_to_id("<think>") >= 0) {
+            s += enable_think ? "<think>\n" : "<think>\n\n</think>\n\n";
+        }
+        return s;
+    }
+    if (tok.token_to_id(kScBosTok) >= 0 && tok.token_to_id(kScEosTok) >= 0) {
+        std::string s;
+        for (const auto& m : msgs) {
+            std::string role = (m.first == "system") ? "user" : m.first;
+            s += std::string(kScBosTok) + role + "\n" + trim_ws(m.second) + kScEosTok;
+        }
+        s += std::string(kScBosTok) + "assistant\n";
+        return s;
+    }
     if (tok.token_to_id("<|im_start|>") >= 0) {
         bool is_q3_think = (C.supports_thinking && tok.token_to_id("<think>") >= 0);
         std::string s;

@@ -8,20 +8,22 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <fstream>
-#include <poll.h>
-#include <signal.h>
 #include <sstream>
 #include <string>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
 #include <utility>
 #include <vector>
+#ifndef _WIN32
+#include <dirent.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace orochi {
 
@@ -107,6 +109,36 @@ inline std::string sanitize_filename(const std::string& candidate, const std::st
     return clean;
 }
 
+#ifdef _WIN32
+inline bool is_executable_file(const std::string&) { return false; }
+inline void remove_tree_recursive(const std::string&) {}
+class SandboxTempDir {
+public:
+    SandboxTempDir() = default;
+    ~SandboxTempDir() = default;
+    SandboxTempDir(const SandboxTempDir&) = delete;
+    SandboxTempDir& operator=(const SandboxTempDir&) = delete;
+    bool valid() const { return false; }
+    const std::string& path() const { return dir_; }
+    bool write_file(const std::string&, const std::string&) const { return false; }
+private:
+    std::string dir_;
+};
+struct ProcResult {
+    int exit_code = -1;
+    bool timed_out = false;
+    bool cancelled = false;
+    std::string output;
+};
+inline ProcResult run_sandbox_process(
+    const std::vector<std::string>&,
+    const std::string&,
+    int = 6000,
+    const std::vector<std::pair<std::string, std::string>>& = {},
+    const std::atomic<bool>* = nullptr) {
+    return ProcResult{};
+}
+#else
 inline bool is_executable_file(const std::string& path) {
     struct stat st {};
     if (::stat(path.c_str(), &st) != 0) return false;
@@ -304,6 +336,7 @@ inline ProcResult run_sandbox_process(
     }
     return res;
 }
+#endif // !_WIN32
 
 inline std::vector<std::string> split_output_lines(const std::string& text) {
     std::vector<std::string> out;
@@ -375,7 +408,7 @@ inline bool extract_filename_token(const std::string& line, std::string& out_pat
         while (i < s.size() && (std::isspace(static_cast<unsigned char>(s[i])) ||
                s[i] == '`' || s[i] == '*' || s[i] == '#' || s[i] == '"' ||
                s[i] == '\'' || s[i] == '(' || s[i] == ')' || s[i] == '[' ||
-               s[i] == ']' || s[i] == '<' || s[i] == '>')) {
+               s[i] == ']' || s[i] == '<' || s[i] == '>' || s[i] == ',' || s[i] == ';')) {
             ++i;
         }
         size_t start = i;
@@ -384,6 +417,10 @@ inline bool extract_filename_token(const std::string& line, std::string& out_pat
                s[i] != '(' && s[i] != ')' && s[i] != '[' && s[i] != ']' &&
                s[i] != '<' && s[i] != '>' && s[i] != ',' && s[i] != ';') {
             ++i;
+        }
+        if (i == start) {
+            if (i < s.size()) ++i;
+            continue;
         }
         std::string tok = s.substr(start, i - start);
         while (!tok.empty() && tok.back() == ':') tok.pop_back();
@@ -1920,18 +1957,53 @@ inline CompileReport verify_ts_js(
     tmp.write_file(fname, block.code);
 
     if (is_ts) {
-        std::vector<std::string> cmd = {tool, "--noEmit", "--strict", "--pretty", "false", fname};
-        ProcResult r = run_sandbox_process(cmd, tmp.path(), 6000, {}, cancel);
+        std::string node_tool = find_tool("node");
+        bool has_run = (!node_tool.empty() && default_ext == "ts" &&
+                        (block.code.find("assert") != std::string::npos ||
+                         block.code.find("console.assert") != std::string::npos ||
+                         block.code.find("runTests") != std::string::npos));
+        std::vector<std::string> cmd;
+        if (has_run) {
+            cmd = {tool, "--strict", "--target", "ES2022", "--module", "commonjs",
+                   "--outDir", "out", "--pretty", "false", fname};
+        } else {
+            cmd = {tool, "--noEmit", "--strict", "--pretty", "false", fname};
+        }
+        ProcResult r = run_sandbox_process(cmd, tmp.path(), 12000, {}, cancel);
         rep.raw_output = r.output;
         rep.timed_out = r.timed_out;
         if (!r.timed_out && r.exit_code == 0) {
             rep.compiled_ok = true;
-            rep.tests_ok = true;
+            if (has_run) {
+                std::string js_name = fname;
+                size_t dot = js_name.find_last_of('.');
+                if (dot != std::string::npos) js_name = js_name.substr(0, dot) + ".js";
+                else js_name += ".js";
+                ProcResult run = run_sandbox_process({node_tool, "out/" + js_name}, tmp.path(), 8000, {}, cancel);
+                rep.raw_output += "\n" + run.output;
+                rep.timed_out = run.timed_out;
+                if (!run.timed_out && run.exit_code == 0) {
+                    rep.tests_ok = true;
+                    rep.tests_passed = 1;
+                } else {
+                    rep.tests_failed = 1;
+                    rep.first_error.kind = run.timed_out ? "timeout" : "runtime";
+                    rep.first_error.file = fname;
+                    std::string clean = strip_temp_paths(run.output, tmp.path());
+                    rep.first_error.message = run.timed_out
+                        ? "node test execution timed out (>8s)"
+                        : normalize_error_msg(clean.substr(0, 240), tmp.path());
+                    rep.first_error.hash = fnv1a_error_hash(
+                        rep.first_error.kind, rep.first_error.message, rep.first_error.line);
+                }
+            } else {
+                rep.tests_ok = true;
+            }
         } else {
             if (r.timed_out) {
                 rep.first_error.kind = "timeout";
                 rep.first_error.file = fname;
-                rep.first_error.message = "tsc typecheck timed out (>6s)";
+                rep.first_error.message = "tsc typecheck timed out (>12s)";
             } else if (!parse_file_line_col_error(r.output, fname, tmp.path(), rep.first_error, "type")) {
                 rep.first_error.kind = "type";
                 rep.first_error.file = fname;
@@ -2132,6 +2204,16 @@ inline CompileReport verify_code_block(
     if (family == "swift")  return detail::verify_swift(block, cancel);
     if (family == "go")     return detail::verify_go(block, cancel);
     return CompileReport{};
+}
+
+inline CompileReport verify_response_code(
+    const std::string& response_md,
+    const std::string& user_prompt = "",
+    const std::atomic<bool>* cancel = nullptr) {
+    auto blocks = extract_code_blocks(response_md);
+    int idx = select_verifiable_block(blocks);
+    if (idx < 0) return CompileReport{};
+    return verify_code_block(blocks[static_cast<size_t>(idx)], user_prompt, cancel);
 }
 
 } // namespace orochi

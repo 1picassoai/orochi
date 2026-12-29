@@ -1,0 +1,206 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+
+// ============================================================================
+// qwen4_gemv_s4.comp — Pure Vulkan 1.2 Block-32 S4 GEMV & Fused SwiGLU Shader
+// Target: Qwen/Qwen3.8-Flash-Next (180B, qwen4_exp_text)
+//
+// Zero CUDA, Zero FP16 storage extension required!
+//
+// EXACT OROCHI Native Block-32 S4 format (bit-exact with CPU AVX2 packer/GEMV):
+//   Every 32 consecutive weights along K (K is a multiple of 32) are stored as
+//   5 uint32_t words (20 bytes per 32 weights = 5.0 bits/weight, 4-byte aligned):
+//     word[0]    : float32 scale s (floatBitsToUint(s), 0.0 if all-zero block)
+//     word[1..4] : 32 signed 4-bit nibbles q[0..31] encoded as unsigned
+//                  u = (q + 8) & 0xF (range 0..15, representing -8..+7),
+//                  packed 8 nibbles per uint32 little-endian:
+//                    word[1] = q[0..7]   ((u0) | (u1<<4) | ... | (u7<<28))
+//                    word[2] = q[8..15]
+//                    word[3] = q[16..23]
+//                    word[4] = q[24..31]
+//   Dequantized weight:
+//     w[j] = float(int((word >> (4 * (j & 7))) & 0xFu) - 8) * scale
+//   Note: XORing each nibble with 0x8 (packed ^ 0x88888888u) maps offset-binary
+//   u in 0..15 bit-identically to 4-bit two's-complement q in -8..+7, enabling
+//   single-instruction hardware sign-extension via bitfieldExtract(int(s), 4*k, 4).
+//
+// Workgroup geometry:
+//   local_size_x = 128 = 4 rows x 32 lanes per workgroup.
+//   Dispatch: ((M + 3u) / 4u, 1, 1)
+//
+// Push constants (identical layout to qwen4_gemv_bf16.comp):
+//   M            : output rows (for mode=2 SwiGLU, M = intermediate_size I;
+//                  W has shape [2*I, K] with gate in [0..I-1] and up in [I..2*I-1])
+//   K            : input dimension (must be a multiple of 32)
+//   w_u32_offset : starting uint32 offset of W inside binding 0
+//   mode         : 0 => y[row]  = dot(W[row], x)
+//                  1 => y[row] += scale * dot(W[row], x)
+//                  2 => y[row]  = silu(dot(W_gate[row], x)) * dot(W_up[row], x)
+//   scale        : scalar multiplier used by mode=1
+// ============================================================================
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer WBuf { uint  w[]; };
+layout(std430, set = 0, binding = 1) readonly buffer XBuf { vec4  x4[]; };
+layout(std430, set = 0, binding = 2) buffer          YBuf { float y[]; };
+
+layout(push_constant) uniform PC {
+    uint  M;
+    uint  K;
+    uint  w_u32_offset;
+    uint  mode;
+    float scale;
+} pc;
+
+// Fallback shared memory used only on GPUs whose subgroup size != 32 (e.g. Wave64).
+// On Wave32 GPUs (NVIDIA RTX / AMD RDNA Wave32), pure subgroupAdd is used with zero barriers.
+shared float s_red[128];
+
+float row_sum_32(float val, uint sub_row, uint lane) {
+    if (gl_SubgroupSize == 32u) {
+        return subgroupAdd(val);
+    }
+    uint idx = (sub_row << 5u) | lane;
+    s_red[idx] = val;
+    barrier();
+    for (uint stride = 16u; stride > 0u; stride >>= 1u) {
+        if (lane < stride) {
+            s_red[idx] += s_red[idx + stride];
+        }
+        barrier();
+    }
+    float res = s_red[sub_row << 5u];
+    barrier();
+    return res;
+}
+
+float silu(float v) {
+    return v / (1.0 + exp(-clamp(v, -80.0, 80.0)));
+}
+
+// Dot product of 8 packed offset-binary 4-bit weights against x4[x4_base .. x4_base + 1] (LDG.128!)
+float dot_u32_x8(uint packed, uint x4_base) {
+    int s = int(packed ^ 0x88888888u);
+    vec4 v0 = x4[x4_base     ];
+    vec4 v1 = x4[x4_base + 1u];
+    vec4 q0 = vec4(
+        float(bitfieldExtract(s,  0, 4)),
+        float(bitfieldExtract(s,  4, 4)),
+        float(bitfieldExtract(s,  8, 4)),
+        float(bitfieldExtract(s, 12, 4)));
+    vec4 q1 = vec4(
+        float(bitfieldExtract(s, 16, 4)),
+        float(bitfieldExtract(s, 20, 4)),
+        float(bitfieldExtract(s, 24, 4)),
+        float(bitfieldExtract(s, 28, 4)));
+    return dot(q0, v0) + dot(q1, v1);
+}
+
+void main() {
+    uint tid        = gl_LocalInvocationID.x;
+    uint sub_row    = tid >> 5u;             // 0..3
+    uint lane       = tid & 31u;             // 0..31
+    uint row        = (gl_WorkGroupID.x << 2u) + sub_row;
+    bool active_row = (row < pc.M);
+
+    uint n_blocks  = pc.K >> 5u;             // K / 32 blocks per row
+    uint row_words = n_blocks * 5u;          // 5 uint32 words per block
+    uint row_off   = pc.w_u32_offset + row * row_words;
+
+    if (pc.mode == 2u) {
+        // ====================================================================
+        // Mode 2: Fused SwiGLU gate_up GEMV
+        //   W_gate = W[row, 0..K-1], W_up = W[row + M, 0..K-1]
+        //   Reads x[] once per block and dots against both gate and up rows.
+        // ====================================================================
+        uint up_off = row_off + pc.M * row_words;
+        float acc_g = 0.0;
+        float acc_u = 0.0;
+
+        if (active_row) {
+            for (uint blk = lane; blk < n_blocks; blk += 32u) {
+                uint blk_u32 = blk * 5u;
+                uint g_off   = row_off + blk_u32;
+                uint u_off   = up_off  + blk_u32;
+
+                float gs = uintBitsToFloat(w[g_off]);
+                float us = uintBitsToFloat(w[u_off]);
+                uint xb4 = blk << 3u; // (blk * 32) / 4
+
+                float dg = 0.0;
+                float du = 0.0;
+
+                for (uint wi = 0u; wi < 4u; ++wi) {
+                    int gp = int(w[g_off + 1u + wi] ^ 0x88888888u);
+                    int up = int(w[u_off + 1u + wi] ^ 0x88888888u);
+                    uint b4 = xb4 + (wi << 1u);
+
+                    vec4 v0 = x4[b4     ];
+                    vec4 v1 = x4[b4 + 1u];
+
+                    dg += dot(vec4(float(bitfieldExtract(gp,  0, 4)),
+                                   float(bitfieldExtract(gp,  4, 4)),
+                                   float(bitfieldExtract(gp,  8, 4)),
+                                   float(bitfieldExtract(gp, 12, 4))), v0);
+                    dg += dot(vec4(float(bitfieldExtract(gp, 16, 4)),
+                                   float(bitfieldExtract(gp, 20, 4)),
+                                   float(bitfieldExtract(gp, 24, 4)),
+                                   float(bitfieldExtract(gp, 28, 4))), v1);
+
+                    du += dot(vec4(float(bitfieldExtract(up,  0, 4)),
+                                   float(bitfieldExtract(up,  4, 4)),
+                                   float(bitfieldExtract(up,  8, 4)),
+                                   float(bitfieldExtract(up, 12, 4))), v0);
+                    du += dot(vec4(float(bitfieldExtract(up, 16, 4)),
+                                   float(bitfieldExtract(up, 20, 4)),
+                                   float(bitfieldExtract(up, 24, 4)),
+                                   float(bitfieldExtract(up, 28, 4))), v1);
+                }
+
+                acc_g = fma(gs, dg, acc_g);
+                acc_u = fma(us, du, acc_u);
+            }
+        }
+
+        float sum_g = row_sum_32(acc_g, sub_row, lane);
+        float sum_u = row_sum_32(acc_u, sub_row, lane);
+        if (active_row && lane == 0u) {
+            y[row] = silu(sum_g) * sum_u;
+        }
+        return;
+    }
+
+    // ========================================================================
+    // Mode 0 (write) & Mode 1 (scaled accumulate): y[row] = / += scale * dot(W[row], x)
+    // ========================================================================
+    float acc = 0.0;
+    if (active_row) {
+        for (uint blk = lane; blk < n_blocks; blk += 32u) {
+            uint boff = row_off + blk * 5u;
+            float s   = uintBitsToFloat(w[boff]);
+            uint xb4  = blk << 3u;
+
+            uint p0 = w[boff + 1u];
+            uint p1 = w[boff + 2u];
+            uint p2 = w[boff + 3u];
+            uint p3 = w[boff + 4u];
+
+            float d = dot_u32_x8(p0, xb4      )
+                    + dot_u32_x8(p1, xb4 + 2u)
+                    + dot_u32_x8(p2, xb4 + 4u)
+                    + dot_u32_x8(p3, xb4 + 6u);
+
+            acc = fma(s, d, acc);
+        }
+    }
+
+    float sum = row_sum_32(acc, sub_row, lane);
+    if (active_row && lane == 0u) {
+        if (pc.mode == 1u) {
+            y[row] = fma(pc.scale, sum, y[row]);
+        } else {
+            y[row] = sum;
+        }
+    }
+}
