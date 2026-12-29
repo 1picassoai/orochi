@@ -14,6 +14,8 @@
   </a>
 </p>
 
+> **Powered by OROX:** OROCHI is built on **[OROX](https://github.com/1picassoai/orox)** — our open Apache-2.0 zero-CUDA micro-SDK (`~119 KB`) for Vulkan 1.2 & Apple Metal 4 (`4.5-bit S4 Quant`, `1M KV-Vault`, `LFU Tiered Cache`, `Live GPU Telemetry`). Building your own inference engine? Drop OROX straight in!
+
 ---
 
 ## Choose Your Platform (`v0.3.6`)
