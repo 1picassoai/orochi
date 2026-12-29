@@ -15,6 +15,11 @@
 #include "drift_ui.hpp"
 #include "../server/chat_format.hpp"
 #include "../server/http_common.hpp"
+#include "../server/orochi_studio_ui.hpp"
+#include "../telemetry/connectors_extra.hpp"
+#include "../telemetry/grafana_bridge.hpp"
+#include "../telemetry/telemetry_store.hpp"
+#include "../telemetry/triage_pipeline.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -29,6 +34,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -259,6 +265,131 @@ struct DriftJobState {
     std::atomic<bool> cancel_req{false};
 };
 
+struct TriageJobState {
+    std::mutex mu;
+    uint64_t job_id = 0;
+    bool running = false;
+    bool done = false;
+    std::string phase = "Idle";
+    std::string active_hemisphere;
+    std::string left_reasoning;
+    std::string right_answer;
+    std::string evidence_preview;
+    std::string evidence_sha256;
+    std::string audit_receipt_sha256;
+    size_t citations_total = 0;
+    size_t citations_verified = 0;
+    std::string verified_citations_array_json = "[]";
+    std::string citation_audit_json = "{}";
+    double left_tps = 0.0;
+    double right_tps = 0.0;
+    double wall_ms = 0.0;
+    std::string error;
+    std::chrono::steady_clock::time_point t_start{};
+    std::atomic<bool> cancel_req{false};
+};
+
+inline int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+inline std::string url_decode(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '+') {
+            out.push_back(' ');
+        } else if (s[i] == '%' && i + 2 < s.size()) {
+            int hi = hex_nibble(s[i + 1]);
+            int lo = hex_nibble(s[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+            } else {
+                out.push_back(s[i]);
+            }
+        } else {
+            out.push_back(s[i]);
+        }
+    }
+    return out;
+}
+
+inline std::unordered_map<std::string, std::string> parse_query_params(const std::string& raw_query) {
+    std::unordered_map<std::string, std::string> params;
+    size_t pos = 0;
+    while (pos < raw_query.size()) {
+        size_t amp = raw_query.find('&', pos);
+        size_t end = (amp == std::string::npos) ? raw_query.size() : amp;
+        std::string pair = raw_query.substr(pos, end - pos);
+        if (!pair.empty()) {
+            size_t eq = pair.find('=');
+            if (eq == std::string::npos) {
+                params[url_decode(pair)] = "";
+            } else {
+                params[url_decode(pair.substr(0, eq))] = url_decode(pair.substr(eq + 1));
+            }
+        }
+        if (amp == std::string::npos) break;
+        pos = amp + 1;
+    }
+    return params;
+}
+
+inline std::string qp_str(const std::unordered_map<std::string, std::string>& qp, const char* key, const std::string& def = "") {
+    auto it = qp.find(key);
+    return (it != qp.end()) ? it->second : def;
+}
+
+inline size_t qp_size(const std::unordered_map<std::string, std::string>& qp, const char* key, size_t def, size_t min_v, size_t max_v) {
+    auto it = qp.find(key);
+    if (it == qp.end() || it->second.empty()) return def;
+    char* ep = nullptr;
+    unsigned long long v = std::strtoull(it->second.c_str(), &ep, 10);
+    if (!ep || ep == it->second.c_str()) return def;
+    return std::clamp<size_t>(static_cast<size_t>(v), min_v, max_v);
+}
+
+inline uint64_t qp_u64(const std::unordered_map<std::string, std::string>& qp, const char* key, uint64_t def) {
+    auto it = qp.find(key);
+    if (it == qp.end() || it->second.empty()) return def;
+    char* ep = nullptr;
+    unsigned long long v = std::strtoull(it->second.c_str(), &ep, 10);
+    if (!ep || ep == it->second.c_str()) return def;
+    return static_cast<uint64_t>(v);
+}
+
+inline bool qp_bool(const std::unordered_map<std::string, std::string>& qp, const char* key, bool def = false) {
+    auto it = qp.find(key);
+    if (it == qp.end() || it->second.empty()) return def;
+    const std::string& v = it->second;
+    if (v == "1" || v == "true" || v == "TRUE" || v == "yes" || v == "on") return true;
+    if (v == "0" || v == "false" || v == "FALSE" || v == "no" || v == "off") return false;
+    return def;
+}
+
+inline std::string map_triage_hemisphere(const std::string& h) {
+    if (h == "verifier") return "guard";
+    return h;
+}
+
+inline std::string extract_resolved_array_json(const std::string& audit_json) {
+    if (audit_json.empty()) return "[]";
+    const std::string needle = "\"resolved\":[";
+    size_t p = audit_json.find(needle);
+    if (p == std::string::npos) return "[]";
+    size_t arr_start = p + needle.size() - 1; // points to '['
+    if (audit_json.size() <= arr_start + 1 || audit_json.back() != '}') return "[]";
+    size_t arr_len = audit_json.size() - 1 - arr_start;
+    if (arr_len < 2 || audit_json[arr_start] != '[' || audit_json[arr_start + arr_len - 1] != ']') {
+        return "[]";
+    }
+    return audit_json.substr(arr_start, arr_len);
+}
+
 } // namespace detail
 
 inline int serve_drift_http(OniDriftEngine& eng, const DriftHttpOptions& opt) {
@@ -299,7 +430,8 @@ inline int serve_drift_http(OniDriftEngine& eng, const DriftHttpOptions& opt) {
         return 1;
     }
 
-    std::printf("[ONI DRIFT] Live on http://%s:%d\n", opt.host.c_str(), opt.port);
+    std::printf("[ONI DRIFT] Live on http://%s:%d (OROCHI Studio + OTLP /v1/{logs,traces,metrics} + Dual-Brain Triage)\n",
+                opt.host.c_str(), opt.port);
     std::printf("[ONI DRIFT]   LEFT  (Reasoning): %s (%.2f GiB)\n", eng.left_label().c_str(), eng.left_vram_gib());
     std::printf("[ONI DRIFT]   RIGHT (Coding):    %s (%.2f GiB)\n", eng.right_label().c_str(), eng.right_vram_gib());
     std::printf("[ONI DRIFT]   VRAM: %.2f / %.2f GiB · max_ctx %d · 0%% CUDA\n",
@@ -308,8 +440,13 @@ inline int serve_drift_http(OniDriftEngine& eng, const DriftHttpOptions& opt) {
 
     detail::DriftJobState job;
     job.max_rounds = opt.default_rounds;
+    detail::TriageJobState triage_job;
+    orochi::telemetry::TelemetryStore store;
+    orochi::telemetry::ConnectorTracker connectors;
+    std::mutex store_mu;
     std::mutex eng_mu;
     std::thread worker;
+    std::thread triage_worker;
     std::atomic<uint64_t> cmpl_seq{0};
 
     auto send_http = [](oro_sock_t cfd, const char* status, const char* ctype, const std::string& body) {
@@ -332,17 +469,17 @@ inline int serve_drift_http(OniDriftEngine& eng, const DriftHttpOptions& opt) {
         if (cfd == ORO_INVALID_SOCK) continue;
 
 #ifdef _WIN32
-        DWORD rcv_ms = 5000;
+        DWORD rcv_ms = 30000;
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&rcv_ms, sizeof(rcv_ms));
 #else
         timeval tv{};
-        tv.tv_sec = 5;
+        tv.tv_sec = 30;
         tv.tv_usec = 0;
         setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
 #endif
 
         std::string req;
-        char buf[8192];
+        char buf[32768];
         size_t hdr_end = std::string::npos;
         while (hdr_end == std::string::npos && req.size() < 65536) {
             auto n = recv(cfd, buf, sizeof(buf), 0);
@@ -355,10 +492,10 @@ inline int serve_drift_http(OniDriftEngine& eng, const DriftHttpOptions& opt) {
             continue;
         }
 
-        // Parse request line: METHOD PATH HTTP/1.x
+        // Parse request line: METHOD PATH?QUERY HTTP/1.x
         size_t line_end = req.find("\r\n");
         std::string req_line = (line_end == std::string::npos) ? req : req.substr(0, line_end);
-        std::string method, path;
+        std::string method, path, raw_query;
         {
             size_t sp1 = req_line.find(' ');
             if (sp1 != std::string::npos) {
@@ -369,20 +506,35 @@ inline int serve_drift_http(OniDriftEngine& eng, const DriftHttpOptions& opt) {
                 }
             }
             size_t qpos = path.find('?');
-            if (qpos != std::string::npos) path.resize(qpos);
+            if (qpos != std::string::npos) {
+                raw_query = path.substr(qpos + 1);
+                path.resize(qpos);
+            }
         }
+        auto qp = detail::parse_query_params(raw_query);
 
-        // Read full body according to Content-Length (capped at 16 MiB)
+        // Read full body according to Content-Length (capped at 64 MiB for massive OTLP/log uploads)
         std::string body;
+        std::string content_type;
         if (hdr_end != std::string::npos) {
             std::string hdrs_low = req.substr(0, hdr_end);
             for (char& ch : hdrs_low) {
                 if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
             }
+            size_t ctp = hdrs_low.find("content-type:");
+            if (ctp != std::string::npos) {
+                size_t vs = ctp + 13;
+                while (vs < hdrs_low.size() && (hdrs_low[vs] == ' ' || hdrs_low[vs] == '\t')) ++vs;
+                size_t ve = hdrs_low.find("\r\n", vs);
+                content_type = hdrs_low.substr(vs, (ve == std::string::npos) ? std::string::npos : (ve - vs));
+            }
             size_t clp = hdrs_low.find("content-length:");
             if (clp != std::string::npos) {
                 size_t cl = (size_t)std::strtoull(hdrs_low.c_str() + clp + 15, nullptr, 10);
-                cl = std::min<size_t>(cl, 16ULL * 1024ULL * 1024ULL);
+                cl = std::min<size_t>(cl, 64ULL * 1024ULL * 1024ULL);
+                if (hdr_end + 4 + cl > req.capacity()) {
+                    req.reserve(hdr_end + 4 + cl);
+                }
                 while (req.size() < hdr_end + 4 + cl) {
                     auto m = recv(cfd, buf, sizeof(buf), 0);
                     if (m <= 0) break;
@@ -398,14 +550,18 @@ inline int serve_drift_http(OniDriftEngine& eng, const DriftHttpOptions& opt) {
             std::string r =
                 "HTTP/1.1 204 No Content\r\n"
                 "Access-Control-Allow-Origin: *\r\n"
-                "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+                "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n"
                 "Access-Control-Allow-Headers: *\r\n"
                 "Connection: close\r\n\r\n";
             send_all(cfd, r.data(), r.size());
         } else if (method == "GET" && (path == "/" || path == "/index.html")) {
+            std::string html(OROCHI_STUDIO_HTML);
+            send_http(cfd, "200 OK", "text/html; charset=utf-8", html);
+        } else if (method == "GET" && (path == "/legacy" || path == "/drift-legacy")) {
             std::string html(ONI_DRIFT_UI_HTML);
             send_http(cfd, "200 OK", "text/html; charset=utf-8", html);
         } else if (method == "GET" && path == "/health") {
+            const std::string gpu_name = !eng.left_eng.gpu_name.empty() ? eng.left_eng.gpu_name : eng.right_eng.gpu_name;
             std::string h = "{\"status\":\"ok\",\"engine\":\"oni-drift\",\"left_model\":\"" +
                 json_escape(eng.left_label()) + "\",\"right_model\":\"" +
                 json_escape(eng.right_label()) + "\",\"left_vram_gib\":" +
@@ -413,11 +569,498 @@ inline int serve_drift_http(OniDriftEngine& eng, const DriftHttpOptions& opt) {
                 detail::fmt_num(eng.right_vram_gib(), 2) + ",\"total_vram_gib\":" +
                 detail::fmt_num(eng.total_vram_gib(), 2) + ",\"hw_vram_gib\":" +
                 detail::fmt_num(eng.hw_vram_gib(), 2) + ",\"max_ctx\":" +
-                std::to_string(eng.max_ctx()) + ",\"cuda_pct\":0}";
+                std::to_string(eng.max_ctx()) + ",\"cuda_pct\":0" +
+                ",\"telemetry_enabled\":true,\"dual_brain\":true,\"gpu_name\":\"" +
+                json_escape(gpu_name) + "\"}";
             send_json(cfd, h);
         } else if (method == "GET" && path == "/v1/models") {
             std::string m = "{\"object\":\"list\",\"data\":[{\"id\":\"oni-drift\",\"object\":\"model\",\"owned_by\":\"orochi\"}]}";
             send_json(cfd, m);
+        } else if (method == "POST" && path == "/v1/logs") {
+            orochi::telemetry::IngestStats st;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                st = store.ingest_otlp_logs(body, "otlp-logs");
+                if (st.ok) {
+                    connectors.record_ingest("otlp", "/v1/logs", st.lines, 0, 0, 0, 0);
+                } else {
+                    connectors.record_error("otlp", "/v1/logs", st.error_message);
+                }
+            }
+            std::string r = "{\"ok\":" + std::string(st.ok ? "true" : "false") +
+                            ",\"lines\":" + std::to_string(st.lines) +
+                            ",\"errors\":" + std::to_string(st.errors) +
+                            ",\"sha256\":\"" + json_escape(st.sha256) +
+                            "\",\"error\":\"" + json_escape(st.error_message) + "\"}";
+            send_json(cfd, r, st.ok ? "200 OK" : "400 Bad Request");
+        } else if (method == "POST" && path == "/v1/traces") {
+            orochi::telemetry::IngestStats st;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                st = store.ingest_otlp_traces(body, "otlp-traces");
+                if (st.ok) {
+                    connectors.record_ingest("otlp", "/v1/traces", st.lines, st.traces, st.spans, 0, 0);
+                } else {
+                    connectors.record_error("otlp", "/v1/traces", st.error_message);
+                }
+            }
+            std::string r = "{\"ok\":" + std::string(st.ok ? "true" : "false") +
+                            ",\"traces\":" + std::to_string(st.traces) +
+                            ",\"spans\":" + std::to_string(st.spans) +
+                            ",\"errors\":" + std::to_string(st.errors) +
+                            ",\"sha256\":\"" + json_escape(st.sha256) +
+                            "\",\"error\":\"" + json_escape(st.error_message) + "\"}";
+            send_json(cfd, r, st.ok ? "200 OK" : "400 Bad Request");
+        } else if (method == "POST" && path == "/v1/metrics") {
+            orochi::telemetry::IngestStats st;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                st = store.ingest_otlp_metrics(body, "otlp-metrics");
+                if (st.ok) {
+                    connectors.record_ingest("otlp", "/v1/metrics", st.lines, 0, 0, st.metrics, 0);
+                } else {
+                    connectors.record_error("otlp", "/v1/metrics", st.error_message);
+                }
+            }
+            std::string r = "{\"ok\":" + std::string(st.ok ? "true" : "false") +
+                            ",\"metrics\":" + std::to_string(st.metrics) +
+                            ",\"sha256\":\"" + json_escape(st.sha256) +
+                            "\",\"error\":\"" + json_escape(st.error_message) + "\"}";
+            send_json(cfd, r, st.ok ? "200 OK" : "400 Bad Request");
+        } else if (method == "POST" && (path == "/api/telemetry/webhook/grafana" || path == "/api/telemetry/webhook/alertmanager")) {
+            orochi::telemetry::IngestStats st;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                st = store.ingest_grafana_webhook(body);
+                if (st.ok) {
+                    connectors.record_ingest("grafana", path, st.lines, 0, 0, st.metrics, st.alerts);
+                } else {
+                    connectors.record_error("grafana", path, st.error_message);
+                }
+            }
+            std::string r = "{\"ok\":" + std::string(st.ok ? "true" : "false") +
+                            ",\"alerts\":" + std::to_string(st.alerts) +
+                            ",\"lines\":" + std::to_string(st.lines) +
+                            ",\"errors\":" + std::to_string(st.errors) +
+                            ",\"sha256\":\"" + json_escape(st.sha256) +
+                            "\",\"error\":\"" + json_escape(st.error_message) + "\"}";
+            send_json(cfd, r, st.ok ? "200 OK" : "400 Bad Request");
+        } else if (method == "POST" && path == "/api/telemetry/connect/grafana") {
+            orochi::telemetry::GrafanaConnectReq greq;
+            detail::json_get_string(body, "url", greq.url);
+            detail::json_get_string(body, "token", greq.token);
+            detail::json_get_string(body, "basic_auth", greq.basic_auth);
+            detail::json_get_string(body, "logql", greq.logql);
+            detail::json_get_string(body, "promql", greq.promql);
+            detail::json_get_int(body, "limit", greq.limit);
+            detail::json_get_int(body, "lookback_minutes", greq.lookback_minutes);
+            detail::json_get_bool(body, "verify_tls", greq.verify_tls);
+
+            orochi::telemetry::GrafanaConnectResult gres;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                gres = orochi::telemetry::connect_grafana(store, greq);
+                if (gres.ok) {
+                    connectors.record_ingest("grafana", greq.url, gres.lines, gres.traces, gres.spans,
+                                             gres.metrics, 0, &gres.datasources, gres.error);
+                } else {
+                    connectors.record_error("grafana", greq.url, gres.error);
+                }
+            }
+            send_json(cfd, gres.to_json(), gres.ok ? "200 OK" : "400 Bad Request");
+        } else if (method == "POST" && path == "/api/telemetry/connect/prometheus") {
+            orochi::telemetry::PrometheusConnectReq preq;
+            detail::json_get_string(body, "url", preq.url);
+            detail::json_get_string(body, "query", preq.query);
+            detail::json_get_string(body, "mode", preq.mode);
+            detail::json_get_string(body, "token", preq.token);
+            detail::json_get_string(body, "basic_auth", preq.basic_auth);
+            detail::json_get_int(body, "lookback_minutes", preq.lookback_minutes);
+            detail::json_get_int(body, "step_seconds", preq.step_seconds);
+            detail::json_get_bool(body, "verify_tls", preq.verify_tls);
+
+            orochi::telemetry::PrometheusConnectResult pres;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                pres = orochi::telemetry::connect_prometheus(store, preq);
+                if (pres.ok) {
+                    connectors.record_ingest("prometheus", preq.url, pres.stats.lines, 0, 0, pres.stats.metrics, 0);
+                } else {
+                    connectors.record_error("prometheus", preq.url, pres.error);
+                }
+            }
+            send_json(cfd, pres.to_json(), pres.ok ? "200 OK" : "400 Bad Request");
+        } else if (method == "POST" && path == "/api/telemetry/connect/elasticsearch") {
+            orochi::telemetry::ElasticsearchConnectReq ereq;
+            detail::json_get_string(body, "url", ereq.url);
+            detail::json_get_string(body, "index", ereq.index);
+            detail::json_get_string(body, "token", ereq.token);
+            detail::json_get_string(body, "basic_auth", ereq.basic_auth);
+            detail::json_get_string(body, "query", ereq.query);
+            detail::json_get_int(body, "size", ereq.size);
+            detail::json_get_bool(body, "verify_tls", ereq.verify_tls);
+
+            orochi::telemetry::ElasticsearchConnectResult eres;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                eres = orochi::telemetry::connect_elasticsearch(store, ereq);
+                if (eres.ok) {
+                    connectors.record_ingest("elasticsearch", ereq.url + "/" + ereq.index,
+                                             eres.stats.lines, 0, 0, 0, 0);
+                } else {
+                    connectors.record_error("elasticsearch", ereq.url, eres.error);
+                }
+            }
+            send_json(cfd, eres.to_json(), eres.ok ? "200 OK" : "400 Bad Request");
+        } else if (method == "POST" && path == "/api/telemetry/connect/containers") {
+            orochi::telemetry::ContainersConnectReq creq;
+            detail::json_get_string(body, "runtime", creq.runtime);
+            detail::json_get_string(body, "target", creq.target);
+            detail::json_get_int(body, "lines", creq.lines);
+
+            orochi::telemetry::ContainersConnectResult cres;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                cres = orochi::telemetry::connect_containers(store, creq);
+                if (cres.ok) {
+                    connectors.record_ingest("containers", cres.runtime + ":" + cres.target,
+                                             cres.stats.lines, 0, 0, 0, 0);
+                } else {
+                    connectors.record_error("containers", creq.runtime, cres.error);
+                }
+            }
+            send_json(cfd, cres.to_json(), "200 OK");
+        } else if (method == "POST" && path == "/api/telemetry/ingest/raw") {
+            std::string src_label = detail::qp_str(qp, "source", "raw.log");
+            std::string content;
+            bool parsed_json = false;
+            const bool is_json_ct = (content_type.find("application/json") != std::string::npos);
+            size_t nb = 0;
+            while (nb < body.size() && (body[nb] == ' ' || body[nb] == '\t' || body[nb] == '\r' || body[nb] == '\n')) ++nb;
+            if (is_json_ct || (nb < body.size() && body[nb] == '{')) {
+                std::string j_content;
+                if (detail::json_get_string(body, "content", j_content)) {
+                    parsed_json = true;
+                    content = std::move(j_content);
+                    std::string j_src;
+                    if (detail::json_get_string(body, "source", j_src) && !j_src.empty()) {
+                        src_label = j_src;
+                    }
+                }
+            }
+            if (!parsed_json) {
+                content = body;
+            }
+            if (content.empty()) {
+                send_json(cfd, "{\"ok\":false,\"error\":\"content is required\"}", "400 Bad Request");
+                oro_close_sock(cfd);
+                continue;
+            }
+            orochi::telemetry::IngestStats st;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                st = store.ingest_raw_logs(content, src_label);
+                if (st.ok) {
+                    connectors.record_ingest("raw_logs", st.source_label, st.lines, 0, 0, 0, 0);
+                } else {
+                    connectors.record_error("raw_logs", src_label, st.error_message);
+                }
+            }
+            std::string r = "{\"ok\":" + std::string(st.ok ? "true" : "false") +
+                            ",\"connector\":\"raw_logs\",\"source\":\"" + json_escape(st.source_label) +
+                            "\",\"lines\":" + std::to_string(st.lines) +
+                            ",\"errors\":" + std::to_string(st.errors) +
+                            ",\"warnings\":" + std::to_string(st.warnings) +
+                            ",\"bytes\":" + std::to_string(st.bytes) +
+                            ",\"sha256\":\"" + json_escape(st.sha256) +
+                            "\",\"error\":\"" + json_escape(st.error_message) + "\"}";
+            send_json(cfd, r, st.ok ? "200 OK" : "400 Bad Request");
+        } else if (method == "POST" && path == "/api/telemetry/ingest/file") {
+            std::string fpath;
+            detail::json_get_string(body, "path", fpath);
+            if (fpath.empty()) {
+                send_json(cfd, "{\"ok\":false,\"error\":\"path is required\"}", "400 Bad Request");
+                oro_close_sock(cfd);
+                continue;
+            }
+            orochi::telemetry::PathIngestResult ires;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                ires = orochi::telemetry::ingest_path_or_bundle(store, fpath);
+                const std::string cid = ires.connector.empty() ? "raw_logs" : ires.connector;
+                if (ires.ok) {
+                    connectors.record_ingest(cid, fpath, ires.lines, ires.traces, ires.spans, ires.metrics, 0);
+                } else {
+                    connectors.record_error(cid, fpath, ires.error);
+                }
+            }
+            send_json(cfd, ires.to_json(), ires.ok ? "200 OK" : "400 Bad Request");
+        } else if (method == "GET" && path == "/api/telemetry/datasets") {
+            send_json(cfd, orochi::telemetry::scan_staged_datasets_json());
+        } else if (method == "GET" && path == "/api/telemetry/summary") {
+            std::string sum, cjson;
+            bool pii_on = true;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                sum = store.summary_json();
+                pii_on = store.mask_pii_enabled;
+                cjson = connectors.to_json();
+            }
+            if (!sum.empty() && sum.back() == '}') {
+                sum.pop_back();
+                sum += ",\"pii_mask_enabled\":";
+                sum += pii_on ? "true" : "false";
+                sum += ",\"connectors\":";
+                sum += cjson;
+                sum += "}";
+            }
+            send_json(cfd, sum);
+        } else if (method == "GET" && path == "/api/telemetry/sources") {
+            send_json(cfd, store.sources_json());
+        } else if (method == "GET" && path == "/api/telemetry/clusters") {
+            const size_t limit = detail::qp_size(qp, "limit", 50, 1, 500);
+            const std::string sev = detail::qp_str(qp, "severity");
+            const std::string q = detail::qp_str(qp, "q");
+            send_json(cfd, store.clusters_json(limit, sev, q));
+        } else if (method == "GET" && path == "/api/telemetry/traces") {
+            const size_t limit = detail::qp_size(qp, "limit", 50, 1, 500);
+            const bool err_only = detail::qp_bool(qp, "errors_only", false);
+            send_json(cfd, store.traces_json(limit, err_only));
+        } else if (method == "GET" && path == "/api/telemetry/trace") {
+            const std::string tid = detail::qp_str(qp, "id");
+            if (tid.empty()) {
+                send_json(cfd, "{\"error\":\"id query param is required\"}", "400 Bad Request");
+            } else {
+                send_json(cfd, store.trace_detail_json(tid));
+            }
+        } else if (method == "GET" && path == "/api/telemetry/lines") {
+            const std::string src = detail::qp_str(qp, "source");
+            const uint64_t start = detail::qp_u64(qp, "start", 1);
+            const size_t count = detail::qp_size(qp, "count", 100, 1, 2000);
+            send_json(cfd, store.lines_json(src, start, count));
+        } else if (method == "GET" && path == "/api/telemetry/metrics") {
+            const size_t limit = detail::qp_size(qp, "limit", 100, 1, 1000);
+            send_json(cfd, store.metrics_json(limit));
+        } else if (method == "GET" && path == "/api/telemetry/alerts") {
+            const size_t limit = detail::qp_size(qp, "limit", 50, 1, 500);
+            const bool firing_only = detail::qp_bool(qp, "firing_only", false);
+            send_json(cfd, store.alerts_json(limit, firing_only));
+        } else if (method == "POST" && path == "/api/telemetry/settings") {
+            bool mp = true;
+            bool mipv4 = false;
+            bool has_mp = detail::json_get_bool(body, "mask_pii", mp);
+            bool has_ip = detail::json_get_bool(body, "mask_ipv4", mipv4);
+            bool cur_mp = true;
+            bool cur_ip = false;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                if (has_mp) store.mask_pii_enabled = mp;
+                if (has_ip) store.mask_ipv4_enabled = mipv4;
+                cur_mp = store.mask_pii_enabled;
+                cur_ip = store.mask_ipv4_enabled;
+            }
+            std::string r = "{\"ok\":true,\"mask_pii\":" + std::string(cur_mp ? "true" : "false") +
+                            ",\"pii_mask_enabled\":" + std::string(cur_mp ? "true" : "false") +
+                            ",\"mask_ipv4\":" + std::string(cur_ip ? "true" : "false") + "}";
+            send_json(cfd, r);
+        } else if (method == "POST" && path == "/api/telemetry/clear") {
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                store.clear();
+                connectors.reset();
+            }
+            send_json(cfd, "{\"ok\":true}");
+        } else if (method == "POST" && path == "/api/telemetry/triage/stop") {
+            triage_job.cancel_req.store(true);
+            send_json(cfd, "{\"ok\":true}");
+        } else if (method == "GET" && path == "/api/telemetry/triage/poll") {
+            std::lock_guard<std::mutex> lk(triage_job.mu);
+            double live_wall_ms = triage_job.wall_ms;
+            if (triage_job.running) {
+                live_wall_ms = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - triage_job.t_start).count();
+            }
+            std::string resp;
+            resp.reserve(1024 + triage_job.left_reasoning.size() + triage_job.right_answer.size() +
+                         triage_job.evidence_preview.size() + triage_job.verified_citations_array_json.size());
+            resp += "{\"job_id\":";
+            resp += std::to_string(triage_job.job_id);
+            resp += ",\"running\":";
+            resp += triage_job.running ? "true" : "false";
+            resp += ",\"done\":";
+            resp += triage_job.done ? "true" : "false";
+            resp += ",\"phase\":\"";
+            resp += json_escape(triage_job.phase);
+            resp += "\",\"active_hemisphere\":\"";
+            resp += json_escape(triage_job.active_hemisphere);
+            resp += "\",\"left_reasoning\":\"";
+            resp += json_escape(triage_job.left_reasoning);
+            resp += "\",\"right_answer\":\"";
+            resp += json_escape(triage_job.right_answer);
+            resp += "\",\"evidence_preview\":\"";
+            resp += json_escape(triage_job.evidence_preview);
+            resp += "\",\"evidence_sha256\":\"";
+            resp += json_escape(triage_job.evidence_sha256);
+            resp += "\",\"audit_receipt_sha256\":\"";
+            resp += json_escape(triage_job.audit_receipt_sha256);
+            resp += "\",\"citations_total\":";
+            resp += std::to_string(triage_job.citations_total);
+            resp += ",\"citations_verified\":";
+            resp += std::to_string(triage_job.citations_verified);
+            resp += ",\"verified_citations\":";
+            resp += triage_job.verified_citations_array_json.empty() ? "[]" : triage_job.verified_citations_array_json;
+            resp += ",\"citation_audit\":";
+            resp += triage_job.citation_audit_json.empty() ? "{}" : triage_job.citation_audit_json;
+            resp += ",\"left_tps\":";
+            resp += detail::fmt_num(triage_job.left_tps, 2);
+            resp += ",\"right_tps\":";
+            resp += detail::fmt_num(triage_job.right_tps, 2);
+            resp += ",\"wall_ms\":";
+            resp += detail::fmt_num(live_wall_ms, 1);
+            resp += ",\"error\":\"";
+            resp += json_escape(triage_job.error);
+            resp += "\"}";
+            send_json(cfd, resp);
+        } else if (method == "POST" && path == "/api/telemetry/triage/start") {
+            std::string query;
+            detail::json_get_string(body, "query", query);
+            bool mask_pii = true;
+            {
+                std::lock_guard<std::mutex> slk(store_mu);
+                mask_pii = store.mask_pii_enabled;
+            }
+            detail::json_get_bool(body, "mask_pii", mask_pii);
+
+            int max_ev_chars = 20000;
+            if (detail::json_get_int(body, "max_evidence_chars", max_ev_chars)) {
+                max_ev_chars = std::clamp(max_ev_chars, 2000, 64000);
+            }
+            int left_mt = 1536;
+            if (detail::json_get_int(body, "left_max_tokens", left_mt)) {
+                left_mt = std::clamp(left_mt, 128, eng.max_ctx());
+            }
+            int right_mt = 2048;
+            if (detail::json_get_int(body, "right_max_tokens", right_mt)) {
+                right_mt = std::clamp(right_mt, 128, eng.max_ctx());
+            }
+            std::string trace_id, source_filter;
+            detail::json_get_string(body, "trace_id", trace_id);
+            detail::json_get_string(body, "source_filter", source_filter);
+
+            triage_job.cancel_req.store(true);
+            if (triage_worker.joinable()) triage_worker.join();
+            triage_job.cancel_req.store(false);
+
+            uint64_t jid = 0;
+            {
+                std::lock_guard<std::mutex> lk(triage_job.mu);
+                jid = ++triage_job.job_id;
+                triage_job.running = true;
+                triage_job.done = false;
+                triage_job.phase = "Indexing";
+                triage_job.active_hemisphere = "guard";
+                triage_job.left_reasoning.clear();
+                triage_job.right_answer.clear();
+                triage_job.evidence_preview.clear();
+                triage_job.evidence_sha256.clear();
+                triage_job.audit_receipt_sha256.clear();
+                triage_job.citations_total = 0;
+                triage_job.citations_verified = 0;
+                triage_job.verified_citations_array_json = "[]";
+                triage_job.citation_audit_json = "{}";
+                triage_job.left_tps = 0.0;
+                triage_job.right_tps = 0.0;
+                triage_job.wall_ms = 0.0;
+                triage_job.error.clear();
+                triage_job.t_start = std::chrono::steady_clock::now();
+            }
+
+            triage_worker = std::thread([&, query, mask_pii, max_ev_chars, left_mt, right_mt, trace_id, source_filter]() {
+                try {
+                    orochi::telemetry::TriageRequest treq{};
+                    treq.user_query = query;
+                    treq.mask_pii = mask_pii;
+                    treq.max_evidence_chars = static_cast<size_t>(max_ev_chars);
+                    treq.left_max_tokens = left_mt;
+                    treq.right_max_tokens = right_mt;
+                    treq.left_temp = opt.left_temp;
+                    treq.right_temp = opt.right_temp;
+                    treq.trace_id_focus = trace_id;
+                    treq.source_filter = source_filter;
+                    treq.cancel_req = &triage_job.cancel_req;
+                    treq.on_event = [&](const orochi::telemetry::TriageEvent& ev) {
+                        std::lock_guard<std::mutex> lk(triage_job.mu);
+                        triage_job.phase = orochi::telemetry::triage_phase_name(ev.phase);
+                        triage_job.active_hemisphere = detail::map_triage_hemisphere(ev.active_hemisphere);
+                        if (!ev.left_reasoning.empty()) triage_job.left_reasoning = ev.left_reasoning;
+                        if (!ev.right_answer.empty()) triage_job.right_answer = ev.right_answer;
+                        if (!ev.evidence_preview.empty()) triage_job.evidence_preview = ev.evidence_preview;
+                        if (!ev.evidence_sha256.empty()) triage_job.evidence_sha256 = ev.evidence_sha256;
+                        if (!ev.audit_receipt_sha256.empty()) triage_job.audit_receipt_sha256 = ev.audit_receipt_sha256;
+                        if (ev.citations_total > 0 || ev.phase == orochi::telemetry::TriagePhase::Verifying ||
+                            ev.phase == orochi::telemetry::TriagePhase::Complete) {
+                            triage_job.citations_total = ev.citations_total;
+                            triage_job.citations_verified = ev.citations_verified;
+                        }
+                        if (!ev.verified_citations_json.empty()) {
+                            triage_job.citation_audit_json = ev.verified_citations_json;
+                            triage_job.verified_citations_array_json =
+                                detail::extract_resolved_array_json(ev.verified_citations_json);
+                        }
+                        if (ev.left_tps > 0.0) triage_job.left_tps = ev.left_tps;
+                        if (ev.right_tps > 0.0) triage_job.right_tps = ev.right_tps;
+                        if (ev.wall_ms > 0.0) triage_job.wall_ms = ev.wall_ms;
+                        if (!ev.error_message.empty()) triage_job.error = ev.error_message;
+                    };
+
+                    orochi::telemetry::TriageResponse tresp;
+                    {
+                        std::lock_guard<std::mutex> elk(eng_mu);
+                        tresp = orochi::telemetry::execute_triage(store, eng, treq);
+                    }
+
+                    std::lock_guard<std::mutex> lk(triage_job.mu);
+                    triage_job.phase = orochi::telemetry::triage_phase_name(tresp.phase);
+                    triage_job.active_hemisphere.clear();
+                    if (!tresp.left_reasoning.empty()) triage_job.left_reasoning = tresp.left_reasoning;
+                    if (!tresp.right_answer.empty()) triage_job.right_answer = tresp.right_answer;
+                    if (!tresp.evidence_preview.empty()) triage_job.evidence_preview = tresp.evidence_preview;
+                    if (!tresp.evidence_sha256.empty()) triage_job.evidence_sha256 = tresp.evidence_sha256;
+                    if (!tresp.audit_receipt_sha256.empty()) triage_job.audit_receipt_sha256 = tresp.audit_receipt_sha256;
+                    triage_job.citations_total = tresp.citations_total;
+                    triage_job.citations_verified = tresp.citations_verified;
+                    if (!tresp.verified_citations_json.empty()) {
+                        triage_job.citation_audit_json = tresp.verified_citations_json;
+                        triage_job.verified_citations_array_json =
+                            detail::extract_resolved_array_json(tresp.verified_citations_json);
+                    }
+                    if (tresp.left_tps > 0.0) triage_job.left_tps = tresp.left_tps;
+                    if (tresp.right_tps > 0.0) triage_job.right_tps = tresp.right_tps;
+                    triage_job.wall_ms = (tresp.wall_ms > 0.0)
+                        ? tresp.wall_ms
+                        : std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - triage_job.t_start).count();
+                    if (!tresp.error_message.empty()) triage_job.error = tresp.error_message;
+                    triage_job.running = false;
+                    triage_job.done = true;
+                } catch (const std::exception& e) {
+                    std::lock_guard<std::mutex> lk(triage_job.mu);
+                    triage_job.error = e.what();
+                    triage_job.phase = "Error";
+                    triage_job.active_hemisphere.clear();
+                    triage_job.running = false;
+                    triage_job.done = true;
+                } catch (...) {
+                    std::lock_guard<std::mutex> lk(triage_job.mu);
+                    triage_job.error = "Unexpected internal error during dual-brain triage.";
+                    triage_job.phase = "Error";
+                    triage_job.active_hemisphere.clear();
+                    triage_job.running = false;
+                    triage_job.done = true;
+                }
+            });
+
+            send_json(cfd, "{\"ok\":true,\"job_id\":" + std::to_string(jid) + "}");
         } else if (method == "POST" && path == "/api/drift/stop") {
             job.cancel_req.store(true);
             send_json(cfd, "{\"ok\":true}");
@@ -788,7 +1431,9 @@ inline int serve_drift_http(OniDriftEngine& eng, const DriftHttpOptions& opt) {
     }
 
     job.cancel_req.store(true);
+    triage_job.cancel_req.store(true);
     if (worker.joinable()) worker.join();
+    if (triage_worker.joinable()) triage_worker.join();
     oro_close_sock(srv);
     return 0;
 }

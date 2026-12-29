@@ -52,7 +52,7 @@ int run_drift(const CliOptions& opt) {
             "Usage:\n"
             "  %s drift --left <reasoning-model> --right <coding-model> "
             "[--split 0.5] [--left-gpu N] [--right-gpu N] "
-            "[--left-vram-gb X] [--right-vram-gb Y] "
+            "[--left-vram-gb X] [--right-vram-gb Y] [--vram-reserve <GiB>] "
             "[--mode full|fast|left|right] [--rounds 3] "
             "[--ctx 16384] [--port 8080] [--prompt \"...\"|@file.txt]\n",
             opt.prog.c_str());
@@ -69,6 +69,7 @@ int run_drift(const CliOptions& opt) {
     lcfg.right_gpu = opt.right_gpu;
     lcfg.left_vram_gb = opt.left_vram_gb;
     lcfg.right_vram_gb = opt.right_vram_gb;
+    lcfg.vram_reserve_gb = opt.vram_reserve_gb;
     lcfg.use_cache = opt.use_cache;
 
     orochi::drift::OniDriftEngine eng;

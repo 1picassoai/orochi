@@ -17,6 +17,7 @@ release-*/
 
 # Local model weights & JIT caches
 models/
+datasets/
 *.gguf
 *.safetensors
 *.orokv

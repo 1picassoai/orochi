@@ -126,6 +126,12 @@ int run_dense(const CliOptions& opt) {
 
     DenseVulkanEngine eng;
     eng.enable_ngram_spec = opt.enable_spec;
+    {
+        double vram_res_gb = resolve_vram_reserve_gb(opt.vram_reserve_gb);
+        if (vram_res_gb > 0.0) {
+            eng.vram_reserve_bytes = (uint64_t)(vram_res_gb * 1073741824.0);
+        }
+    }
     if (!eng.load_model(model_dir, hf_repo, ctx, opt.threads, opt.use_cache)) return 1;
     pin_core_lm_tokens(eng, tok);
 

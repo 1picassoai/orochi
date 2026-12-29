@@ -6,6 +6,8 @@
 #include <utility>
 #include <vector>
 
+#define OROCHI_VERSION "0.3.7"
+
 namespace orochi {
 
 struct CliOptions {
@@ -58,6 +60,7 @@ struct CliOptions {
     int right_gpu = -1;
     double left_vram_gb = 0.0;
     double right_vram_gb = 0.0;
+    double vram_reserve_gb = 0.0;
     std::string drift_mode = "full";
     int drift_rounds = 3;
 };

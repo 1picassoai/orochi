@@ -43,6 +43,7 @@ struct DriftLoadConfig {
     double split_ratio = 0.5;          // Left share of usable VRAM when left_gpu == right_gpu (default 0.5 / 0.5)
     double left_vram_gb = 0.0;         // Optional explicit Left VRAM cap in GiB (0 = auto-compute safe budget)
     double right_vram_gb = 0.0;        // Optional explicit Right VRAM cap in GiB (0 = auto-compute safe budget)
+    double vram_reserve_gb = 0.0;      // Optional VRAM headroom reserve in GiB (0 = env OROCHI_VRAM_RESERVE_GB / default)
     uint64_t left_vram_cap_bytes = 0;  // Optional explicit Left VRAM cap in bytes (0 = use left_vram_gb / auto)
     uint64_t right_vram_cap_bytes = 0; // Optional explicit Right VRAM cap in bytes (0 = use right_vram_gb / auto)
     bool enable_ngram_spec = false;
@@ -143,6 +144,10 @@ public:
 
         uint64_t left_cap = 0;
         uint64_t right_cap = 0;
+        const double eff_reserve_gb = resolve_vram_reserve_gb(cfg.vram_reserve_gb);
+        const uint64_t user_reserve_bytes = (eff_reserve_gb > 0.0)
+            ? static_cast<uint64_t>(eff_reserve_gb * static_cast<double>(kGiB))
+            : 0ULL;
 
         if (shared_gpu) {
             hw_vram_gib_ = static_cast<double>(left_hw) / static_cast<double>(kGiB);
@@ -152,6 +157,12 @@ public:
             if (left_hw >= 15ULL * kGiB && left_hw <= 17ULL * kGiB) {
                 usable = std::min<uint64_t>(usable, static_cast<uint64_t>(14.5 * static_cast<double>(kGiB)));
             }
+            if (user_reserve_bytes > 0ULL) {
+                usable = apply_vram_reserve_bytes(usable, user_reserve_bytes, 1024ULL * 1048576ULL);
+                std::printf("[OROCHI VRAM] Applying --vram-reserve %.2f GiB -> usable ceiling %.2f GiB (shared ONI DRIFT GPU)\n",
+                            eff_reserve_gb, static_cast<double>(usable) / static_cast<double>(kGiB));
+                std::fflush(stdout);
+            }
             const double sr = std::max(0.25, std::min(0.75, cfg.split_ratio));
             left_cap  = (left_override > 0)  ? left_override  : static_cast<uint64_t>(static_cast<double>(usable) * sr);
             right_cap = (right_override > 0) ? right_override : static_cast<uint64_t>(static_cast<double>(usable) * (1.0 - sr));
@@ -159,8 +170,17 @@ public:
             // Multi-GPU company rig: each hemisphere gets its own GPU's full safe VRAM budget
             hw_vram_gib_ = static_cast<double>(left_hw + right_hw) / static_cast<double>(kGiB);
             const uint64_t per_gpu_reserve = static_cast<uint64_t>(0.8 * static_cast<double>(kGiB));
-            const uint64_t l_safe = (left_hw > per_gpu_reserve)  ? (left_hw - per_gpu_reserve)  : ((left_hw * 7ULL) / 8ULL);
-            const uint64_t r_safe = (right_hw > per_gpu_reserve) ? (right_hw - per_gpu_reserve) : ((right_hw * 7ULL) / 8ULL);
+            uint64_t l_safe = (left_hw > per_gpu_reserve)  ? (left_hw - per_gpu_reserve)  : ((left_hw * 7ULL) / 8ULL);
+            uint64_t r_safe = (right_hw > per_gpu_reserve) ? (right_hw - per_gpu_reserve) : ((right_hw * 7ULL) / 8ULL);
+            if (user_reserve_bytes > 0ULL) {
+                l_safe = apply_vram_reserve_bytes(l_safe, user_reserve_bytes);
+                r_safe = apply_vram_reserve_bytes(r_safe, user_reserve_bytes);
+                std::printf("[OROCHI VRAM] Applying --vram-reserve %.2f GiB -> usable ceiling L=%.2f GiB, R=%.2f GiB\n",
+                            eff_reserve_gb,
+                            static_cast<double>(l_safe) / static_cast<double>(kGiB),
+                            static_cast<double>(r_safe) / static_cast<double>(kGiB));
+                std::fflush(stdout);
+            }
             left_cap  = (left_override > 0)  ? left_override  : l_safe;
             right_cap = (right_override > 0) ? right_override : r_safe;
         }

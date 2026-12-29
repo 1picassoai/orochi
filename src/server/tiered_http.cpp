@@ -3,6 +3,7 @@
 #include "tiered_http.hpp"
 #include "http_common.hpp"
 #include "chat_format.hpp"
+#include "orochi_studio_ui.hpp"
 #include "../chat_ui.hpp"
 #include "../ouro/ouro_ui_components.hpp"
 #include "../moloch/actor_fabric.hpp"
@@ -225,7 +226,14 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
         if (req.rfind("OPTIONS ", 0) == 0) {
             std::string r = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET,POST,OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nConnection: close\r\n\r\n";
             send_all(cfd, r.data(), r.size());
-        } else if (req.rfind("GET / ", 0) == 0 || req.rfind("GET /?", 0) == 0) {
+        } else if (req.rfind("GET / ", 0) == 0 || req.rfind("GET /?", 0) == 0 || req.rfind("GET /index.html", 0) == 0) {
+            constexpr size_t html_len = sizeof(OROCHI_STUDIO_HTML) - 1;
+            std::string hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-cache\r\nContent-Length: " +
+                std::to_string(html_len) + "\r\nConnection: close\r\n\r\n";
+            if (send_all(cfd, hdr.data(), hdr.size())) {
+                send_all(cfd, OROCHI_STUDIO_HTML, html_len);
+            }
+        } else if (req.rfind("GET /legacy", 0) == 0 || req.rfind("GET /moloch", 0) == 0) {
             std::string html(OROCHI_CHAT_UI_HTML);
             if (H.ouro_ling_active) {
                 size_t p_css = html.find("</style>");
@@ -241,7 +249,7 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                     html.insert(p_js + 8, std::string("\n") + orochi::ouro_ui::OROCHI_OURO_UI_JS + "\n");
                 }
             }
-            std::string r = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " +
+            std::string r = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-cache\r\nContent-Length: " +
                 std::to_string(html.size()) + "\r\nConnection: close\r\n\r\n" + html;
             send_all(cfd, r.data(), r.size());
         } else if (req.rfind("GET /health", 0) == 0 || req.rfind("GET /v1/status", 0) == 0) {
@@ -314,16 +322,16 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
             });
             send_json(cfd, rep.to_json());
         } else if (req.rfind("GET /v1/models", 0) == 0) {
-            send_json(cfd, "{\"object\":\"list\",\"data\":[{\"id\":\"" + H.mlabel + "\",\"object\":\"model\",\"owned_by\":\"orochi\"}]}");
+            send_json(cfd, "{\"object\":\"list\",\"data\":[{\"id\":\"" + json_escape(H.mlabel) + "\",\"object\":\"model\",\"owned_by\":\"orochi\"}]}");
         } else if (req.rfind("GET /api/models", 0) == 0) {
-            send_json(cfd, "{\"active\":\"" + H.mlabel + "\",\"models\":[{\"name\":\"" + H.mlabel + "\",\"size_bytes\":" + std::to_string(H.size_bytes) + "}]}");
+            send_json(cfd, "{\"active\":\"" + json_escape(H.mlabel) + "\",\"models\":[{\"name\":\"" + json_escape(H.mlabel) + "\",\"size_bytes\":" + std::to_string(H.size_bytes) + "}]}");
         } else if (req.rfind("GET /api/brains", 0) == 0) {
             send_json(cfd, "{\"active\":\"\",\"brains\":[]}");
         } else if (req.rfind("POST /api/brain/reset", 0) == 0) {
             bg.cancel_req.store(true);
             if (worker.joinable()) worker.join();
             fabric.dispatch_turn(orochi::moloch::ActorKind::MemoryFabric, "reset_kv", "clear KV vault", [&]() {
-                H.reset_state();
+                if (H.reset_state) H.reset_state();
             });
             send_json(cfd, "{\"ok\":true}");
         } else if (req.rfind("POST /api/stop", 0) == 0) {
@@ -602,6 +610,7 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
             bg.cancel_req.store(true);
             if (worker.joinable()) worker.join();
             auto msgs = parse_messages(body);
+            auto tools = parse_openai_tools(body);
             std::string orig_user_prompt = extract_last_user_prompt(msgs);
             bool stream = top_level_json_bool(body, "stream", false);
             if (H.ouro_ling_active && H.ouro_ling_run && !stream) {
@@ -627,7 +636,12 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                 oro_close_sock(cfd);
                 continue;
             }
+            if (!tools.empty()) {
+                append_tools_to_messages(msgs, tools, false);
+            }
             std::string fprompt = H.format_msgs(msgs, parse_req_think(body));
+            const bool is_harmony = prompt_is_harmony_style(fprompt);
+            const bool start_in_reasoning = prompt_starts_in_reasoning(fprompt);
             bool verify_on = top_level_json_bool(body, "verify", false);
             H.set_temp(parse_req_temp(body, 0.2f));
             int mt = parse_max_tokens(body);
@@ -642,16 +656,26 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                     record_memory_turn();
                     if (H.dspark_active) fabric.activate(orochi::moloch::ActorKind::TinyBrain);
                 }
+                StreamChannelSplitter splitter(start_in_reasoning, is_harmony);
+                auto emit_delta = [&](const char* field_name, const std::string& chunk_txt) -> bool {
+                    if (chunk_txt.empty()) return true;
+                    std::string ev = "data: {\"id\":\"" + H.chat_id + "\",\"object\":\"chat.completion.chunk\",\"model\":\"" + H.mlabel +
+                        "\",\"choices\":[{\"index\":0,\"delta\":{\"" + std::string(field_name) + "\":\"" + json_escape(chunk_txt) +
+                        "\"},\"finish_reason\":null}]}\n\n";
+                    if (!send_all(cfd, ev.data(), ev.size())) {
+                        req_aborted = true;
+                        return false;
+                    }
+                    return true;
+                };
                 auto run_sse = [&]() {
                     H.generate_stream(fprompt, mt,
                         [&](const std::string& piece, int, double) -> bool {
                             if (verify_on) full_text += piece;
-                            std::string ev = "data: {\"id\":\"" + H.chat_id + "\",\"object\":\"chat.completion.chunk\",\"model\":\"" + H.mlabel +
-                                "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + json_escape(piece) + "\"},\"finish_reason\":null}]}\n\n";
-                            if (!send_all(cfd, ev.data(), ev.size())) {
-                                req_aborted = true;
-                                return false;
-                            }
+                            std::string out_r, out_c;
+                            splitter.push(piece, out_r, out_c);
+                            if (!out_r.empty() && !emit_delta("reasoning_content", out_r)) return false;
+                            if (!out_c.empty() && !emit_delta("content", out_c)) return false;
                             return true;
                         },
                         [&](int, int) -> bool {
@@ -671,6 +695,12 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                     }
                 } else {
                     run_sse();
+                }
+                if (!req_aborted) {
+                    std::string out_r, out_c;
+                    splitter.flush(out_r, out_c);
+                    if (!out_r.empty()) emit_delta("reasoning_content", out_r);
+                    if (!req_aborted && !out_c.empty()) emit_delta("content", out_c);
                 }
                 std::string fr = hit_eos ? "stop" : "length";
                 std::string moloch_suffix;
@@ -743,14 +773,21 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                         [&](int, int) -> bool { return check_alive(); },
                         pf_tps, dec_tps, gtok, &ptok, &hit_eos);
                 }
+                std::string reasoning_out, content_out;
+                split_reasoning_and_content(text, start_in_reasoning, is_harmony, reasoning_out, content_out);
+                std::string msg_json = "{\"role\":\"assistant\",\"content\":\"" + json_escape(content_out) + "\"";
+                if (!reasoning_out.empty()) {
+                    msg_json += ",\"reasoning_content\":\"" + json_escape(reasoning_out) + "\"";
+                }
+                msg_json += "}";
                 std::string fr = hit_eos ? "stop" : "length";
                 char tb[256];
                 std::snprintf(tb, sizeof(tb),
                     "\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":%d,\"total_tokens\":%d},\"timings\":{\"prompt_per_second\":%.2f,\"predicted_per_second\":%.2f}",
                     ptok, gtok, ptok + gtok, pf_tps, dec_tps);
                 std::string resp = "{\"id\":\"" + H.chat_id + "\",\"object\":\"chat.completion\",\"model\":\"" + H.mlabel +
-                    "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"" + json_escape(text) +
-                    "\"},\"finish_reason\":\"" + fr + "\"}]," + std::string(tb) + moloch_suffix + "}";
+                    "\",\"choices\":[{\"index\":0,\"message\":" + msg_json +
+                    ",\"finish_reason\":\"" + fr + "\"}]," + std::string(tb) + moloch_suffix + "}";
                 send_json(cfd, resp);
             }
             oro_close_sock(cfd);

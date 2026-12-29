@@ -3,6 +3,7 @@
 #include "http_common.hpp"
 #include "chat_format.hpp"
 #include "ollama_api.hpp"
+#include "orochi_studio_ui.hpp"
 #include "../decision.hpp"
 #include "../vk_dense_engine.hpp"
 
@@ -107,7 +108,8 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
     }
     if (brains_dir.empty()) brains_dir = ".";
 
-    printf("[OROCHI v0.3.6 SERVER] Live on http://%s:%d\n",
+    printf("[OROCHI v%s SERVER] Live on http://%s:%d\n",
+           OROCHI_VERSION,
            (scfg.host == "0.0.0.0") ? "127.0.0.1" : scfg.host.c_str(), scfg.port);
     printf("  Routes: OpenAI (/v1/*) · Ollama (/api/*) · Repo Brains (/api/brains,/api/brain/mount,/api/brain/reset) · Hot-Switch (/api/switch)\n");
     if (!models_dir.empty()) printf("  Models Dir: %s\n", models_dir.c_str());
@@ -121,6 +123,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
     uint64_t next_job_id = 1;
     std::vector<std::pair<std::string, std::string>> cached_msgs;
     std::vector<int> cached_tok_ids;
+    std::string cached_tools_sig;
 
     // Zero-Leak Model Hot-Switch (caller MUST hold gpu_mu and have stopped bg_worker!)
     auto hot_switch_model_locked = [&](const std::string& target, int req_ctx, std::string& err_out, double& load_sec_out) -> bool {
@@ -179,8 +182,11 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
         return true;
     };
 
-    auto build_prompt_ids = [&](const std::vector<std::pair<std::string, std::string>>& msgs, bool think) -> std::vector<int> {
+    auto build_prompt_ids = [&](const std::vector<std::pair<std::string, std::string>>& msgs, bool think,
+                                const std::vector<OpenAIToolDef>& tools = {}) -> std::vector<int> {
+        std::string cur_tools_sig = tools_cache_signature(tools);
         if (!cached_msgs.empty() && msgs.size() > cached_msgs.size() &&
+            cur_tools_sig == cached_tools_sig &&
             !cached_tok_ids.empty() && cached_tok_ids.size() == eng.kv_tok_ids.size()) {
             bool match = true;
             for (size_t i = 0; i < cached_msgs.size(); ++i) {
@@ -198,14 +204,14 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                 return out;
             }
         }
-        if (eng.has_brain()) {
+        if (eng.has_brain() && tools.empty()) {
             std::vector<int> out = eng.brain_base_tok_ids;
             std::string fup = format_brain_followup(tok, eng.model.cfg, msgs, think);
             std::vector<int> f_ids = tok.encode(fup);
             out.insert(out.end(), f_ids.begin(), f_ids.end());
             return out;
         }
-        std::string chat = format_chat_msgs(tok, eng.model.cfg, msgs, think);
+        std::string chat = format_chat_msgs(tok, eng.model.cfg, msgs, think, tools);
         return tok.encode(chat);
     };
 
@@ -473,19 +479,22 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
             std::string r = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n";
             send_all(cli, r.data(), r.size()); oro_close_sock(cli); continue;
         }
-        if (req.rfind("GET / ", 0) == 0 || req.rfind("GET /index.html", 0) == 0) {
+        if (req.rfind("GET / ", 0) == 0 || req.rfind("GET /?", 0) == 0 || req.rfind("GET /index.html", 0) == 0) {
+            reply_raw(200, "text/html; charset=utf-8", std::string(OROCHI_STUDIO_HTML, sizeof(OROCHI_STUDIO_HTML) - 1)); continue;
+        }
+        if (req.rfind("GET /legacy", 0) == 0 || req.rfind("GET /moloch", 0) == 0) {
             reply_raw(200, "text/html; charset=utf-8", OROCHI_CHAT_UI_HTML); continue;
         }
 
         // ---- Health & llama-server /props ----
-        if (req.rfind("GET /health", 0) == 0) {
+        if (req.rfind("GET /health", 0) == 0 || req.rfind("GET /v1/status", 0) == 0) {
             std::ostringstream os;
             const char* qstr = (eng.gpu_s2_active || (eng.dual_brain_active && eng.use_cold_s2))
                              ? "Mixed 4-bit / 2-bit"
                              : ((eng.dual_brain_active && eng.use_cold_s3) ? "Mixed 4-bit / 3-bit" : "4-bit S4");
             char vbuf[32]; std::snprintf(vbuf, sizeof(vbuf), "%.3f", eng.vram_used_gib);
             char mbuf[32]; std::snprintf(mbuf, sizeof(mbuf), "%.1f", eng.brain_mount_ms);
-            os << "{\"status\":\"ok\",\"ok\":true,\"version\":\"0.3.6\""
+            os << "{\"status\":\"ok\",\"ok\":true,\"version\":\"" << OROCHI_VERSION << "\""
                << ",\"model\":\"" << json_escape(active_name) << "\""
                << ",\"gpu\":\"" << json_escape(eng.gpu_name) << "\""
                << ",\"decision_model\":" << (eng.model.cfg.is_decision_model ? "true" : "false")
@@ -1296,6 +1305,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
         if (req.rfind("POST /v1/chat/completions", 0) == 0 && hdr_end != std::string::npos) {
             std::string body = body_str;
             auto msgs = parse_messages(body);
+            auto tools = parse_openai_tools(body);
             if (msgs.empty()) {
                 std::string prompt;
                 size_t cp = body.rfind("\"content\"");
@@ -1305,34 +1315,33 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                 }
                 msgs.push_back({"user", prompt});
             }
-            int max_tok = ModelConfig::get_int(body, "max_tokens", eng.max_ctx);
-            double temp = ModelConfig::get_double(body, "temperature", 0.2);
-            bool stream = ModelConfig::get_bool(body, "stream", false);
-            bool think  = ModelConfig::get_bool(body, "think", false) ||
-                          ModelConfig::get_bool(body, "thinking", false) ||
-                          ModelConfig::get_bool(body, "enable_thinking", false);
+            int max_tok = eng.max_ctx;
             {
-                std::string reff = ModelConfig::get_str(body, "reasoning_effort", "");
-                if (!reff.empty()) {
-                    for (char& ch : reff) ch = (char)std::tolower((unsigned char)ch);
-                    think = (reff != "none" && reff != "off" && reff != "0" && reff != "false");
-                } else if (!think && std::getenv("OROCHI_DEFAULT_THINK") && std::atoi(std::getenv("OROCHI_DEFAULT_THINK")) != 0) {
-                    think = true;
+                int req_mt = 0;
+                if (top_level_json_try_int(body, "max_completion_tokens", req_mt) ||
+                    top_level_json_try_int(body, "max_tokens", req_mt)) {
+                    max_tok = std::max(1, std::min(eng.max_ctx, req_mt));
                 }
             }
+            double temp = top_level_json_double(body, "temperature", 0.2);
+            bool stream = top_level_json_bool(body, "stream", false);
+            bool think  = parse_request_think_flag(body);
 
             bg.cancel_req.store(true);
             if (bg_worker.joinable()) bg_worker.join();
             std::lock_guard<std::mutex> lk(gpu_mu);
 
             eng.samp_temp = (float)temp;
-            std::vector<int> ids = build_prompt_ids(msgs, think);
+            std::vector<int> ids = build_prompt_ids(msgs, think, tools);
             if ((int)ids.size() >= eng.max_ctx - 64) {
                 ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - (eng.max_ctx - 256)));
             }
             size_t pf_start = prepare_kv_prefix_locked(ids);
             if (pf_start > 0) printf("[OROCHI PREFIX CACHE HIT] Reused %zu/%zu cached KV+DeltaNet tokens (0s re-prefill!)\n", pf_start, ids.size());
             fflush(stdout);
+
+            const bool is_harmony = is_harmony_tokenizer(tok);
+            const bool start_in_reasoning = opens_reasoning_prefix(tok, eng.model.cfg, think);
 
             if (stream) {
                 std::string sh = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
@@ -1353,35 +1362,55 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                 double pf_ms = std::chrono::duration<double, std::milli>(t0 - t_pf0).count();
                 int n_gen = 0;
                 std::string final_gen;
-                bool alive = run_decode_loop_locked(nxt, (int)ids.size(), max_tok, [&](int tid) -> bool {
-                    std::string piece = tok.decode_token(tid);
-                    final_gen += piece;
-                    n_gen++;
+                std::string model_esc = json_escape(active_name);
+                StreamChannelSplitter splitter(start_in_reasoning, is_harmony);
+                auto emit_delta = [&](const char* field_name, const std::string& chunk_txt) -> bool {
+                    if (chunk_txt.empty()) return true;
                     double dt = std::max(1e-4, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
                     char tail[256];
                     std::snprintf(tail, sizeof(tail),
                                   "\"},\"finish_reason\":null}],\"orochi_tps\":%.2f,\"orochi_tok\":%d,\"orochi_vram_gib\":%.3f,\"orochi_cached_tokens\":%zu,\"orochi_prompt_tokens\":%zu,\"orochi_prefill_ms\":%.1f}\n\n",
                                   (double)n_gen / dt, n_gen, eng.vram_used_gib, pf_start, ids.size(), pf_ms);
-                    std::string ev = "data: {\"id\":\"chatcmpl-orochi\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
-                                   + json_escape(piece) + tail;
+                    std::string ev = "data: {\"id\":\"chatcmpl-orochi\",\"object\":\"chat.completion.chunk\",\"model\":\""
+                                   + model_esc + "\",\"choices\":[{\"index\":0,\"delta\":{\""
+                                   + field_name + "\":\"" + json_escape(chunk_txt) + tail;
                     return send_all(cli, ev.data(), ev.size());
-                });
+                };
+                bool alive = run_decode_loop_locked(nxt, (int)ids.size(), max_tok, [&](int tid) -> bool {
+                    std::string piece = tok.decode_token(tid);
+                    final_gen += piece;
+                    n_gen++;
+                    std::string out_r, out_c;
+                    splitter.push(piece, out_r, out_c);
+                    if (!out_r.empty() && !emit_delta("reasoning_content", out_r)) return false;
+                    if (!out_c.empty() && !emit_delta("content", out_c)) return false;
+                    return true;
+                }, nullptr, start_in_reasoning);
+                if (alive) {
+                    std::string out_r, out_c;
+                    splitter.flush(out_r, out_c);
+                    if (!out_r.empty()) alive = emit_delta("reasoning_content", out_r);
+                    if (alive && !out_c.empty()) alive = emit_delta("content", out_c);
+                }
                 if (alive) {
                     double dt = std::max(1e-4, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
-                    char fin[384];
-                    std::snprintf(fin, sizeof(fin),
-                                  "data: {\"id\":\"chatcmpl-orochi\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":%zu,\"completion_tokens\":%d},\"orochi_cached_tokens\":%zu,\"orochi_prefill_ms\":%.1f,\"orochi_tps\":%.2f,\"orochi_vram_gib\":%.3f}\n\ndata: [DONE]\n\n",
+                    char fin_tail[384];
+                    std::snprintf(fin_tail, sizeof(fin_tail),
+                                  "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":%zu,\"completion_tokens\":%d},\"orochi_cached_tokens\":%zu,\"orochi_prefill_ms\":%.1f,\"orochi_tps\":%.2f,\"orochi_vram_gib\":%.3f}\n\ndata: [DONE]\n\n",
                                   ids.size(), n_gen, pf_start, pf_ms, (double)n_gen / dt, eng.vram_used_gib);
-                    send_all(cli, fin, std::strlen(fin));
+                    std::string fin = "data: {\"id\":\"chatcmpl-orochi\",\"object\":\"chat.completion.chunk\",\"model\":\"" + model_esc + fin_tail;
+                    send_all(cli, fin.data(), fin.size());
                 }
                 oro_close_sock(cli);
                 if (alive && !final_gen.empty()) {
                     cached_msgs = msgs;
                     cached_msgs.push_back({"assistant", final_gen});
                     cached_tok_ids = eng.kv_tok_ids;
+                    cached_tools_sig = tools_cache_signature(tools);
                 } else {
                     cached_msgs.clear();
                     cached_tok_ids.clear();
+                    cached_tools_sig.clear();
                 }
                 eng.promote_hot_experts(2);
                 continue;
@@ -1403,32 +1432,15 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
             run_decode_loop_locked(nxt, (int)ids.size(), max_tok, [&](int tid) -> bool {
                 gen.push_back(tid);
                 return true;
-            });
+            }, nullptr, start_in_reasoning);
             double dt = std::max(1e-6, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
             double pf_ms = std::chrono::duration<double, std::milli>(t0 - t_pf0).count();
             std::string text = tok.decode(gen);
-            // Split reasoning channel into OpenAI-compatible reasoning_content + clean content when thinking was active
+            // Split reasoning channel into OpenAI-compatible reasoning_content + clean content
+            // using the exact same StreamChannelSplitter used by SSE streaming.
             std::string reasoning_out;
-            std::string content_out = text;
-            if (think) {
-                static const char* kSplitMarkers[] = {
-                    "<|eom|><|start|>assistant to=user<|message|>",
-                    "<|eot|><|start|>assistant to=user<|message|>",
-                    "</think>",
-                    "<channel|>"
-                };
-                for (const char* mk : kSplitMarkers) {
-                    size_t mp = text.find(mk);
-                    if (mp != std::string::npos) {
-                        reasoning_out = text.substr(0, mp);
-                        content_out   = text.substr(mp + std::strlen(mk));
-                        while (!content_out.empty() && (content_out.front() == '\n' || content_out.front() == '\r')) {
-                            content_out.erase(content_out.begin());
-                        }
-                        break;
-                    }
-                }
-            }
+            std::string content_out;
+            split_reasoning_and_content(text, start_in_reasoning, is_harmony, reasoning_out, content_out);
             char meta[384];
             std::snprintf(meta, sizeof(meta), ",\"usage\":{\"prompt_tokens\":%zu,\"completion_tokens\":%zu},\"orochi_cached_tokens\":%zu,\"orochi_prefill_ms\":%.1f,\"orochi_tps\":%.2f,\"orochi_vram_gib\":%.3f}",
                           ids.size(), gen.size(), pf_start, pf_ms, (double)gen.size() / dt, eng.vram_used_gib);
@@ -1445,9 +1457,11 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                 cached_msgs = msgs;
                 cached_msgs.push_back({"assistant", text});
                 cached_tok_ids = eng.kv_tok_ids;
+                cached_tools_sig = tools_cache_signature(tools);
             } else {
                 cached_msgs.clear();
                 cached_tok_ids.clear();
+                cached_tools_sig.clear();
             }
             eng.promote_hot_experts(2);
             continue;

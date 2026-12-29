@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111214">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111214'/%3E%3Ccircle cx='16' cy='16' r='6' fill='none' stroke='%239AA7F7' stroke-width='2.4'/%3E%3C/svg%3E">
+  <title>OROCHI Studio</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <div class="drawer-backdrop" id="drawer-backdrop" aria-hidden="true"></div>
+
+    <!-- Primary Workspace Navigation Sidebar (Desktop Rail / Mobile Slide-Over) -->
+    <aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
+      <div class="sidebar-head">
+        <div class="brand-row">
+          <div class="brand-lockup">
+            <span class="brand-wordmark">OROCHI</span>
+            <span class="brand-version" id="sidebar-version">v0.3.7</span>
+          </div>
+          <button class="icon-btn mobile-only" id="btn-close-drawer" type="button" aria-label="Close navigation">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+
+        <button class="new-chat-btn" id="btn-new-chat" type="button">
+          <span class="new-chat-left">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            <span>New chat</span>
+          </span>
+          <kbd class="kbd-hint">&#8984;K</kbd>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Views">
+        <button class="nav-item" data-view="telemetry" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/></svg>
+          <span>Telemetry</span>
+          <span class="nav-meta" id="nav-tel-badge"></span>
+        </button>
+        <button class="nav-item is-active" data-view="chat" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Chat</span>
+        </button>
+        <button class="nav-item" data-view="vault" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+          <span>1M Vault</span>
+          <span class="nav-meta" id="nav-vault-pct"></span>
+        </button>
+        <button class="nav-item" data-view="models" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
+          <span>Models</span>
+        </button>
+        <button class="nav-item" data-view="engine" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <span>Engine</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-history-wrap">
+        <div class="section-micro-label">Recents</div>
+        <div class="history-list" id="history-list" role="list"></div>
+      </div>
+
+      <div class="sidebar-footer" id="sidebar-footer">
+        <div class="status-line-primary">
+          <span class="live-dot" id="live-dot" aria-hidden="true"></span>
+          <span class="status-model-short" id="footer-model-name">Connecting…</span>
+        </div>
+        <div class="status-line-secondary" id="footer-hw-line">Local silicon</div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area" id="main-area">
+      <!-- Single Ultra-Clean 48px Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-only" id="btn-open-drawer" type="button" aria-label="Open navigation">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="16" x2="16" y2="16"/></svg>
+          </button>
+          <span class="topbar-title" id="topbar-title">OROCHI</span>
+
+          <!-- Desktop Whisper-Quiet Underline Tabs for Telemetry -->
+          <nav class="header-tabs" id="header-tel-tabs" role="tablist" aria-label="Telemetry workspace mode" hidden>
+            <button class="header-tab is-active" id="tab-tel-triage" data-tel-tab="triage" role="tab" aria-selected="true" type="button">Incident Triage</button>
+            <button class="header-tab" id="tab-tel-explorer" data-tel-tab="explorer" role="tab" aria-selected="false" type="button">Live Explorer</button>
+          </nav>
+
+          <!-- Context Pill (Chat/Vault/Models/Engine only) -->
+          <button class="quiet-pill mono" id="topbar-ctx-pill" type="button" title="Inspect 1M Context Vault">
+            <span id="topbar-ctx-text">0 / 1.0M</span>
+          </button>
+        </div>
+
+        <!-- Chat Actions -->
+        <div class="topbar-right" id="topbar-chat-actions">
+          <button class="topbar-btn" id="btn-quick-save" type="button" title="Save .orokv KV snapshot">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            <span class="btn-label">Save</span>
+          </button>
+          <button class="topbar-btn" id="btn-clear-chat" type="button" title="Clear conversation and reset KV state">
+            <span class="btn-label">Clear</span>
+          </button>
+        </div>
+
+        <!-- Telemetry Actions: ONE Quiet Pill + Subtle Overflow Menu -->
+        <div class="topbar-right" id="topbar-telemetry-actions" hidden>
+          <button class="quiet-pill sources-pill" id="btn-open-connectors" type="button" aria-label="Open telemetry sources and connectors">
+            <span class="pill-dot" id="sources-pill-dot" aria-hidden="true"></span>
+            <span id="sources-pill-label">Sources</span>
+          </button>
+
+          <div class="overflow-wrap" id="tel-overflow-wrap">
+            <button class="icon-btn" id="btn-tel-overflow" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More telemetry options">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+            </button>
+
+            <div class="popover-menu" id="tel-overflow-menu" role="menu" hidden>
+              <div class="popover-meta-block">
+                <div class="popover-meta-line" id="popover-corpus-summary">Ready for telemetry</div>
+                <div class="popover-airgap">
+                  <span class="live-dot" aria-hidden="true"></span>
+                  <span>Air-Gapped &middot; 0 B Egress</span>
+                </div>
+              </div>
+
+              <div class="popover-divider"></div>
+
+              <button class="popover-item" id="menu-switch-triage" type="button" role="menuitem">
+                <span>Incident Triage</span>
+                <span class="popover-check" id="check-menu-triage">&#10003;</span>
+              </button>
+              <button class="popover-item" id="menu-switch-explorer" type="button" role="menuitem">
+                <span>Live Explorer</span>
+                <span class="popover-check" id="check-menu-explorer" hidden>&#10003;</span>
+              </button>
+
+              <div class="popover-divider"></div>
+
+              <button class="popover-item" id="btn-tel-pii" type="button" role="menuitemcheckbox" aria-checked="true">
+                <span>PII Masking</span>
+                <span class="ios-switch is-on" id="tel-pii-switch" aria-hidden="true"></span>
+              </button>
+              <button class="popover-item" id="btn-tel-refresh" type="button" role="menuitem">
+                <span>Refresh Sources</span>
+              </button>
+              <button class="popover-item is-danger" id="btn-tel-clear" type="button" role="menuitem">
+                <span>Clear Telemetry</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- VIEW 0: Air-Gapped Telemetry & Dual-Brain Triage -->
+      <section class="view view-telemetry" id="view-telemetry" aria-label="Telemetry & Incident Triage" hidden>
+        <div class="tel-inactive-banner" id="tel-inactive-banner" hidden>
+          <span class="tel-inactive-text">Telemetry OTLP endpoints are inactive on this server. Start with <code>orochi drift --telemetry</code> for live ingestion.</span>
+        </div>
+
+        <div class="tel-body" id="tel-body">
+          <div class="tel-rail-backdrop" id="tel-rail-backdrop" aria-hidden="true"></div>
+
+          <!-- Calm Borderless Sources Sidebar (Desktop) / Bottom Sheet (Mobile) -->
+          <aside class="tel-rail" id="tel-rail" aria-label="Sources and connectors">
+            <div class="sheet-handle-wrap" aria-hidden="true"><span class="sheet-handle"></span></div>
+            <div class="tel-rail-head">
+              <div class="tel-rail-title-wrap">
+                <span class="tel-rail-title">Sources</span>
+                <span class="tel-rail-sub" id="tel-rail-metrics">No telemetry ingested yet</span>
+              </div>
+              <button class="icon-btn tel-rail-close" id="btn-close-connectors" type="button" aria-label="Close sources">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              </button>
+            </div>
+
+            <div class="tel-rail-scroll">
+              <div class="tel-connectors-list" id="tel-connectors-list"></div>
+
+              <div class="tel-sources-section">
+                <div class="tel-sources-head">
+                  <span class="section-micro-label inline-label">Indexed</span>
+                  <span class="tel-sources-meta" id="tel-sources-count">0</span>
+                </div>
+                <div class="tel-sources-list" id="tel-sources-list">
+                  <div class="tel-sources-empty">No files or streams yet</div>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Main Open Editorial Canvas + Live Explorer -->
+          <div class="tel-main">
+            <!-- TAB 1: Incident Triage (Open Editorial Canvas) -->
+            <div class="tel-tab-panel is-active" id="tel-panel-triage" role="tabpanel" aria-labelledby="tab-tel-triage">
+              <div class="tel-triage-scroll" id="tel-triage-scroll">
+                <div class="editorial-column">
+                  <!-- Calm Fresh Welcome State (disappears once a run starts) -->
+                  <div class="triage-welcome" id="tel-triage-empty">
+                    <h1 class="welcome-heading">What happened in production?</h1>
+                    <p class="welcome-sub" id="tel-welcome-sub">Connect a telemetry source or ask an incident question.</p>
+                    <div class="detected-section-label" id="tel-detected-label" hidden>Active issues in your logs</div>
+                    <div class="welcome-prompts" id="tel-starter-grid"></div>
+                    <button class="browse-explorer-link" id="btn-browse-explorer" type="button" hidden>
+                      <span id="browse-explorer-text">Browse traces &amp; clusters</span>
+                      <span class="prompt-arrow" aria-hidden="true">&rarr;</span>
+                    </button>
+                  </div>
+
+                  <!-- Active / Completed Triage Conversation -->
+                  <article class="triage-article" id="tel-triage-run" hidden>
+                    <!-- Optional User Question -->
+                    <div class="triage-question-row" id="tel-run-query-wrap" hidden>
+                      <div class="msg-user-bubble" id="tel-run-query"></div>
+                    </div>
+
+                    <!-- Error Notice (only if failed) -->
+                    <div class="triage-error" id="tel-run-error" hidden></div>
+
+                    <!-- SINGLE Whisper-Quiet Claude-Style Reasoning & Citation Disclosure -->
+                    <details class="reasoning-disclosure" id="tel-reasoning-disclosure">
+                      <summary class="reasoning-summary" id="tel-reasoning-summary">
+                        <span class="reasoning-dot" id="tel-reasoning-dot" hidden aria-hidden="true"></span>
+                        <span class="reasoning-summary-text" id="tel-reasoning-summary-text">Reasoning…</span>
+                        <span class="reasoning-summary-meta" id="tel-reasoning-summary-meta"></span>
+                        <svg class="reasoning-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+                      </summary>
+
+                      <div class="reasoning-drawer">
+                        <div class="reasoning-stats-line" id="tel-reasoning-stats"></div>
+                        <div class="reasoning-prose" id="tel-left-body"></div>
+                        <div class="reasoning-receipt-row" id="tel-receipt-row" hidden>
+                          <span class="receipt-label">Audit receipt</span>
+                          <code class="receipt-hash" id="tel-receipt-hash">&mdash;</code>
+                          <button class="inline-ghost-btn" id="btn-copy-receipt" type="button">Copy</button>
+                        </div>
+                      </div>
+                    </details>
+
+                    <!-- Borderless Editorial Prose Answer -->
+                    <div class="msg-prose triage-prose" id="tel-right-body"></div>
+
+                    <!-- Quiet Footer Actions (Claude-style tucked bottom-left) -->
+                    <div class="answer-actions" id="tel-answer-actions" hidden>
+                      <button class="action-ghost-btn" id="btn-copy-rca" type="button" title="Copy answer">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        <span>Copy</span>
+                      </button>
+                      <button class="action-ghost-btn" id="btn-triage-new" type="button" title="Ask a new question">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                        <span>New</span>
+                      </button>
+                      <span class="answer-whisper" id="tel-answer-whisper"></span>
+                    </div>
+
+                    <!-- Contextual 1-Tap Follow-Ups (Perplexity/Claude Style) -->
+                    <div class="triage-followups" id="tel-followups" hidden>
+                      <div class="followups-label">Follow up</div>
+                      <div class="followups-list" id="tel-followups-list"></div>
+                    </div>
+                  </article>
+                </div>
+              </div>
+
+              <!-- Slim 46px Floating Pill Composer -->
+              <div class="pill-composer-dock">
+                <div class="pill-composer">
+                  <textarea
+                    id="tel-composer-input"
+                    class="pill-textarea"
+                    rows="1"
+                    placeholder="Ask about logs, traces, or root cause…"
+                    aria-label="Incident triage question"
+                    autocomplete="off"
+                    spellcheck="true"
+                  ></textarea>
+                  <button class="pill-send-btn" id="btn-tel-send" type="button" aria-label="Start triage" disabled>
+                    <svg class="icon-send" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                    <svg class="icon-stop" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 2: Live Explorer (Airy & Borderless) -->
+            <div class="tel-tab-panel" id="tel-panel-explorer" role="tabpanel" aria-labelledby="tab-tel-explorer" hidden>
+              <div class="explorer-subbar">
+                <div class="explorer-subtabs" role="tablist" aria-label="Explorer sections">
+                  <button class="exp-tab is-active" data-exp-tab="clusters" role="tab" aria-selected="true" type="button">
+                    <span>Clusters</span>
+                    <span class="exp-tab-count" id="exp-cnt-clusters">0</span>
+                  </button>
+                  <button class="exp-tab" data-exp-tab="traces" role="tab" aria-selected="false" type="button">
+                    <span>Traces</span>
+                    <span class="exp-tab-count" id="exp-cnt-traces">0</span>
+                  </button>
+                  <button class="exp-tab" data-exp-tab="metrics" role="tab" aria-selected="false" type="button">
+                    <span>Metrics</span>
+                    <span class="exp-tab-count" id="exp-cnt-metrics">0</span>
+                  </button>
+                  <button class="exp-tab" data-exp-tab="alerts" role="tab" aria-selected="false" type="button">
+                    <span>Alerts</span>
+                    <span class="exp-tab-count" id="exp-cnt-alerts">0</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Sub-panel: Error Clusters -->
+              <div class="tel-exp-panel is-active" id="tel-exp-clusters">
+                <div class="exp-filter-bar">
+                  <div class="exp-sev-filters" id="tel-sev-filters">
+                    <button class="sev-chip is-active" data-sev="" type="button">All</button>
+                    <button class="sev-chip" data-sev="FATAL" type="button">Fatal</button>
+                    <button class="sev-chip" data-sev="ERROR" type="button">Error</button>
+                    <button class="sev-chip" data-sev="WARN" type="button">Warn</button>
+                  </div>
+                  <input type="search" id="tel-cluster-search" class="exp-search-input" placeholder="Filter services or messages…" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="tel-exp-scroll" id="tel-clusters-list"></div>
+              </div>
+
+              <!-- Sub-panel: Failing Traces + Visual Span Waterfall -->
+              <div class="tel-exp-panel" id="tel-exp-traces" hidden>
+                <div class="tel-trace-split">
+                  <div class="tel-trace-list-pane" id="tel-traces-list"></div>
+                  <div class="tel-trace-detail-pane" id="tel-trace-waterfall">
+                    <div class="tel-empty-inline">Select a trace to inspect its span waterfall.</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Sub-panel: Metrics -->
+              <div class="tel-exp-panel" id="tel-exp-metrics" hidden>
+                <div class="tel-exp-scroll">
+                  <div class="exp-table-wrap">
+                    <table class="clean-table">
+                      <thead>
+                        <tr>
+                          <th>Metric</th>
+                          <th>Service</th>
+                          <th class="num">Last</th>
+                          <th class="num">Mean</th>
+                          <th class="num">Range</th>
+                          <th>State</th>
+                        </tr>
+                      </thead>
+                      <tbody id="tel-metrics-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Sub-panel: Alerts -->
+              <div class="tel-exp-panel" id="tel-exp-alerts" hidden>
+                <div class="tel-exp-scroll" id="tel-alerts-list"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 1: Chat & Coding Workbench -->
+      <section class="view view-chat is-active" id="view-chat" aria-label="Chat workbench">
+        <div class="chat-scroll" id="chat-scroll">
+          <div class="editorial-column">
+            <!-- Calm Welcome State -->
+            <div class="triage-welcome" id="empty-state">
+              <h1 class="welcome-heading">Local inference, without compromise.</h1>
+              <p class="welcome-sub" id="empty-subtitle">Connecting to local engine…</p>
+
+              <div class="welcome-prompts">
+                <button class="welcome-prompt-row starter-btn" type="button" data-prompt="Write a lock-free token bucket rate limiter in Rust using AtomicU64 with burst control and unit tests.">
+                  <span>Write a lock-free Rust rate limiter with burst control</span>
+                  <span class="prompt-arrow" aria-hidden="true">&rarr;</span>
+                </button>
+                <button class="welcome-prompt-row starter-btn" type="button" data-prompt="Audit a C++17 SPSC lock-free ring buffer for memory ordering bugs, false sharing, and ABA hazards, then provide the fixed implementation.">
+                  <span>Audit a C++17 lock-free ring buffer for memory ordering bugs</span>
+                  <span class="prompt-arrow" aria-hidden="true">&rarr;</span>
+                </button>
+                <button class="welcome-prompt-row starter-btn" type="button" data-prompt="Explain how Vulkan 1.2 Wave32 subgroup Split-K FlashAttention-2 scales to 1M context with Split 4.5-bit Group-64 S4 KV compression.">
+                  <span>Explain Vulkan 1.2 Split-K attention at 1M context</span>
+                  <span class="prompt-arrow" aria-hidden="true">&rarr;</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Active Messages Thread -->
+            <div class="message-thread" id="message-thread" hidden></div>
+          </div>
+        </div>
+
+        <!-- Slim 46px Floating Pill Composer -->
+        <div class="pill-composer-dock">
+          <div class="pill-composer" id="composer-box">
+            <div class="pill-left-toggles">
+              <button class="pill-mode-btn" id="toggle-think" type="button" aria-pressed="false" title="Toggle step-by-step reasoning">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z"/><path d="M9 21h6"/></svg>
+              </button>
+              <button class="pill-mode-btn" id="toggle-verify" type="button" aria-pressed="false" title="Verify generated code in compiler sandbox">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+              </button>
+            </div>
+            <textarea
+              id="composer-input"
+              class="pill-textarea"
+              rows="1"
+              placeholder="Ask OROCHI anything…"
+              aria-label="Message prompt"
+              autocomplete="off"
+              spellcheck="true"
+            ></textarea>
+            <button class="pill-send-btn" id="btn-send" type="button" aria-label="Send message" disabled>
+              <svg class="icon-send" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+              <svg class="icon-stop" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: 1M Context & .orokv Session Vault -->
+      <section class="view view-page" id="view-vault" aria-label="1M Context Vault" hidden>
+        <div class="page-container">
+          <div class="page-header">
+            <h1 class="page-title">1M Context Vault</h1>
+            <p class="page-desc">Persist and cold-restore live KV cache snapshots to local NVMe as atomic <code>.orokv</code> archives.</p>
+          </div>
+
+          <div class="vault-meter-block">
+            <div class="vault-meter-head">
+              <div class="vault-tokens-readout">
+                <span class="vault-tokens-now" id="vault-cached-num">0</span>
+                <span class="vault-tokens-max" id="vault-max-num">/ 1,048,576 tokens</span>
+              </div>
+              <span class="vault-pct-label" id="vault-pct-label">0.0%</span>
+            </div>
+
+            <div class="meter-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="vault-meter-track">
+              <div class="meter-fill" id="vault-meter-fill" style="width: 0%"></div>
+              <div class="meter-saved-marker" id="vault-saved-marker" hidden></div>
+            </div>
+
+            <div class="vault-meta-strip">
+              <div class="vault-meta-item">
+                <span class="meta-k">KV Format</span>
+                <span class="meta-v" id="vault-kv-format">Split 4.5-bit S4 KV</span>
+              </div>
+              <div class="vault-meta-item">
+                <span class="meta-k">Allocation</span>
+                <span class="meta-v" id="vault-kv-gib">0.00 GiB</span>
+              </div>
+              <div class="vault-meta-item">
+                <span class="meta-k">Persisted</span>
+                <span class="meta-v" id="vault-saved-tok">0 tokens</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="page-section">
+            <label class="field-label" for="vault-path-input">Snapshot Path</label>
+            <input
+              type="text"
+              id="vault-path-input"
+              class="mono-input"
+              placeholder="./session.orokv"
+              autocomplete="off"
+              spellcheck="false"
+            >
+            <div class="button-row">
+              <div class="button-group">
+                <button class="btn-primary" id="btn-vault-save" type="button">Save Snapshot</button>
+                <button class="btn-secondary" id="btn-vault-load" type="button">Cold Restore</button>
+              </div>
+              <button class="btn-ghost-danger" id="btn-vault-reset" type="button">Reset Session</button>
+            </div>
+
+            <div class="receipt-bar" id="vault-receipt" hidden>
+              <span class="receipt-dot" id="vault-receipt-dot"></span>
+              <span class="receipt-text" id="vault-receipt-text"></span>
+            </div>
+          </div>
+
+          <div class="page-section">
+            <div class="section-micro-label inline-label">Properties</div>
+            <div class="kv-list">
+              <div class="kv-row">
+                <span class="kv-key">Quantization</span>
+                <span class="kv-val" id="vault-spec-quant">Split 4.5-bit Group-64 S4 KV</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Prefix Reuse</span>
+                <span class="kv-val">Zero-recompute delta prefill on restored sessions</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Verified Restore</span>
+                <span class="kv-val">0.18s (65K / 568 MB) &middot; 1.11s (998K / 6.91 GiB)</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Write Safety</span>
+                <span class="kv-val">Atomic temporary write + rename</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: Models & Hardware Presets -->
+      <section class="view view-page" id="view-models" aria-label="Models and hardware presets" hidden>
+        <div class="page-container page-wide">
+          <div class="page-header">
+            <h1 class="page-title">Models</h1>
+            <p class="page-desc">Active local model and verified consumer hardware presets across Vulkan 1.2 and Apple Metal 4.0.</p>
+          </div>
+
+          <div class="active-model-strip">
+            <div class="active-model-left">
+              <div class="active-model-status">
+                <span class="live-dot" id="models-live-dot"></span>
+                <span class="section-micro-label inline-label">Loaded on engine</span>
+              </div>
+              <div class="active-model-name" id="models-active-name">Detecting active model…</div>
+              <div class="active-model-sub" id="models-active-sub">Waiting for engine status</div>
+            </div>
+            <div class="active-model-list" id="models-discovered-wrap" hidden>
+              <span class="meta-k">API Models</span>
+              <span class="meta-v mono" id="models-discovered-list"></span>
+            </div>
+          </div>
+
+          <div class="models-tier-list" id="models-tier-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: Engine & Agent Integration -->
+      <section class="view view-page" id="view-engine" aria-label="Engine telemetry and agent integration" hidden>
+        <div class="page-container">
+          <div class="page-header">
+            <h1 class="page-title">Engine</h1>
+            <p class="page-desc">Live local hardware telemetry and zero-config endpoints for coding agents and IDEs.</p>
+          </div>
+
+          <div class="page-section">
+            <div class="section-micro-label inline-label">Live Telemetry</div>
+            <div class="kv-list" id="engine-spec-list">
+              <div class="kv-row"><span class="kv-key">Model</span><span class="kv-val mono" id="eng-model">&mdash;</span></div>
+              <div class="kv-row"><span class="kv-key">Engine Version</span><span class="kv-val mono" id="eng-version">v0.3.7</span></div>
+              <div class="kv-row"><span class="kv-key">CUDA Dependency</span><span class="kv-val" id="eng-cuda">0% CUDA</span></div>
+              <div class="kv-row"><span class="kv-key">Compute Backend</span><span class="kv-val" id="eng-backend">Pure Vulkan 1.2</span></div>
+              <div class="kv-row"><span class="kv-key">Active VRAM</span><span class="kv-val mono" id="eng-vram">&mdash;</span></div>
+              <div class="kv-row"><span class="kv-key">KV Cache Mode</span><span class="kv-val mono" id="eng-kv">&mdash;</span></div>
+              <div class="kv-row"><span class="kv-key">Max Context</span><span class="kv-val mono" id="eng-ctx">&mdash;</span></div>
+              <div class="kv-row"><span class="kv-key">Prefill Batch</span><span class="kv-val mono" id="eng-prefill">&mdash;</span></div>
+              <div class="kv-row"><span class="kv-key">Hot Expert Slots</span><span class="kv-val mono" id="eng-experts">&mdash;</span></div>
+              <div class="kv-row">
+                <span class="kv-key">OpenAI Base URL</span>
+                <span class="kv-val kv-val-action">
+                  <code class="inline-url" id="eng-base-url">http://localhost:8080/v1</code>
+                  <button class="inline-ghost-btn" id="btn-copy-baseurl" type="button">Copy</button>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="page-section">
+            <div class="section-micro-label inline-label">Connect Coding Agents</div>
+            <div class="snippet-stack" id="integration-snippets"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Connector Configuration Slide-Over Sheet -->
+  <div class="overlay-backdrop" id="connector-backdrop" hidden></div>
+  <aside class="slide-drawer" id="connector-modal" role="dialog" aria-modal="true" aria-labelledby="connector-modal-title" hidden>
+    <div class="slide-drawer-head">
+      <div class="slide-drawer-title-wrap">
+        <span class="slide-drawer-kicker" id="connector-modal-kicker">Connector</span>
+        <h2 class="slide-drawer-title" id="connector-modal-title">Configure Source</h2>
+      </div>
+      <button class="icon-btn" id="btn-close-connector-modal" type="button" aria-label="Close connector drawer">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="slide-drawer-body" id="connector-modal-body"></div>
+  </aside>
+
+  <!-- Verbatim Evidence Slide-Over Sheet (Clickable [source:line] / [trace:id]) -->
+  <div class="overlay-backdrop" id="evidence-backdrop" hidden></div>
+  <aside class="slide-drawer slide-drawer-wide" id="evidence-drawer" role="dialog" aria-modal="true" aria-labelledby="evidence-drawer-title" hidden>
+    <div class="slide-drawer-head">
+      <div class="slide-drawer-title-wrap">
+        <span class="slide-drawer-kicker" id="evidence-drawer-kicker">Verbatim Evidence</span>
+        <h2 class="slide-drawer-title mono" id="evidence-drawer-title">source:line</h2>
+      </div>
+      <div class="slide-drawer-actions">
+        <button class="inline-ghost-btn" id="btn-copy-evidence" type="button">Copy</button>
+        <button class="icon-btn" id="btn-close-evidence" type="button" aria-label="Close evidence drawer">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="slide-drawer-body" id="evidence-drawer-body"></div>
+  </aside>
+
+  <!-- Quiet Floating Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

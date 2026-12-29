@@ -1,7 +1,7 @@
 #pragma once
 // gguf_jit.hpp — Zero-dependency Pure C++17 Native Quantized GGUF v2/v3 JIT Loader
 // Probes any existing local .gguf (Q4_K_M, Q5_K_M, Q6_K, Q8_0, Q4_0, Q4_1, Q5_0, Q5_1,
-// Q2_K, Q3_K, IQ4_NL, IQ4_XS, F16, BF16, F32 — single or multi-part) directly off disk,
+// Q2_K, Q3_K, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, F16, BF16, F32 — single or multi-part) directly off disk,
 // extracts ModelConfig + embedded BPE tokenizer, and JIT-repacks weights into OROCHI's
 // hardware-aware Dual-Brain GPU+RAM 4-bit S4 Vulkan layout with instant .cache reuse.
 #include "bpe_tokenizer.hpp"
@@ -45,9 +45,35 @@ enum GgmlType : uint32_t {
     GGML_IQ3_XXS = 18,
     GGML_IQ4_NL  = 20,
     GGML_IQ3_S   = 21,
+    GGML_IQ2_S   = 22,
     GGML_IQ4_XS  = 23,
     GGML_BF16    = 30,
 };
+
+static inline const char* ggml_type_name(uint32_t t) {
+    switch (t) {
+        case GGML_F32:     return "F32";
+        case GGML_F16:     return "F16";
+        case GGML_BF16:    return "BF16";
+        case GGML_Q4_0:    return "Q4_0";
+        case GGML_Q4_1:    return "Q4_1";
+        case GGML_Q5_0:    return "Q5_0";
+        case GGML_Q5_1:    return "Q5_1";
+        case GGML_Q8_0:    return "Q8_0";
+        case GGML_Q8_1:    return "Q8_1";
+        case GGML_Q2_K:    return "Q2_K";
+        case GGML_Q3_K:    return "Q3_K";
+        case GGML_Q4_K:    return "Q4_K";
+        case GGML_Q5_K:    return "Q5_K";
+        case GGML_Q6_K:    return "Q6_K";
+        case GGML_IQ3_XXS: return "IQ3_XXS";
+        case GGML_IQ4_NL:  return "IQ4_NL";
+        case GGML_IQ3_S:   return "IQ3_S";
+        case GGML_IQ2_S:   return "IQ2_S";
+        case GGML_IQ4_XS:  return "IQ4_XS";
+        default:           return "UNKNOWN";
+    }
+}
 
 static inline int ggml_block_size(uint32_t t) {
     switch (t) {
@@ -56,7 +82,7 @@ static inline int ggml_block_size(uint32_t t) {
         case GGML_Q8_0: case GGML_Q8_1: case GGML_IQ4_NL: return 32;
         case GGML_Q2_K: case GGML_Q3_K: case GGML_Q4_K:
         case GGML_Q5_K: case GGML_Q6_K: case GGML_IQ3_XXS:
-        case GGML_IQ3_S: case GGML_IQ4_XS: return 256;
+        case GGML_IQ3_S: case GGML_IQ2_S: case GGML_IQ4_XS: return 256;
         default: return 0;
     }
 }
@@ -80,9 +106,14 @@ static inline size_t ggml_type_bytes(uint32_t t) {
         case GGML_IQ3_XXS: return 98;
         case GGML_IQ4_NL:  return 18;
         case GGML_IQ3_S:   return 110;
+        case GGML_IQ2_S:   return 82;
         case GGML_IQ4_XS:  return 136;
         default:           return 0;
     }
+}
+
+static inline size_t ggml_type_size(uint32_t t) {
+    return ggml_type_bytes(t);
 }
 
 static inline size_t ggml_row_bytes(uint32_t t, int64_t K) {
@@ -406,6 +437,39 @@ static inline bool dequant_ggml_row(const uint8_t* src, uint32_t t, int K, float
                 }
                 qh += 2;
                 qs += 8;
+                signs += 4;
+            }
+        }
+        return true;
+    }
+    case GGML_IQ2_S: {
+        if (K < 0 || (K % 256) != 0) return false;
+        int nb = K / 256;
+        for (int b = 0; b < nb; ++b) {
+            const uint8_t* bp    = src + (size_t)b * 82;
+            float d              = fp16_to_f32(rd16(bp));
+            const uint8_t* qs    = bp + 2;
+            const uint8_t* signs = bp + 34;
+            const uint8_t* qh    = bp + 66;
+            const uint8_t* sc    = bp + 74;
+            float* y             = dst + (size_t)b * 256;
+            for (int ib = 0; ib < 8; ++ib) {
+                const float db[2] = {
+                    d * (0.5f + (float)(sc[ib] & 0x0Fu)) * 0.25f,
+                    d * (0.5f + (float)(sc[ib] >> 4))    * 0.25f
+                };
+                for (int l = 0; l < 4; ++l) {
+                    const uint32_t gidx = (uint32_t)qs[l] | (((uint32_t)qh[ib] << (8 - 2 * l)) & 0x300u);
+                    const uint64_t g    = orochi::dsv41::iq2s_grid[gidx];
+                    const uint8_t  sg   = signs[l];
+                    const float    dl   = db[l >> 1];
+                    for (int j = 0; j < 8; ++j) {
+                        const float gv = (float)((g >> (8 * j)) & 0xFFu);
+                        y[j] = dl * gv * ((sg & orochi::dsv41::kmask_iq2xs[j]) ? -1.0f : 1.0f);
+                    }
+                    y += 8;
+                }
+                qs += 4;
                 signs += 4;
             }
         }
@@ -1341,10 +1405,12 @@ static bool jit_load_gguf(const std::string& spec, uint64_t vram_budget_bytes,
     // Fail loudly up front if any required weight tensor uses an unsupported GGML quant type
     for (const GgufTensor* gtp : ordered) {
         if (ggml_type_bytes(gtp->type) == 0 &&
-            (mat_targets.count(gtp->name) || misc_targets.count(gtp->name) ||
+            (mat_targets.count(gtp->name) || remap_targets.count(gtp->name) || misc_targets.count(gtp->name) ||
+             dense_hot_gate_l.count(gtp->name) || dense_hot_up_l.count(gtp->name) || dense_hot_down_l.count(gtp->name) ||
+             exp_gate_l.count(gtp->name) || exp_up_l.count(gtp->name) || exp_down_l.count(gtp->name) ||
              gtp->name == "token_embd.weight" || gtp->name == "output.weight")) {
             fprintf(stderr, "[OROCHI GGUF ERR] Unsupported GGML quant type %u on tensor '%s'. "
-                    "Supported: F32/F16/BF16, Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/Q8_1, Q2_K/Q3_K/Q4_K/Q5_K/Q6_K, IQ3_XXS/IQ3_S/IQ4_NL/IQ4_XS.\n",
+                    "Supported: F32/F16/BF16, Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/Q8_1, Q2_K/Q3_K/Q4_K/Q5_K/Q6_K, IQ2_S/IQ3_XXS/IQ3_S/IQ4_NL/IQ4_XS.\n",
                     gtp->type, gtp->name.c_str());
             fflush(stderr);
             return false;

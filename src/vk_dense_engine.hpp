@@ -20,6 +20,7 @@
 #include "engine/simd_kernels.hpp"
 #include "engine/kv_vault.hpp"
 #include "engine/kv_brain.hpp"
+#include "engine/vram_budget.hpp"
 #include "ouro/ephemeral_ttt.hpp"
 
 namespace orochi {
@@ -45,6 +46,7 @@ public:
     uint64_t total_vram_hw_bytes = 0;
     int preferred_gpu_index = -1;         // -1 = default discrete GPU; >= 0 = explicit Vulkan physical device index
     uint64_t explicit_vram_cap_bytes = 0; // 0 = full VRAM / env cap; > 0 = cap total_vram_bytes cleanly without env vars
+    uint64_t vram_reserve_bytes = 0;      // 0 = default headroom (or OROCHI_VRAM_RESERVE_GB); > 0 = subtract from usable VRAM ceiling
     double measured_bw_gbs = 0.0;
     double vram_used_gib = 0.0;
     bool has_dp4a = false;

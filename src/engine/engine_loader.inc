@@ -19,6 +19,26 @@
                 fflush(stdout);
             }
         }
+        uint64_t eff_vram_reserve_bytes = vram_reserve_bytes;
+        if (eff_vram_reserve_bytes == 0ULL && explicit_vram_cap_bytes == 0ULL) {
+            double env_res_gb = resolve_vram_reserve_gb(0.0);
+            if (env_res_gb > 0.0) {
+                eff_vram_reserve_bytes = (uint64_t)(env_res_gb * 1073741824.0);
+            }
+        }
+        const bool has_explicit_vram_reserve = (eff_vram_reserve_bytes > 0ULL);
+        if (has_explicit_vram_reserve) {
+            total_vram_bytes = apply_vram_reserve_bytes(total_vram_bytes, eff_vram_reserve_bytes);
+            printf("[OROCHI VRAM] Applying --vram-reserve %.2f GiB -> usable ceiling %.2f GiB\n",
+                   (double)eff_vram_reserve_bytes / 1073741824.0,
+                   (double)total_vram_bytes / 1073741824.0);
+            fflush(stdout);
+        }
+#ifdef _WIN32
+        constexpr bool kIsWin32Wddm = true;
+#else
+        constexpr bool kIsWin32Wddm = false;
+#endif
 
         const VkBufferUsageFlags S = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         const VkMemoryPropertyFlags DL = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
@@ -91,7 +111,8 @@
             ? ((uint64_t)tmp_cfg.n_lin_layers * tmp_cfg.lin_nv * 128ULL * 128ULL * 4ULL
                + (uint64_t)tmp_cfg.n_lin_layers * tmp_cfg.lin_nv * tmp_cfg.hidden_size * 8ULL + 32ULL * 1024 * 1024)
             : 0ULL;
-        uint64_t reserve  = 340ULL * 1024 * 1024 + kv_bytes_vram + st_bytes;
+        uint64_t base_res_mb = default_base_reserve_mb(total_vram_bytes, has_explicit_vram_reserve, kIsWin32Wddm);
+        uint64_t reserve  = base_res_mb * 1024ULL * 1024ULL + kv_bytes_vram + st_bytes;
         uint64_t weight_budget = (total_vram_bytes > reserve) ? (total_vram_bytes - reserve) : (total_vram_bytes / 2);
 
         bool ok = is_gguf
@@ -199,7 +220,7 @@
                     gpu_s2_use_s3_gu = (gpu_s2_use_s3_g || gpu_s2_use_s3_u);
                     cpu_s2_up_s4 = C.use_gelu;
                     if (const char* cus = std::getenv("OROCHI_CPU_UP_S4")) cpu_s2_up_s4 = (std::atoi(cus) != 0);
-                    uint64_t vram_pad_mb = (total_vram_bytes <= 10ULL * 1073741824ULL) ? 480ULL : 380ULL; // Extra headroom on 8 GB cards for g128 Attn-S3 + driver/desktop overhead!
+                    uint64_t vram_pad_mb = default_vram_pad_mb(total_vram_bytes, has_explicit_vram_reserve, kIsWin32Wddm); // Extra headroom on 8 GB cards (640 MiB default on Windows WDDM without --vram-reserve)
                     if (const char* vp = std::getenv("OROCHI_VRAM_PAD_MB")) vram_pad_mb = (uint64_t)std::max(128, std::atoi(vp));
                     uint64_t per_n4 = (uint64_t)C.num_hidden_layers * 3ULL * (row_qb + row_sb);
                     uint64_t s2_row_b = (uint64_t)(H / 4) + (uint64_t)(H / 128) * 4ULL;
@@ -236,19 +257,25 @@
                             }
                         }
                     }
+                    const bool large_vocab_lm_guard = is_large_vocab_lm_guard(C.vocab_size, env_flag_enabled("OROCHI_FORCE_LM_S2"));
                     bool use_lm_g256 = (H % 256 == 0);
                     uint64_t lm_s2_res = (!std::getenv("OROCHI_NO_GPU_LM") && (H % 128 == 0))
                         ? ((((uint64_t)C.vocab_size * (uint64_t)(H >> 2) + 15ULL) & ~15ULL)
                          + (((uint64_t)C.vocab_size * (uint64_t)(H >> (use_lm_g256 ? 8 : 7)) * 4ULL + 15ULL) & ~15ULL)
                          + 16ULL * 1048576ULL)
                         : 0ULL;
+                    uint64_t lm_s4_tot_est = (!std::getenv("OROCHI_NO_GPU_LM") && (H % 128 == 0))
+                        ? ((((uint64_t)C.vocab_size * (uint64_t)(H / 2) + 15ULL) & ~15ULL) + s4_scale_bytes(C.vocab_size, H))
+                        : 0ULL;
+                    uint64_t lm_s4_res = calc_lm_s4_reserve_bytes(lm_s4_tot_est, vram_pad_mb);
+                    uint64_t lm_plan_res = large_vocab_lm_guard ? lm_s4_res : lm_s2_res;
                     uint64_t all_s2_need = (uint64_t)I * per_n2;
                     uint64_t diff4_est = (per_n4 > per_n2) ? (per_n4 - per_n2) : 0ULL;
-                    // On tight 8 GB GPUs, pack Attention W_q & W_o at 3.125-bit DP4A OLS (near-lossless!) to free ~485 MiB
-                    // so BOTH maximum GPU MLP neurons AND 2-bit DP4A GPU LM Head fit simultaneously in 8 GB VRAM!
-                    if (!C.has_deltanet && !C.is_moe && lm_s2_res > 0 && !std::getenv("OROCHI_NO_ATTN_S3") &&
+                    // On tight 8 GB GPUs, pack Attention W_q & W_o at 3.25-bit DP4A OLS (near-lossless!) to free ~485 MiB
+                    // so BOTH maximum GPU MLP neurons AND GPU LM Head fit simultaneously in 8 GB VRAM!
+                    if (!C.has_deltanet && !C.is_moe && lm_plan_res > 0 && !std::getenv("OROCHI_NO_ATTN_S3") &&
                         (H % 128 == 0) && (q_dim % 128 == 0) && (q_proj_out % 128 == 0) &&
-                        (auto_16gb_s3_fast || total_vram_bytes <= fixed_base + lm_s2_res + all_s2_need + 256ULL * diff4_est)) {
+                        (auto_16gb_s3_fast || total_vram_bytes <= fixed_base + lm_plan_res + all_s2_need + 256ULL * diff4_est)) {
                         uint64_t qo_s4_b = 0, qo_s3_b = 0;
                         bool all_qo_128 = true;
                         for (int li = 0; li < C.num_hidden_layers; ++li) {
@@ -272,17 +299,17 @@
                         if (all_qo_128 && qo_s4_b > qo_s3_b) {
                             uint64_t qo_save = qo_s4_b - qo_s3_b;
                             if (fixed_base > qo_save &&
-                                (gpu_s2_use_s3_gu || total_vram_bytes > (fixed_base - qo_save) + lm_s2_res + all_s2_need + 256ULL * diff4_est)) {
+                                (gpu_s2_use_s3_gu || total_vram_bytes > (fixed_base - qo_save) + lm_plan_res + all_s2_need + 256ULL * diff4_est)) {
                                 attn_qo_s3 = true;
                                 attn_qo_s3_g256 = use_a3_g256;
                                 fixed_base -= qo_save;
                             }
                         }
                     }
-                    // Reserve 2-bit GPU LM Head whenever it fits cleanly alongside Zero-Tail or 3-bit GPU MLP!
-                    uint64_t fixed_b = (gpu_s2_use_s3_gu && lm_s2_res > 0 && total_vram_bytes > fixed_base + lm_s2_res + 2048ULL * per_n2)
-                        ? (fixed_base + lm_s2_res)
-                        : ((total_vram_bytes > fixed_base + lm_s2_res + all_s2_need + 256ULL * diff4_est) ? (fixed_base + lm_s2_res) : fixed_base);
+                    // Reserve GPU LM Head (4-bit S4 for vocab >= 180K, 2-bit S2 otherwise) whenever it fits cleanly alongside GPU MLP!
+                    uint64_t fixed_b = (gpu_s2_use_s3_gu && lm_plan_res > 0 && total_vram_bytes > fixed_base + lm_plan_res + 2048ULL * per_n2)
+                        ? (fixed_base + lm_plan_res)
+                        : ((total_vram_bytes > fixed_base + lm_plan_res + all_s2_need + 256ULL * diff4_est) ? (fixed_base + lm_plan_res) : fixed_base);
                     if (total_vram_bytes > fixed_b) {
                         uint64_t avail_mlp = total_vram_bytes - fixed_b;
                         int kh_align = ((s2_use_g256 && !gpu_s2_use_s3_d) || (gpu_s3_use_g256 && gpu_s2_use_s3_d)) ? 256 : 128;
@@ -1829,54 +1856,69 @@
                 if (!std::getenv("OROCHI_SPEC_K")) spec_k = 15;
             }
         }
-        // Model-Agnostic GPU 4-bit S4 LM Head (auto-activates when free VRAM fits LM Head + 640 MiB safety headroom!)
+        // Model-Agnostic GPU 4-bit S4 LM Head (auto-activates when free VRAM fits LM Head + safety headroom!)
         {
+            const bool large_vocab_lm_guard = is_large_vocab_lm_guard(C.vocab_size, env_flag_enabled("OROCHI_FORCE_LM_S2"));
             uint64_t lm_qb = ((uint64_t)C.vocab_size * (uint64_t)(H / 2) + 15ULL) & ~15ULL;
             uint64_t lm_sb = s4_scale_bytes(C.vocab_size, H);
             uint64_t lm_tot = lm_qb + lm_sb;
             uint64_t vram_cur_b = (uint64_t)(vram_used_gib * 1073741824.0);
             uint64_t free_b = (total_vram_bytes > vram_cur_b) ? (total_vram_bytes - vram_cur_b) : 0ULL;
-            if (!std::getenv("OROCHI_NO_GPU_LM") && (H % 128 == 0) && lm_tot > 0 && free_b >= lm_tot + (640ULL << 20)) {
-                auto t_lm0 = std::chrono::steady_clock::now();
-                std::vector<uint8_t> lm_host(lm_tot, 0);
-                const uint16_t* lmp = model.lm_bf16_ptr();
-                uint32_t* q_dst = (uint32_t*)lm_host.data();
-                uint16_t* s_dst = (uint16_t*)(lm_host.data() + lm_qb);
-                int Vc = C.vocab_size, ng128 = H >> 7;
-                size_t s_str = s4_row_s16_stride(H);
-                pool.run([&](int tid, int nt) {
-                    std::vector<float> row_f(H);
-                    int r0 = (tid * Vc) / nt, r1 = ((tid + 1) * Vc) / nt;
-                    for (int r = r0; r < r1; ++r) {
-                        const uint16_t* src = lmp + (size_t)r * H;
-                        for (int c = 0; c < H; ++c) row_f[c] = bf16_to_f32(src[c]);
-                        uint32_t* rq = q_dst + (size_t)r * (H / 8);
-                        uint16_t* rs = s_dst + (size_t)r * s_str;
-                        for (int g = 0; g < ng128; ++g)
-                            quant128_s4_magic(row_f.data() + (g << 7), rq + (g << 4), rs + g);
+            uint64_t lm_s4_headroom = large_vocab_lm_guard ? (420ULL << 20) : (640ULL << 20);
+            bool lm_s4_uploaded = false;
+            if (!std::getenv("OROCHI_NO_GPU_LM") && (H % 128 == 0) && lm_tot > 0 && free_b >= lm_tot + lm_s4_headroom) {
+                if (!try_make_buf(b_lm_s4, lm_tot, S, DL)) {
+                    printf("[OROCHI GPU-LM] Tight VRAM on 4-bit S4 LM Head (%.2f GiB needed) — skipping 4-bit GPU LM upload\n",
+                           (double)lm_tot / 1073741824.0);
+                    fflush(stdout);
+                } else {
+                    auto t_lm0 = std::chrono::steady_clock::now();
+                    std::vector<uint8_t> lm_host(lm_tot, 0);
+                    const uint16_t* lmp = model.lm_bf16_ptr();
+                    uint32_t* q_dst = (uint32_t*)lm_host.data();
+                    uint16_t* s_dst = (uint16_t*)(lm_host.data() + lm_qb);
+                    int Vc = C.vocab_size, ng128 = H >> 7;
+                    size_t s_str = s4_row_s16_stride(H);
+                    pool.run([&](int tid, int nt) {
+                        std::vector<float> row_f(H);
+                        int r0 = (tid * Vc) / nt, r1 = ((tid + 1) * Vc) / nt;
+                        for (int r = r0; r < r1; ++r) {
+                            const uint16_t* src = lmp + (size_t)r * H;
+                            for (int c = 0; c < H; ++c) row_f[c] = bf16_to_f32(src[c]);
+                            uint32_t* rq = q_dst + (size_t)r * (H / 8);
+                            uint16_t* rs = s_dst + (size_t)r * s_str;
+                            for (int g = 0; g < ng128; ++g)
+                                quant128_s4_magic(row_f.data() + (g << 7), rq + (g << 4), rs + g);
+                        }
+                    });
+                    lm_s4_mat.M = Vc; lm_s4_mat.K = H; lm_s4_mat.slab_id = 0;
+                    lm_s4_mat.off_q = 0; lm_s4_mat.off_s = lm_qb; lm_s4_mat.fmt = FMT_S4;
+                    upload_chunked(b_lm_s4, lm_host.data(), lm_tot);
+                    b_lm_out = make_buf((size_t)Vc * 4ULL, S, DL);
+                    b_lm_rb  = make_buf((size_t)Vc * 4ULL, S, HC);
+                    p_lm_s4  = make_pipe_mem(gemv_s4_off_spv, gemv_s4_off_spv_len, {b_lm_s4, b_lm_s4, b_xn, b_lm_out}, 32);
+                    if (b_xn_b.buf != VK_NULL_HANDLE) {
+                        const unsigned char* lm_b_spv = has_dp4a ? gemm_s4_spec8_spv     : gemm_s4_batch_spv;
+                        unsigned int         lm_b_len = has_dp4a ? gemm_s4_spec8_spv_len : gemm_s4_batch_spv_len;
+                        b_lm_out_b = make_buf((size_t)Vc * 8ULL * 4ULL, S, DL);
+                        b_lm_rb_b  = make_buf((size_t)Vc * 8ULL * 4ULL, S, HC);
+                        p_lm_s4_b  = make_pipe_mem(lm_b_spv, lm_b_len, {b_lm_s4, b_lm_s4, b_xn_b, b_lm_out_b}, 32);
                     }
-                });
-                lm_s4_mat.M = Vc; lm_s4_mat.K = H; lm_s4_mat.slab_id = 0;
-                lm_s4_mat.off_q = 0; lm_s4_mat.off_s = lm_qb; lm_s4_mat.fmt = FMT_S4;
-                b_lm_s4  = make_buf(lm_tot, S, DL);
-                upload_chunked(b_lm_s4, lm_host.data(), lm_tot);
-                b_lm_out = make_buf((size_t)Vc * 4ULL, S, DL);
-                b_lm_rb  = make_buf((size_t)Vc * 4ULL, S, HC);
-                p_lm_s4  = make_pipe_mem(gemv_s4_off_spv, gemv_s4_off_spv_len, {b_lm_s4, b_lm_s4, b_xn, b_lm_out}, 32);
-                if (b_xn_b.buf != VK_NULL_HANDLE) {
-                    const unsigned char* lm_b_spv = has_dp4a ? gemm_s4_spec8_spv     : gemm_s4_batch_spv;
-                    unsigned int         lm_b_len = has_dp4a ? gemm_s4_spec8_spv_len : gemm_s4_batch_spv_len;
-                    b_lm_out_b = make_buf((size_t)Vc * 8ULL * 4ULL, S, DL);
-                    b_lm_rb_b  = make_buf((size_t)Vc * 8ULL * 4ULL, S, HC);
-                    p_lm_s4_b  = make_pipe_mem(lm_b_spv, lm_b_len, {b_lm_s4, b_lm_s4, b_xn_b, b_lm_out_b}, 32);
+                    gpu_lm_active = true;
+                    gpu_lm_is_s2 = false;
+                    lm_s4_uploaded = true;
+                    double lm_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_lm0).count();
+                    printf("[OROCHI GPU-LM] Uploaded 4-bit S4 LM Head (%.2f GiB, V=%d) to VRAM in %.0f ms (+ exact BF16 Stage-2 rerank!)\n",
+                           (double)lm_tot / 1073741824.0, Vc, lm_ms);
+                    fflush(stdout);
                 }
-                gpu_lm_active = true;
-                gpu_lm_is_s2 = false;
-                double lm_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_lm0).count();
-                printf("[OROCHI GPU-LM] Uploaded 4-bit S4 LM Head (%.2f GiB, V=%d) to VRAM in %.0f ms (+ exact BF16 Stage-2 rerank!)\n",
-                       (double)lm_tot / 1073741824.0, Vc, lm_ms);
-                fflush(stdout);
-            } else if (!std::getenv("OROCHI_NO_GPU_LM") && (H % 128 == 0) && C.vocab_size > 0) {
+            }
+            if (!lm_s4_uploaded && !std::getenv("OROCHI_NO_GPU_LM") && (H % 128 == 0) && C.vocab_size > 0) {
+                if (large_vocab_lm_guard) {
+                    printf("[OROCHI GPU-LM] Vocab=%d >= 180K: skipping noisy 2-bit GPU LM (4-bit GPU LM did not fit in free VRAM); using exact CPU BF16 LM (override with OROCHI_FORCE_LM_S2=1)\n",
+                           C.vocab_size);
+                    fflush(stdout);
+                } else {
                 bool use_g256_lm = (H % 256 == 0);
                 uint64_t lm2_qb  = (((uint64_t)C.vocab_size * (uint64_t)(H >> 2)) + 15ULL) & ~15ULL;
                 uint64_t lm2_szb = (((uint64_t)C.vocab_size * (uint64_t)(H >> (use_g256_lm ? 8 : 7)) * 4ULL) + 15ULL) & ~15ULL;
@@ -1975,6 +2017,7 @@
                            (double)lm2_tot / 1073741824.0, Vc, lm_hit ? " · CACHE HIT" : "", lm_ms);
                     fflush(stdout);
                     }
+                }
                 }
             }
         }

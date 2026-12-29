@@ -405,7 +405,7 @@ int run_qwen4_exp(const CliOptions& opt) {
             }
             char buf[1024];
             std::snprintf(buf, sizeof(buf),
-                "{\"status\":\"ok\",\"ok\":true,\"version\":\"0.3.6\",\"moloch\":\"0.1\",\"model\":\"%s\","
+                "{\"status\":\"ok\",\"ok\":true,\"version\":\"" OROCHI_VERSION "\",\"moloch\":\"0.1\",\"model\":\"%s\","
                 "\"vram_gib\":%.2f,\"total_vram_gib\":%.2f,\"kv_cache_gib\":%.2f,"
                 "\"max_ctx\":%d,\"s4_kv\":%s,\"kv_mode\":\"%s\","
                 "\"cached_tokens\":%u,\"vault_saved_tokens\":%u,"
