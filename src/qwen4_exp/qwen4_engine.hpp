@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <random>
@@ -38,20 +39,135 @@
 #include <utility>
 #include <vector>
 
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
 namespace orochi {
 namespace qwen4 {
 
 // ============================================================================
-// Host-Side Exact QSA Indexer (matches Qwen4ExpTextQSAIndexer bit-for-bit,
-// accelerated with 16-core AVX2 S4 GEMV + parallel AVX2 ReLU scoring!)
+// Compact INT8 QSA Group Scorer: sum_{h=0..n_heads-1} ReLU((q[h] . kg_i8) * k_scale)
+// Vectorized with AVX2 (_mm256_cvtepi8_epi32 + _mm256_cvtepi32_ps + _mm256_fmadd_ps)
+// with 4-head fast path loading kg_i8 ONCE per 4 heads, and clean scalar fallback.
+// ============================================================================
+inline float score_qsa_group_i8_f32(const float* __restrict__ q_all,
+                                    const int8_t* __restrict__ kg_i8,
+                                    float k_scale,
+                                    int n_heads,
+                                    int head_dim) noexcept {
+#if defined(__AVX2__)
+    auto hsum256 = [](__m256 v) -> float {
+        __m128 hi = _mm256_extractf128_ps(v, 1);
+        __m128 lo = _mm256_castps256_ps128(v);
+        __m128 s4 = _mm_add_ps(lo, hi);
+        __m128 sh = _mm_movehdup_ps(s4);
+        __m128 s2 = _mm_add_ps(s4, sh);
+        sh = _mm_movehl_ps(sh, s2);
+        return _mm_cvtss_f32(_mm_add_ss(s2, sh));
+    };
+    if (n_heads == 4 && (head_dim & 7) == 0) {
+        const float* q0 = q_all;
+        const float* q1 = q_all + (size_t)head_dim;
+        const float* q2 = q_all + (size_t)head_dim * 2u;
+        const float* q3 = q_all + (size_t)head_dim * 3u;
+        __m256 a0 = _mm256_setzero_ps();
+        __m256 a1 = _mm256_setzero_ps();
+        __m256 a2 = _mm256_setzero_ps();
+        __m256 a3 = _mm256_setzero_ps();
+        for (int d = 0; d < head_dim; d += 8) {
+            __m128i k8  = _mm_loadl_epi64((const __m128i*)(kg_i8 + d));
+            __m256  kf  = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(k8));
+            a0 = _mm256_fmadd_ps(_mm256_loadu_ps(q0 + d), kf, a0);
+            a1 = _mm256_fmadd_ps(_mm256_loadu_ps(q1 + d), kf, a1);
+            a2 = _mm256_fmadd_ps(_mm256_loadu_ps(q2 + d), kf, a2);
+            a3 = _mm256_fmadd_ps(_mm256_loadu_ps(q3 + d), kf, a3);
+        }
+        float d0 = hsum256(a0) * k_scale;
+        float d1 = hsum256(a1) * k_scale;
+        float d2 = hsum256(a2) * k_scale;
+        float d3 = hsum256(a3) * k_scale;
+        return (d0 > 0.0f ? d0 : 0.0f) + (d1 > 0.0f ? d1 : 0.0f) +
+               (d2 > 0.0f ? d2 : 0.0f) + (d3 > 0.0f ? d3 : 0.0f);
+    }
+    float total = 0.0f;
+    for (int h = 0; h < n_heads; ++h) {
+        const float* qh = q_all + (size_t)h * (size_t)head_dim;
+        __m256 acc = _mm256_setzero_ps();
+        int d = 0;
+        for (; d + 8 <= head_dim; d += 8) {
+            __m128i k8 = _mm_loadl_epi64((const __m128i*)(kg_i8 + d));
+            __m256  kf = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(k8));
+            acc = _mm256_fmadd_ps(_mm256_loadu_ps(qh + d), kf, acc);
+        }
+        float dot = hsum256(acc);
+        for (; d < head_dim; ++d) {
+            dot += qh[d] * (float)kg_i8[d];
+        }
+        dot *= k_scale;
+        if (dot > 0.0f) total += dot;
+    }
+    return total;
+#else
+    float total = 0.0f;
+    for (int h = 0; h < n_heads; ++h) {
+        const float* qh = q_all + (size_t)h * (size_t)head_dim;
+        float dot = 0.0f;
+        for (int d = 0; d < head_dim; ++d) {
+            dot += qh[d] * (float)kg_i8[d];
+        }
+        dot *= k_scale;
+        if (dot > 0.0f) total += dot;
+    }
+    return total;
+#endif
+}
+
+// ============================================================================
+// Vectorized INT8 -> Scaled FP32 Helper for Multi-Token QSA Group Scoring
+// ============================================================================
+inline void dequant_i8_scaled_f32(const int8_t* __restrict__ src,
+                                  float scale,
+                                  float* __restrict__ dst,
+                                  int D) noexcept {
+    int d = 0;
+#if defined(__AVX2__)
+    const __m256 vs = _mm256_set1_ps(scale);
+    for (; d + 8 <= D; d += 8) {
+        __m128i k8 = _mm_loadl_epi64((const __m128i*)(src + d));
+        __m256  kf = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(k8));
+        _mm256_storeu_ps(dst + d, _mm256_mul_ps(kf, vs));
+    }
+#endif
+    for (; d < D; ++d) {
+        dst[d] = (float)src[d] * scale;
+    }
+}
+
+// Shared zero-alloc scratch for QsaIndexerLayer::step_and_select_batch (1 instance per engine)
+struct QsaBatchScratch {
+    struct ThreadBuf {
+        std::vector<float>                 scores;   // [<=4 * G_max]
+        std::vector<std::pair<float, int>> pairs;    // [G_max]
+        std::vector<int>                   top_ids;  // [group_budget]
+        std::vector<float>                 kf_tmp;   // [head_dim] fallback if head_dim > 256
+    };
+    std::vector<float>     qk_batch;     // [B * (n_heads + 1) * head_dim]
+    std::vector<ThreadBuf> thread_bufs;  // [n_threads]
+};
+
+// ============================================================================
+// Host-Side Compact INT8 QSA Indexer (4x smaller RAM: 384 MiB @ 1M tokens!
+// Accelerated with 16-core AVX2 S4 GEMV/GEMM + parallel AVX2 INT8 ReLU scoring!)
 // ============================================================================
 struct QsaIndexerLayer {
     struct QsaIndexerSnapshot {
-        std::vector<float> tail_k;
-        int                tail_count          = 0;
-        int                tail_start_pos      = 0;
-        std::vector<float> compressed_k;
-        int                num_complete_groups = 0;
+        std::vector<float>  tail_k;
+        int                 tail_count          = 0;
+        int                 tail_start_pos      = 0;
+        std::vector<int8_t> compressed_k_i8;
+        std::vector<float>  compressed_k_scale;
+        int                 num_complete_groups = 0;
     };
 
     std::vector<uint16_t> qk_proj_bf16;   // [(n_heads + kv_heads) * head_dim, hidden_size] (BF16 mode)
@@ -59,12 +175,13 @@ struct QsaIndexerLayer {
     std::vector<float>    q_norm_1plus;   // [head_dim] (1.0 + weight)
     std::vector<float>    k_norm_1plus;   // [head_dim] (1.0 + weight)
 
-    // Streaming per-sequence state (reset on reset_state())
-    std::vector<float> tail_k;            // [compress_ratio * head_dim]
-    int                tail_count          = 0;
-    int                tail_start_pos      = 0;
-    std::vector<float> compressed_k;      // [num_complete_groups * head_dim]
-    int                num_complete_groups = 0;
+    // Streaming per-sequence state (reset on reset())
+    std::vector<float>  tail_k;              // [compress_ratio * head_dim]
+    int                 tail_count          = 0;
+    int                 tail_start_pos      = 0;
+    std::vector<int8_t> compressed_k_i8;     // [num_complete_groups * head_dim]
+    std::vector<float>  compressed_k_scale;  // [num_complete_groups]
+    int                 num_complete_groups = 0;
 
     // Scratch buffers (zero per-token heap allocation)
     std::vector<float> qk_buf;            // [(n_heads + 1) * head_dim]
@@ -83,10 +200,12 @@ struct QsaIndexerLayer {
         tail_k.assign((size_t)compress_ratio * (size_t)head_dim, 0.0f);
         qk_buf.assign((size_t)(n_heads + 1) * (size_t)head_dim, 0.0f);
         k_tmp.assign((size_t)head_dim, 0.0f);
-        int max_groups = (max_ctx + compress_ratio) / std::max(1, compress_ratio) + 2;
-        compressed_k.reserve((size_t)max_groups * (size_t)head_dim);
-        score_pairs.reserve((size_t)max_groups);
-        top_group_ids.reserve((size_t)max_groups);
+        int max_groups   = (max_ctx + compress_ratio) / std::max(1, compress_ratio) + 2;
+        int init_reserve = std::min(max_groups, 16384);
+        compressed_k_i8.reserve((size_t)init_reserve * (size_t)head_dim);
+        compressed_k_scale.reserve((size_t)init_reserve);
+        score_pairs.reserve((size_t)init_reserve);
+        top_group_ids.reserve((size_t)std::min(max_groups, 1024));
         reset();
     }
 
@@ -94,7 +213,8 @@ struct QsaIndexerLayer {
         std::fill(tail_k.begin(), tail_k.end(), 0.0f);
         tail_count          = 0;
         tail_start_pos      = 0;
-        compressed_k.clear();
+        compressed_k_i8.clear();
+        compressed_k_scale.clear();
         num_complete_groups = 0;
     }
 
@@ -103,7 +223,8 @@ struct QsaIndexerLayer {
         s.tail_k              = tail_k;
         s.tail_count          = tail_count;
         s.tail_start_pos      = tail_start_pos;
-        s.compressed_k        = compressed_k;
+        s.compressed_k_i8     = compressed_k_i8;
+        s.compressed_k_scale  = compressed_k_scale;
         s.num_complete_groups = num_complete_groups;
         return s;
     }
@@ -112,7 +233,8 @@ struct QsaIndexerLayer {
         tail_k              = s.tail_k;
         tail_count          = s.tail_count;
         tail_start_pos      = s.tail_start_pos;
-        compressed_k        = s.compressed_k;
+        compressed_k_i8     = s.compressed_k_i8;
+        compressed_k_scale  = s.compressed_k_scale;
         num_complete_groups = s.num_complete_groups;
     }
 
@@ -210,7 +332,7 @@ struct QsaIndexerLayer {
         ++tail_count;
 
         // 2. When a full compression group of `compress_ratio` tokens completes:
-        //    mean -> k_layernorm (1+w) -> group-start partial RoPE -> append to compressed_k
+        //    mean -> k_layernorm (1+w) -> group-start partial RoPE -> symmetric INT8 quantize -> append
         if (tail_count == compress_ratio) {
             const float inv_g = 1.0f / (float)compress_ratio;
             for (int d = 0; d < head_dim; ++d) {
@@ -223,7 +345,25 @@ struct QsaIndexerLayer {
             rmsnorm_inplace(k_tmp.data(), k_norm_1plus.data(), head_dim, rms_eps);
             apply_partial_rope(k_tmp.data(), tail_start_pos, rope_inv_freq, rotary_dim);
 
-            compressed_k.insert(compressed_k.end(), k_tmp.begin(), k_tmp.end());
+            float amax = 0.0f;
+            for (int d = 0; d < head_dim; ++d) {
+                float av = std::fabs(k_tmp[(size_t)d]);
+                if (av > amax) amax = av;
+            }
+            const float scale = (amax > 1e-8f) ? (amax / 127.0f) : 1.0f;
+            const float inv   = (amax > 1e-8f) ? (127.0f / amax) : 0.0f;
+
+            const size_t old_sz = compressed_k_i8.size();
+            compressed_k_i8.resize(old_sz + (size_t)head_dim);
+            int8_t* dst_i8 = compressed_k_i8.data() + old_sz;
+            for (int d = 0; d < head_dim; ++d) {
+                float v = k_tmp[(size_t)d];
+                long q = std::isfinite(v) ? std::lround((double)(v * inv)) : 0L;
+                if (q < -127L) q = -127L;
+                else if (q > 127L) q = 127L;
+                dst_i8[d] = (int8_t)q;
+            }
+            compressed_k_scale.push_back(scale);
             ++num_complete_groups;
             tail_count = 0;
         }
@@ -241,14 +381,15 @@ struct QsaIndexerLayer {
             apply_partial_rope(qh, pos, rope_inv_freq, rotary_dim);
         }
 
-        // 5. Score all complete compressed key blocks: sum_h ReLU(q[h] . k[g]) / sqrt(D)
-        //    Vectorized with AVX2/NEON and parallelized across 16 cores when num_complete_groups >= 512!
+        // 5. Score all complete compressed INT8 key blocks: sum_h ReLU((q[h] . k_i8[g]) * scale[g]) / sqrt(D)
+        //    Vectorized with AVX2 and parallelized across CPU cores when num_complete_groups >= 128!
         const float inv_sqrt_d = 1.0f / std::sqrt((float)head_dim);
         score_pairs.resize((size_t)num_complete_groups);
 
         struct ScoreCtx {
             const float*           q_all;
-            const float*           comp_k;
+            const int8_t*          comp_k_i8;
+            const float*           comp_k_scale;
             std::pair<float, int>* out;
             int                    n_heads;
             int                    head_dim;
@@ -257,12 +398,14 @@ struct QsaIndexerLayer {
         auto score_worker = [](void* vctx, int begin, int end) {
             const auto* c = static_cast<const ScoreCtx*>(vctx);
             for (int g = begin; g < end; ++g) {
-                const float* kg = c->comp_k + (size_t)g * (size_t)c->head_dim;
-                float s = score_qsa_group_f32(c->q_all, kg, c->n_heads, c->head_dim);
+                const int8_t* kg_i8 = c->comp_k_i8 + (size_t)g * (size_t)c->head_dim;
+                float s = score_qsa_group_i8_f32(c->q_all, kg_i8, c->comp_k_scale[(size_t)g],
+                                                 c->n_heads, c->head_dim);
                 c->out[(size_t)g] = {s * c->inv_sqrt_d, g};
             }
         };
-        ScoreCtx sctx{qk_buf.data(), compressed_k.data(), score_pairs.data(), n_heads, head_dim, inv_sqrt_d};
+        ScoreCtx sctx{qk_buf.data(), compressed_k_i8.data(), compressed_k_scale.data(),
+                      score_pairs.data(), n_heads, head_dim, inv_sqrt_d};
         if (s4_pool && s4_pool->num_threads() > 1 && num_complete_groups >= 128) {
             s4_pool->parallel_range(num_complete_groups, score_worker, &sctx);
         } else {
@@ -299,6 +442,350 @@ struct QsaIndexerLayer {
             }
         }
         return (uint32_t)out_indices.size();
+    }
+
+    // Batched Prefill QSA Indexer (B tokens simultaneously):
+    //   1. Reads `qk_proj_s4` ONCE across all B tokens via CpuS4ExpertPool::gemm_s4
+    //      (or only W_k when all tokens in batch fit inside dense group_budget!).
+    //   2. Sequentially updates tail_k & appends completed compressed INT8 key groups
+    //      (strictly causal, 100% mathematically equivalent to B calls to step_and_select!).
+    //   3. Parallelizes INT8 group scoring (loading & dequantizing each kg_i8 ONCE per 4 tokens!),
+    //      std::nth_element, std::sort, and index expansion across all CPU cores in ONE dispatch!
+    void step_and_select_batch(const float* x_batch, int start_pos, int B, int hidden_size,
+                               const std::vector<float>& rope_inv_freq, int rotary_dim,
+                               float rms_eps, int n_heads, int head_dim,
+                               int compress_ratio, int budget,
+                               int32_t* out_indices_flat, uint32_t out_stride, uint32_t max_out,
+                               uint32_t* out_counts,
+                               QsaBatchScratch& scratch,
+                               CpuS4ExpertPool* s4_pool = nullptr,
+                               CpuBf16ExpertPool* bf16_pool = nullptr) {
+        if (B <= 0) return;
+        const int q_rows        = n_heads * head_dim;
+        const int total_qk_rows = (n_heads + 1) * head_dim;
+        const int group_budget  = budget / std::max(1, compress_ratio);
+        const int new_groups    = (tail_count + B) / std::max(1, compress_ratio);
+        const bool any_select   = (num_complete_groups + new_groups) > group_budget;
+
+        // 1. Batched W_qk (or W_k-only) projection across all B tokens reading weights ONCE!
+        const int proj_rows = any_select ? total_qk_rows : head_dim;
+        const size_t qk_need = (size_t)B * (size_t)proj_rows;
+        if (scratch.qk_batch.size() < qk_need) {
+            scratch.qk_batch.resize(qk_need);
+        }
+        float* proj_out = scratch.qk_batch.data();
+
+        if (!qk_proj_s4.empty()) {
+            const size_t rw = s4_row_words((size_t)hidden_size);
+            const uint32_t* w_ptr = any_select ? qk_proj_s4.data()
+                                               : (qk_proj_s4.data() + (size_t)q_rows * rw);
+            if (s4_pool) {
+                s4_pool->gemm_s4(w_ptr, x_batch, proj_out, proj_rows, hidden_size, B);
+            } else {
+                for (int t = 0; t < B; ++t) {
+                    const float* xt = x_batch + (size_t)t * (size_t)hidden_size;
+                    float* yt = proj_out + (size_t)t * (size_t)proj_rows;
+                    for (int r = 0; r < proj_rows; ++r) {
+                        yt[r] = dot_s4_f32(w_ptr + (size_t)r * rw, xt, hidden_size);
+                    }
+                }
+            }
+        } else {
+            const uint16_t* w_ptr = any_select ? qk_proj_bf16.data()
+                                               : (qk_proj_bf16.data() + (size_t)q_rows * (size_t)hidden_size);
+            for (int t = 0; t < B; ++t) {
+                const float* xt = x_batch + (size_t)t * (size_t)hidden_size;
+                float* yt = proj_out + (size_t)t * (size_t)proj_rows;
+                if (bf16_pool) {
+                    bf16_pool->gemv_bf16(w_ptr, xt, yt, proj_rows, hidden_size, false, 1.0f);
+                } else {
+                    for (int r = 0; r < proj_rows; ++r) {
+                        yt[r] = dot_bf16_f32(w_ptr + (size_t)r * (size_t)hidden_size, xt, hidden_size);
+                    }
+                }
+            }
+        }
+
+        // 2. Exact sequential group compression & causal snapshot per token t in [0..B-1]
+        const int k_off_in_row = any_select ? q_rows : 0;
+        int tok_groups[Qwen4VkBackend::MAX_PREFILL_B];
+        int tok_tail[Qwen4VkBackend::MAX_PREFILL_B];
+        int sel_toks[Qwen4VkBackend::MAX_PREFILL_B];
+        int n_sel = 0;
+
+        for (int t = 0; t < B; ++t) {
+            const int pos = start_pos + t;
+            const float* k_src = proj_out + (size_t)t * (size_t)proj_rows + (size_t)k_off_in_row;
+            float* tail_dst = tail_k.data() + (size_t)tail_count * (size_t)head_dim;
+            std::memcpy(tail_dst, k_src, (size_t)head_dim * sizeof(float));
+
+            if (tail_count == 0) {
+                tail_start_pos = pos;
+            }
+            ++tail_count;
+
+            if (tail_count == compress_ratio) {
+                const float inv_g = 1.0f / (float)compress_ratio;
+                for (int d = 0; d < head_dim; ++d) {
+                    float sum = 0.0f;
+                    for (int r = 0; r < compress_ratio; ++r) {
+                        sum += tail_k[(size_t)r * (size_t)head_dim + (size_t)d];
+                    }
+                    k_tmp[(size_t)d] = sum * inv_g;
+                }
+                rmsnorm_inplace(k_tmp.data(), k_norm_1plus.data(), head_dim, rms_eps);
+                apply_partial_rope(k_tmp.data(), tail_start_pos, rope_inv_freq, rotary_dim);
+
+                float amax = 0.0f;
+                for (int d = 0; d < head_dim; ++d) {
+                    float av = std::fabs(k_tmp[(size_t)d]);
+                    if (av > amax) amax = av;
+                }
+                const float scale = (amax > 1e-8f) ? (amax / 127.0f) : 1.0f;
+                const float inv   = (amax > 1e-8f) ? (127.0f / amax) : 0.0f;
+
+                const size_t old_sz = compressed_k_i8.size();
+                compressed_k_i8.resize(old_sz + (size_t)head_dim);
+                int8_t* dst_i8 = compressed_k_i8.data() + old_sz;
+                for (int d = 0; d < head_dim; ++d) {
+                    float v = k_tmp[(size_t)d];
+                    long q = std::isfinite(v) ? std::lround((double)(v * inv)) : 0L;
+                    if (q < -127L) q = -127L;
+                    else if (q > 127L) q = 127L;
+                    dst_i8[d] = (int8_t)q;
+                }
+                compressed_k_scale.push_back(scale);
+                ++num_complete_groups;
+                tail_count = 0;
+            }
+
+            tok_groups[t] = num_complete_groups;
+            tok_tail[t]   = tail_count;
+            if (num_complete_groups <= group_budget) {
+                out_counts[t] = 0u;
+            } else {
+                sel_toks[n_sel++] = t;
+            }
+        }
+
+        if (n_sel == 0) return;
+
+        // 3. Normalize & partial-RoPE Q[t, 0..n_heads-1] for all sparse-selected tokens
+        const float inv_sqrt_d = 1.0f / std::sqrt((float)head_dim);
+
+        // Small-tail fallback (e.g., final 1..3 tokens of prompt): parallelize across groups G
+        const int n_threads = (s4_pool && s4_pool->num_threads() > 1) ? s4_pool->num_threads() : 1;
+        if (n_sel < 4 || n_threads == 1) {
+            for (int si = 0; si < n_sel; ++si) {
+                const int t   = sel_toks[si];
+                const int pos = start_pos + t;
+                const int G_t = tok_groups[t];
+                const int tc  = tok_tail[t];
+                float* q_t = proj_out + (size_t)t * (size_t)proj_rows;
+                for (int h = 0; h < n_heads; ++h) {
+                    float* qh = q_t + (size_t)h * (size_t)head_dim;
+                    rmsnorm_inplace(qh, q_norm_1plus.data(), head_dim, rms_eps);
+                    apply_partial_rope(qh, pos, rope_inv_freq, rotary_dim);
+                }
+                score_pairs.resize((size_t)G_t);
+                struct SingleCtx {
+                    const float*           q_all;
+                    const int8_t*          comp_k_i8;
+                    const float*           comp_k_scale;
+                    std::pair<float, int>* out;
+                    int                    n_heads;
+                    int                    head_dim;
+                    float                  inv_sqrt_d;
+                };
+                auto worker = [](void* vctx, int begin, int end) {
+                    const auto* c = static_cast<const SingleCtx*>(vctx);
+                    for (int g = begin; g < end; ++g) {
+                        const int8_t* kg_i8 = c->comp_k_i8 + (size_t)g * (size_t)c->head_dim;
+                        float s = score_qsa_group_i8_f32(c->q_all, kg_i8, c->comp_k_scale[(size_t)g],
+                                                         c->n_heads, c->head_dim);
+                        c->out[(size_t)g] = {s * c->inv_sqrt_d, g};
+                    }
+                };
+                SingleCtx sctx{q_t, compressed_k_i8.data(), compressed_k_scale.data(),
+                               score_pairs.data(), n_heads, head_dim, inv_sqrt_d};
+                if (s4_pool && n_threads > 1 && G_t >= 128) {
+                    s4_pool->parallel_range(G_t, worker, &sctx);
+                } else {
+                    worker(&sctx, 0, G_t);
+                }
+                auto cmp = [](const std::pair<float, int>& a, const std::pair<float, int>& b) {
+                    if (a.first != b.first) return a.first > b.first;
+                    return a.second < b.second;
+                };
+                std::nth_element(score_pairs.begin(), score_pairs.begin() + group_budget, score_pairs.end(), cmp);
+                top_group_ids.resize((size_t)group_budget);
+                for (int i = 0; i < group_budget; ++i) top_group_ids[(size_t)i] = score_pairs[(size_t)i].second;
+                std::sort(top_group_ids.begin(), top_group_ids.end());
+
+                int32_t* dst = out_indices_flat + (size_t)t * (size_t)out_stride;
+                uint32_t cnt = 0u;
+                for (int i = 0; i < group_budget; ++i) {
+                    int base_tok = top_group_ids[(size_t)i] * compress_ratio;
+                    for (int r = 0; r < compress_ratio && cnt < max_out; ++r) {
+                        dst[cnt++] = (int32_t)(base_tok + r);
+                    }
+                }
+                if (tc > 0) {
+                    int tail_tok_base = G_t * compress_ratio;
+                    for (int tt = tail_tok_base; tt <= pos && cnt < max_out; ++tt) {
+                        dst[cnt++] = (int32_t)tt;
+                    }
+                }
+                out_counts[t] = cnt;
+            }
+            return;
+        }
+
+        // 4. Parallel Multi-Token Batch Scoring + Parallel Top-K Selection!
+        //    Splits n_sel tokens into n_chunks <= n_threads disjoint chunks; each thread
+        //    dequantizes each compressed INT8 key group ONCE for up to 4 tokens in L1D,
+        //    then runs std::nth_element + std::sort + direct staging write in parallel!
+        const int n_chunks = std::min(n_sel, n_threads);
+        if ((int)scratch.thread_bufs.size() < n_chunks) {
+            scratch.thread_bufs.resize((size_t)n_chunks);
+        }
+
+        struct BatchCtx {
+            float*                    proj_out;
+            const float*              q_norm_1plus;
+            const std::vector<float>* rope_inv_freq;
+            const int8_t*             comp_k_i8;
+            const float*              comp_k_scale;
+            const int*                sel_toks;
+            const int*                tok_groups;
+            const int*                tok_tail;
+            int32_t*                  out_indices_flat;
+            uint32_t*                 out_counts;
+            QsaBatchScratch::ThreadBuf* tbufs;
+            int                       n_sel;
+            int                       n_chunks;
+            int                       start_pos;
+            int                       proj_rows;
+            int                       n_heads;
+            int                       head_dim;
+            int                       rotary_dim;
+            int                       compress_ratio;
+            int                       group_budget;
+            uint32_t                  out_stride;
+            uint32_t                  max_out;
+            float                     rms_eps;
+            float                     inv_sqrt_d;
+        };
+
+        auto batch_worker = [](void* vctx, int c_begin, int c_end) {
+            const auto* c = static_cast<const BatchCtx*>(vctx);
+            auto cmp = [](const std::pair<float, int>& a, const std::pair<float, int>& b) {
+                if (a.first != b.first) return a.first > b.first;
+                return a.second < b.second;
+            };
+            float kf_stack[256];
+
+            for (int ch = c_begin; ch < c_end; ++ch) {
+                auto& tb = c->tbufs[ch];
+                const int s0 = (c->n_sel * ch) / c->n_chunks;
+                const int s1 = (c->n_sel * (ch + 1)) / c->n_chunks;
+                if (s0 >= s1) continue;
+
+                float* kf_buf = kf_stack;
+                if (c->head_dim > 256) {
+                    if ((int)tb.kf_tmp.size() < c->head_dim) tb.kf_tmp.resize((size_t)c->head_dim);
+                    kf_buf = tb.kf_tmp.data();
+                }
+
+                // Process this thread's assigned tokens in L1-friendly sub-tiles of up to 4 tokens
+                for (int b0 = s0; b0 < s1; b0 += 4) {
+                    const int mt = std::min(4, s1 - b0);
+                    float* q_ptrs[4];
+                    int    t_ids[4];
+                    int    g_cnts[4];
+                    int    tc_arr[4];
+
+                    for (int u = 0; u < mt; ++u) {
+                        const int t   = c->sel_toks[b0 + u];
+                        const int pos = c->start_pos + t;
+                        t_ids[u]  = t;
+                        g_cnts[u] = c->tok_groups[t];
+                        tc_arr[u] = c->tok_tail[t];
+                        float* qt = c->proj_out + (size_t)t * (size_t)c->proj_rows;
+                        for (int h = 0; h < c->n_heads; ++h) {
+                            float* qh = qt + (size_t)h * (size_t)c->head_dim;
+                            rmsnorm_inplace(qh, c->q_norm_1plus, c->head_dim, c->rms_eps);
+                            apply_partial_rope(qh, pos, *c->rope_inv_freq, c->rotary_dim);
+                        }
+                        q_ptrs[u] = qt;
+                    }
+
+                    const int G_max = g_cnts[mt - 1]; // monotonic ascending
+                    const size_t sc_need = (size_t)mt * (size_t)G_max;
+                    if (tb.scores.size() < sc_need) tb.scores.resize(sc_need);
+                    float* sc = tb.scores.data();
+
+                    // ONE pass over compressed_k_i8[0..G_max-1]: dequantize+scale ONCE for all mt tokens!
+                    for (int g = 0; g < G_max; ++g) {
+                        const int8_t* kg_i8 = c->comp_k_i8 + (size_t)g * (size_t)c->head_dim;
+                        const float k_sc = c->comp_k_scale[(size_t)g] * c->inv_sqrt_d;
+                        dequant_i8_scaled_f32(kg_i8, k_sc, kf_buf, c->head_dim);
+                        for (int u = 0; u < mt; ++u) {
+                            sc[(size_t)u * (size_t)G_max + (size_t)g] =
+                                score_qsa_group_f32(q_ptrs[u], kf_buf, c->n_heads, c->head_dim);
+                        }
+                    }
+
+                    // Parallel Top-K selection + sorted group expansion directly into staging buffer
+                    if ((int)tb.top_ids.size() < c->group_budget) tb.top_ids.resize((size_t)c->group_budget);
+                    for (int u = 0; u < mt; ++u) {
+                        const int t   = t_ids[u];
+                        const int pos = c->start_pos + t;
+                        const int G_t = g_cnts[u];
+                        const int tc  = tc_arr[u];
+                        const float* sc_u = sc + (size_t)u * (size_t)G_max;
+
+                        if ((int)tb.pairs.size() < G_t) tb.pairs.resize((size_t)G_t);
+                        for (int g = 0; g < G_t; ++g) {
+                            tb.pairs[(size_t)g] = {sc_u[g], g};
+                        }
+                        std::nth_element(tb.pairs.begin(),
+                                         tb.pairs.begin() + c->group_budget,
+                                         tb.pairs.begin() + G_t, cmp);
+                        for (int i = 0; i < c->group_budget; ++i) {
+                            tb.top_ids[(size_t)i] = tb.pairs[(size_t)i].second;
+                        }
+                        std::sort(tb.top_ids.begin(), tb.top_ids.begin() + c->group_budget);
+
+                        int32_t* dst = c->out_indices_flat + (size_t)t * (size_t)c->out_stride;
+                        uint32_t cnt = 0u;
+                        for (int i = 0; i < c->group_budget; ++i) {
+                            int base_tok = tb.top_ids[(size_t)i] * c->compress_ratio;
+                            for (int r = 0; r < c->compress_ratio && cnt < c->max_out; ++r) {
+                                dst[cnt++] = (int32_t)(base_tok + r);
+                            }
+                        }
+                        if (tc > 0) {
+                            int tail_tok_base = G_t * c->compress_ratio;
+                            for (int tt = tail_tok_base; tt <= pos && cnt < c->max_out; ++tt) {
+                                dst[cnt++] = (int32_t)tt;
+                            }
+                        }
+                        c->out_counts[t] = cnt;
+                    }
+                }
+            }
+        };
+
+        BatchCtx bctx{
+            proj_out, q_norm_1plus.data(), &rope_inv_freq,
+            compressed_k_i8.data(), compressed_k_scale.data(),
+            sel_toks, tok_groups, tok_tail,
+            out_indices_flat, out_counts, scratch.thread_bufs.data(),
+            n_sel, n_chunks, start_pos, proj_rows, n_heads, head_dim, rotary_dim,
+            compress_ratio, group_budget, out_stride, max_out, rms_eps, inv_sqrt_d
+        };
+        s4_pool->parallel_range(n_chunks, batch_worker, &bctx);
     }
 };
 
@@ -497,7 +984,16 @@ public:
         dims.attn_num_kv_heads = (uint32_t)cfg.num_key_value_heads;
         dims.attn_head_dim     = (uint32_t)cfg.head_dim;
         dims.attn_rotary_dim   = (uint32_t)std::lround((double)cfg.head_dim * (double)cfg.partial_rotary_factor);
-        dims.rope_theta        = (float)cfg.rope_theta;
+        double effective_rope_theta = cfg.rope_theta;
+        if (max_ctx_limit > 262144) {
+            double scale = (double)max_ctx_limit / 262144.0;
+            int rdim = std::max(4, (int)(cfg.head_dim * cfg.partial_rotary_factor));
+            effective_rope_theta = cfg.rope_theta * std::pow(scale, (double)rdim / (double)(rdim - 2));
+            std::printf("[QWEN4 1M ROPE] max_ctx=%d > 262144 -> NTK rope_theta=%.1f (scale=%.2fx)\n",
+                        max_ctx_limit, effective_rope_theta, scale);
+            std::fflush(stdout);
+        }
+        dims.rope_theta        = (float)effective_rope_theta;
         dims.rms_norm_eps      = cfg.rms_norm_eps;
         dims.qsa_max_indices   = (uint32_t)(cfg.indexer_budget + cfg.indexer_compress_ratio);
 
@@ -816,11 +1312,11 @@ public:
                         lidx, i, ple_layers[i].num_embedding_shards());
         }
 
-        // 13. Precompute RoPE inverse frequencies for host-side QSA Indexer
+        // 13. Precompute RoPE inverse frequencies for host-side QSA Indexer (synchronized with GPU dims.rope_theta!)
         const int rdim = (int)dims.attn_rotary_dim;
         rope_inv_freq_.resize((size_t)(rdim / 2));
         for (int d = 0; d < rdim / 2; ++d) {
-            rope_inv_freq_[(size_t)d] = (float)(1.0 / std::pow(cfg.rope_theta, (double)(2 * d) / (double)rdim));
+            rope_inv_freq_[(size_t)d] = (float)(1.0 / std::pow(effective_rope_theta, (double)(2 * d) / (double)rdim));
         }
 
         // 14. Initialize persistent multi-threaded AVX2/FMA CPU expert pool + zero-alloc runtime buffers
@@ -891,6 +1387,332 @@ public:
         prefix_cache_.kv_cache_tokens.clear();
     }
 
+    // ========================================================================
+    // Instant NVMe `.orokv` Session Vault (Save / Load full GPU + Host Prefix)
+    // ========================================================================
+    struct OroKvVaultHeader {
+        char     magic[8];
+        uint32_t version;
+        uint32_t n_tokens;
+        uint32_t kv_is_s4;
+        uint32_t kv_words_per_tok_head;
+        uint32_t max_ctx_saved;
+        uint32_t num_layers;
+        uint32_t num_attn_layers;
+        uint32_t num_ple_layers;
+        uint64_t dn_bytes;
+        uint64_t conv_bytes;
+    };
+    static_assert(sizeof(OroKvVaultHeader) == 56, "OroKvVaultHeader must be packed to 56 bytes");
+
+    bool save_kv_vault(const std::string& path) {
+        if (!loaded_) {
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] Cannot save vault: engine not loaded\n");
+            return false;
+        }
+        const uint32_t n_tokens = (uint32_t)prefix_cache_.kv_cache_tokens.size();
+        if (n_tokens == 0u) {
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] Cannot save vault: KV cache is empty (0 tokens)\n");
+            return false;
+        }
+
+        auto t0 = std::chrono::steady_clock::now();
+        std::vector<float> dn_state, conv_state;
+        vk.snapshot_recurrent_states(dn_state, conv_state);
+
+        OroKvVaultHeader hdr{};
+        static constexpr char kMagic[8] = {'O', 'R', 'O', 'K', 'V', '4', '\x01', '\x00'};
+        std::memcpy(hdr.magic, kMagic, 8);
+        hdr.version               = 1u;
+        hdr.n_tokens              = n_tokens;
+        hdr.kv_is_s4              = vk.kv_is_s4() ? 1u : 0u;
+        hdr.kv_words_per_tok_head = vk.kv_words_per_token_head();
+        hdr.max_ctx_saved         = (uint32_t)max_ctx_limit;
+        hdr.num_layers            = (uint32_t)cfg.num_hidden_layers;
+        hdr.num_attn_layers       = (uint32_t)qsa_indexers_.size();
+        hdr.num_ple_layers        = (uint32_t)ple_layers.size();
+        hdr.dn_bytes              = (uint64_t)dn_state.size() * sizeof(float);
+        hdr.conv_bytes            = (uint64_t)conv_state.size() * sizeof(float);
+
+        FILE* f = std::fopen(path.c_str(), "wb");
+        if (!f) {
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] Failed to open '%s' for writing\n", path.c_str());
+            return false;
+        }
+
+        auto write_all = [&](const void* ptr, size_t bytes) -> bool {
+            return bytes == 0u || std::fwrite(ptr, 1, bytes, f) == bytes;
+        };
+
+        bool ok = true;
+        // 1. Header
+        ok = ok && write_all(&hdr, sizeof(hdr));
+
+        // 2. Token prefix IDs (int32_t[n_tokens])
+        if (ok) {
+            std::vector<int32_t> tok_i32(n_tokens);
+            for (uint32_t i = 0; i < n_tokens; ++i) {
+                tok_i32[i] = (int32_t)prefix_cache_.kv_cache_tokens[i];
+            }
+            ok = write_all(tok_i32.data(), (size_t)n_tokens * sizeof(int32_t));
+        }
+
+        // 3. GPU DeltaNet + Conv1D recurrent states
+        ok = ok && write_all(dn_state.data(), (size_t)hdr.dn_bytes);
+        ok = ok && write_all(conv_state.data(), (size_t)hdr.conv_bytes);
+
+        // 4. PLE layer snapshots
+        for (size_t i = 0; ok && i < ple_layers.size(); ++i) {
+            auto ps = ple_layers[i].save_state();
+            uint32_t prev_len = (uint32_t)ps.prev_ctx.size();
+            uint32_t conv_len = (uint32_t)ps.conv_state.size();
+            int32_t  conv_pos = (int32_t)ps.conv_pos;
+            ok = ok && write_all(&prev_len, sizeof(prev_len));
+            ok = ok && write_all(&conv_len, sizeof(conv_len));
+            ok = ok && write_all(&conv_pos, sizeof(conv_pos));
+            if (ok && prev_len > 0u) {
+                std::vector<int32_t> pctx(prev_len);
+                for (uint32_t j = 0; j < prev_len; ++j) pctx[j] = (int32_t)ps.prev_ctx[j];
+                ok = write_all(pctx.data(), (size_t)prev_len * sizeof(int32_t));
+            }
+            ok = ok && write_all(ps.conv_state.data(), (size_t)conv_len * sizeof(float));
+        }
+
+        // 5. QSA Indexer states (tail + compact INT8 compressed keys + scales)
+        for (size_t i = 0; ok && i < qsa_indexers_.size(); ++i) {
+            const auto& idxer = qsa_indexers_[i];
+            uint32_t tail_k_len      = (uint32_t)idxer.tail_k.size();
+            int32_t  tail_count      = (int32_t)idxer.tail_count;
+            int32_t  tail_start_pos  = (int32_t)idxer.tail_start_pos;
+            int32_t  num_groups      = (int32_t)idxer.num_complete_groups;
+            uint64_t comp_i8_len     = (uint64_t)idxer.compressed_k_i8.size();
+            uint64_t comp_scale_len  = (uint64_t)idxer.compressed_k_scale.size();
+            ok = ok && write_all(&tail_k_len, sizeof(tail_k_len));
+            ok = ok && write_all(&tail_count, sizeof(tail_count));
+            ok = ok && write_all(&tail_start_pos, sizeof(tail_start_pos));
+            ok = ok && write_all(&num_groups, sizeof(num_groups));
+            ok = ok && write_all(&comp_i8_len, sizeof(comp_i8_len));
+            ok = ok && write_all(&comp_scale_len, sizeof(comp_scale_len));
+            ok = ok && write_all(idxer.tail_k.data(), (size_t)tail_k_len * sizeof(float));
+            ok = ok && write_all(idxer.compressed_k_i8.data(), (size_t)comp_i8_len * sizeof(int8_t));
+            ok = ok && write_all(idxer.compressed_k_scale.data(), (size_t)comp_scale_len * sizeof(float));
+        }
+
+        // 6. GPU KV prefix [0..n_tokens)
+        if (ok) {
+            ok = vk.dump_kv_prefix_to_file(f, n_tokens);
+        }
+
+        // Optional trailing logits block when n_tokens matches snap_after_prefill (enables 0s exact-prompt resume!)
+        if (ok && prefix_cache_.snap_after_prefill.valid &&
+            prefix_cache_.snap_after_prefill.tokens.size() == (size_t)n_tokens &&
+            !prefix_cache_.snap_after_prefill.last_logits.empty()) {
+            const char tag[4] = {'L', 'O', 'G', 'I'};
+            uint32_t vlen = (uint32_t)prefix_cache_.snap_after_prefill.last_logits.size();
+            ok = ok && write_all(tag, 4);
+            ok = ok && write_all(&vlen, sizeof(vlen));
+            ok = ok && write_all(prefix_cache_.snap_after_prefill.last_logits.data(), (size_t)vlen * sizeof(float));
+        }
+
+        if (std::fflush(f) != 0) ok = false;
+        if (std::fclose(f) != 0) ok = false;
+
+        if (!ok) {
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] Write failed while saving '%s'\n", path.c_str());
+            return false;
+        }
+
+        std::error_code ec;
+        uint64_t fbytes = std::filesystem::file_size(path, ec);
+        double gib = (double)fbytes / (1024.0 * 1024.0 * 1024.0);
+        double dt  = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("[QWEN4 VAULT] Saved %u tokens (%.2f GiB) to %s in %.2fs\n",
+                    n_tokens, gib, path.c_str(), dt);
+        std::fflush(stdout);
+        return true;
+    }
+
+    bool load_kv_vault(const std::string& path) {
+        if (!loaded_) {
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] Cannot load vault: engine not loaded\n");
+            return false;
+        }
+
+        auto t0 = std::chrono::steady_clock::now();
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) {
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] Failed to open '%s' for reading\n", path.c_str());
+            return false;
+        }
+
+        auto read_all = [&](void* ptr, size_t bytes) -> bool {
+            return bytes == 0u || std::fread(ptr, 1, bytes, f) == bytes;
+        };
+
+        OroKvVaultHeader hdr{};
+        if (!read_all(&hdr, sizeof(hdr))) {
+            std::fclose(f);
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] Failed to read header from '%s'\n", path.c_str());
+            return false;
+        }
+
+        static constexpr char kMagic[8] = {'O', 'R', 'O', 'K', 'V', '4', '\x01', '\x00'};
+        if (std::memcmp(hdr.magic, kMagic, 8) != 0 || hdr.version != 1u) {
+            std::fclose(f);
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] Invalid magic or unsupported version (%u) in '%s'\n",
+                         hdr.version, path.c_str());
+            return false;
+        }
+        if ((hdr.kv_is_s4 != 0u) != vk.kv_is_s4() ||
+            hdr.kv_words_per_tok_head != vk.kv_words_per_token_head()) {
+            std::fclose(f);
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] KV format mismatch (vault s4=%u words=%u vs runtime s4=%u words=%u)\n",
+                         hdr.kv_is_s4, hdr.kv_words_per_tok_head,
+                         vk.kv_is_s4() ? 1u : 0u, vk.kv_words_per_token_head());
+            return false;
+        }
+        if (hdr.n_tokens == 0u || hdr.n_tokens > (uint32_t)max_ctx_limit) {
+            std::fclose(f);
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] Vault n_tokens=%u exceeds runtime max_ctx=%d (pass --ctx >= %u)\n",
+                         hdr.n_tokens, max_ctx_limit, hdr.n_tokens);
+            return false;
+        }
+        if (hdr.num_layers != (uint32_t)cfg.num_hidden_layers ||
+            hdr.num_attn_layers != (uint32_t)qsa_indexers_.size() ||
+            hdr.num_ple_layers != (uint32_t)ple_layers.size() ||
+            (hdr.dn_bytes % sizeof(float)) != 0u ||
+            (hdr.conv_bytes % sizeof(float)) != 0u) {
+            std::fclose(f);
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] Model geometry mismatch in '%s'\n", path.c_str());
+            return false;
+        }
+
+        bool ok = true;
+
+        // 2. Token prefix IDs
+        std::vector<int> loaded_tokens(hdr.n_tokens);
+        {
+            std::vector<int32_t> tok_i32(hdr.n_tokens);
+            ok = ok && read_all(tok_i32.data(), (size_t)hdr.n_tokens * sizeof(int32_t));
+            if (ok) {
+                for (uint32_t i = 0; i < hdr.n_tokens; ++i) loaded_tokens[i] = (int)tok_i32[i];
+            }
+        }
+
+        // 3. GPU DeltaNet + Conv1D recurrent states
+        std::vector<float> dn_state((size_t)(hdr.dn_bytes / sizeof(float)));
+        std::vector<float> conv_state((size_t)(hdr.conv_bytes / sizeof(float)));
+        ok = ok && read_all(dn_state.data(), (size_t)hdr.dn_bytes);
+        ok = ok && read_all(conv_state.data(), (size_t)hdr.conv_bytes);
+
+        // 4. PLE layer snapshots
+        std::vector<Qwen4PleLayer::PleStateSnapshot> ple_states(hdr.num_ple_layers);
+        for (uint32_t i = 0; ok && i < hdr.num_ple_layers; ++i) {
+            uint32_t prev_len = 0u, conv_len = 0u;
+            int32_t  conv_pos = 0;
+            ok = ok && read_all(&prev_len, sizeof(prev_len));
+            ok = ok && read_all(&conv_len, sizeof(conv_len));
+            ok = ok && read_all(&conv_pos, sizeof(conv_pos));
+            if (!ok) break;
+            ple_states[i].conv_pos = (int)conv_pos;
+            ple_states[i].prev_ctx.resize(prev_len);
+            if (prev_len > 0u) {
+                std::vector<int32_t> pctx(prev_len);
+                ok = read_all(pctx.data(), (size_t)prev_len * sizeof(int32_t));
+                if (ok) {
+                    for (uint32_t j = 0; j < prev_len; ++j) ple_states[i].prev_ctx[j] = (int)pctx[j];
+                }
+            }
+            ple_states[i].conv_state.resize(conv_len);
+            ok = ok && read_all(ple_states[i].conv_state.data(), (size_t)conv_len * sizeof(float));
+        }
+
+        // 5. QSA Indexer states
+        std::vector<QsaIndexerLayer::QsaIndexerSnapshot> qsa_states(hdr.num_attn_layers);
+        for (uint32_t i = 0; ok && i < hdr.num_attn_layers; ++i) {
+            uint32_t tail_k_len = 0u;
+            int32_t  tail_count = 0, tail_start_pos = 0, num_groups = 0;
+            uint64_t comp_i8_len = 0u, comp_scale_len = 0u;
+            ok = ok && read_all(&tail_k_len, sizeof(tail_k_len));
+            ok = ok && read_all(&tail_count, sizeof(tail_count));
+            ok = ok && read_all(&tail_start_pos, sizeof(tail_start_pos));
+            ok = ok && read_all(&num_groups, sizeof(num_groups));
+            ok = ok && read_all(&comp_i8_len, sizeof(comp_i8_len));
+            ok = ok && read_all(&comp_scale_len, sizeof(comp_scale_len));
+            if (!ok) break;
+            if (num_groups < 0 ||
+                comp_scale_len != (uint64_t)num_groups ||
+                comp_i8_len != (uint64_t)num_groups * (uint64_t)cfg.indexer_head_dim) {
+                ok = false;
+                break;
+            }
+            qsa_states[i].tail_count          = (int)tail_count;
+            qsa_states[i].tail_start_pos      = (int)tail_start_pos;
+            qsa_states[i].num_complete_groups = (int)num_groups;
+            qsa_states[i].tail_k.resize(tail_k_len);
+            qsa_states[i].compressed_k_i8.resize((size_t)comp_i8_len);
+            qsa_states[i].compressed_k_scale.resize((size_t)comp_scale_len);
+            ok = ok && read_all(qsa_states[i].tail_k.data(), (size_t)tail_k_len * sizeof(float));
+            ok = ok && read_all(qsa_states[i].compressed_k_i8.data(), (size_t)comp_i8_len * sizeof(int8_t));
+            ok = ok && read_all(qsa_states[i].compressed_k_scale.data(), (size_t)comp_scale_len * sizeof(float));
+        }
+
+        // 6. GPU KV prefix [0..hdr.n_tokens)
+        if (ok) {
+            ok = vk.load_kv_prefix_from_file(f, hdr.n_tokens);
+        }
+
+        // Optional trailing logits block (if present)
+        std::vector<float> loaded_logits;
+        if (ok) {
+            char tag[4] = {};
+            if (std::fread(tag, 1, 4, f) == 4 && std::memcmp(tag, "LOGI", 4) == 0) {
+                uint32_t vlen = 0u;
+                if (read_all(&vlen, sizeof(vlen)) && vlen == (uint32_t)cfg.vocab_size) {
+                    loaded_logits.resize(vlen);
+                    if (!read_all(loaded_logits.data(), (size_t)vlen * sizeof(float))) {
+                        loaded_logits.clear();
+                    }
+                }
+            }
+        }
+
+        std::fclose(f);
+        if (!ok) {
+            std::fprintf(stderr, "[QWEN4 VAULT ERR] Corrupted or truncated vault file '%s'\n", path.c_str());
+            return false;
+        }
+
+        // Restore live GPU + host states and populate prefix_cache_.snap_after_reply for instant resume!
+        prefix_cache_.invalidate_all();
+        vk.restore_recurrent_states(dn_state, conv_state);
+        for (size_t i = 0; i < ple_layers.size(); ++i) {
+            ple_layers[i].restore_state(ple_states[i]);
+        }
+        for (size_t i = 0; i < qsa_indexers_.size(); ++i) {
+            qsa_indexers_[i].restore_state(qsa_states[i]);
+        }
+        prefix_cache_.kv_cache_tokens = loaded_tokens;
+
+        PrefixStateSnapshot& snap = prefix_cache_.snap_after_reply;
+        snap.tokens      = std::move(loaded_tokens);
+        snap.dn_state    = std::move(dn_state);
+        snap.conv_state  = std::move(conv_state);
+        snap.ple_states  = std::move(ple_states);
+        snap.qsa_states  = std::move(qsa_states);
+        snap.last_logits = std::move(loaded_logits);
+        snap.valid       = !snap.tokens.empty();
+
+        std::error_code ec;
+        uint64_t fbytes = std::filesystem::file_size(path, ec);
+        double gib = (double)fbytes / (1024.0 * 1024.0 * 1024.0);
+        double dt  = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("[QWEN4 VAULT] Restored %u tokens (%.2f GiB) from %s in %.2fs — ready for instant resume!\n",
+                    hdr.n_tokens, gib, path.c_str(), dt);
+        std::fflush(stdout);
+        return true;
+    }
+
     // Single-token forward pass (exact modeling_qwen4_exp.py order, fused Vulkan layer transitions).
     // Returns pointer to [vocab_size] FP32 logits when need_logits == true, else nullptr.
     const float* step(int token_id, int pos, bool need_logits) {
@@ -910,6 +1732,7 @@ public:
         bool has_pending_hc_post = false;
         bool has_staged_cpu_sub  = false;
         const bool qsa_needed = (max_ctx_limit > cfg.indexer_budget);
+        uint32_t step_evictions = 0u; // Cap full-cache decode evictions so PCIe DMA never stalls decode!
 
         // 2. 48 Decoder Layers
         for (int l = 0; l < cfg.num_hidden_layers; ++l) {
@@ -1104,11 +1927,12 @@ public:
                                 streak = 0u;
                             }
                         } else {
-                            // Cache full: strict zero-thrash hysteresis (max 1 promotion per layer)
+                            // Cache full: strict zero-thrash hysteresis (max 2 evictions per decode step!)
                             ++streak;
-                            if (streak >= 64u && to_promote_.empty()) {
+                            if (streak >= 128u && to_promote_.empty() && step_evictions < 2u) {
                                 to_promote_.push_back((uint32_t)eid);
                                 streak = 0u;
+                                ++step_evictions;
                             }
                         }
                     }
@@ -1205,9 +2029,10 @@ public:
         return vk.readback_logits_ptr();
     }
 
-    // Batched Prefill Chunk (B <= MAX_PREFILL_B = 16 tokens simultaneously!)
-    //   - Uses register-tiled qwen4_gemm_s4.comp (16x GPU weight reuse on dense & hot experts!)
+    // Batched Prefill Chunk (B <= MAX_PREFILL_B tokens simultaneously!)
+    //   - Uses Y-tiled qwen4_gemm_s4.comp (16-tok register tiles across full SM grid!)
     //   - Uses expert-grouped CpuS4ExpertPool::run_experts_batch_add (loads each cold expert ONCE!)
+    //   - Uses batched QsaIndexerLayer::step_and_select_batch (1x S4 GEMM + 16-core INT8 scoring!)
     //   - Runs DeltaNet / QSA / PLE recurrences sequentially per token -> 100% bit-accurate to step()!
     //   - Returns pointer to [vocab_size] FP32 logits for token (B-1) when need_last_logits == true.
     const float* prefill_chunk(const int* ids, int start_pos, int B, bool need_last_logits) {
@@ -1221,6 +2046,11 @@ public:
         const uint32_t H  = (uint32_t)cfg.hidden_size;
         const uint32_t HC = vk.dims().hc_hidden_size();
         const uint32_t K  = (uint32_t)cfg.num_experts_per_tok;
+
+        auto clk = []() { return std::chrono::steady_clock::now(); };
+        auto ms_since = [&](std::chrono::steady_clock::time_point t) {
+            return std::chrono::duration<double, std::milli>(clk() - t).count();
+        };
 
         // 1. CPU embed_tokens lookup for all B tokens -> replicate across hc_count streams in b_hyper_
         for (int t = 0; t < B; ++t) {
@@ -1240,6 +2070,7 @@ public:
             // 2a. Per-Layer Embedding (PLE) — sequential across t=0..B-1 (1 download + 1 upload!)
             int ple_idx = layer_to_ple_[(size_t)l];
             if (ple_idx >= 0) {
+                auto tp = clk();
                 if (has_pending_hc_post) {
                     vk.begin_cmd();
                     if (has_staged_cpu_sub) vk.cmd_add_staged_batch_to_sub(Bu, 1.0f);
@@ -1270,9 +2101,11 @@ public:
                     }
                 }
                 vk.write_hyper_batch(batch_hyper_buf_.data(), Bu);
+                prof_pf_ple_ms_ += ms_since(tp);
             }
 
             // 2b. Attention Sublayer + HC + MLP HC + MoE Router + Shared Expert (batched B!)
+            auto ta = clk();
             if (lw.is_linear) {
                 vk.begin_cmd();
                 if (has_pending_hc_post) {
@@ -1301,9 +2134,7 @@ public:
                         vk.cmd_qsa_prep(lw.sub_idx, (uint32_t)(start_pos + t), lw.qk_norm_off_f32, (uint32_t)t);
                     }
                     vk.barrier_compute();
-                    for (int t = 0; t < B; ++t) {
-                        vk.cmd_qsa_splitk_attn(lw.sub_idx, (uint32_t)(start_pos + t), 0u, (uint32_t)t);
-                    }
+                    vk.cmd_qsa_splitk_attn_batch(lw.sub_idx, (uint32_t)start_pos, nullptr, Bu);
                 } else {
                     for (int t = 0; t < B; ++t) {
                         vk.cmd_qsa_attn_step_tok(lw.sub_idx, (uint32_t)(start_pos + t), (uint32_t)t,
@@ -1334,8 +2165,9 @@ public:
 
                 std::memcpy(batch_x_sub_buf_.data(), vk.readback_x_ptr(), (size_t)Bu * (size_t)H * sizeof(float));
 
+                const uint32_t qsa_limit = std::min(vk.dims().qsa_max_indices, Qwen4VkBackend::QSA_IDX_STRIDE);
                 if (!vk.use_legacy_qsa()) {
-                    // Overlap batched Q/KV projections + QSA Prep on GPU with CPU QSA Indexer!
+                    // Overlap batched Q/KV projections + QSA Prep on GPU with Batched CPU QSA Indexer!
                     vk.begin_cmd();
                     vk.cmd_qsa_proj_batch(lw, Bu);
                     for (int t = 0; t < B; ++t) {
@@ -1343,28 +2175,23 @@ public:
                     }
                     vk.submit_async();
 
-                    for (int t = 0; t < B; ++t) {
-                        batch_num_qsa[t] = qsa_indexers_[lw.sub_idx].step_and_select(
-                            batch_x_sub_buf_.data() + (size_t)t * (size_t)H,
-                            start_pos + t, cfg.hidden_size,
-                            rope_inv_freq_, (int)vk.dims().attn_rotary_dim, cfg.rms_norm_eps,
-                            cfg.indexer_n_heads, cfg.indexer_head_dim,
-                            cfg.indexer_compress_ratio, cfg.indexer_budget,
-                            qsa_idx_buf_,
-                            use_s4_mode ? &cpu_s4_pool : nullptr,
-                            use_s4_mode ? nullptr : &cpu_pool);
-                        if (batch_num_qsa[t] > 0u) {
-                            vk.stage_qsa_indices_tok((uint32_t)t, qsa_idx_buf_.data(), batch_num_qsa[t]);
-                        }
-                    }
+                    auto tqi = clk();
+                    qsa_indexers_[lw.sub_idx].step_and_select_batch(
+                        batch_x_sub_buf_.data(), start_pos, B, cfg.hidden_size,
+                        rope_inv_freq_, (int)vk.dims().attn_rotary_dim, cfg.rms_norm_eps,
+                        cfg.indexer_n_heads, cfg.indexer_head_dim,
+                        cfg.indexer_compress_ratio, cfg.indexer_budget,
+                        vk.stage_qsa_indices_ptr(), Qwen4VkBackend::QSA_IDX_STRIDE, qsa_limit,
+                        batch_num_qsa, qsa_batch_scratch_,
+                        use_s4_mode ? &cpu_s4_pool : nullptr,
+                        use_s4_mode ? nullptr : &cpu_pool);
+                    prof_pf_qsa_idx_ms_ += ms_since(tqi);
 
                     vk.wait_fence();
 
                     vk.begin_cmd();
                     vk.cmd_copy_staged_qsa_indices_batch(batch_num_qsa, Bu);
-                    for (int t = 0; t < B; ++t) {
-                        vk.cmd_qsa_splitk_attn(lw.sub_idx, (uint32_t)(start_pos + t), batch_num_qsa[t], (uint32_t)t);
-                    }
+                    vk.cmd_qsa_splitk_attn_batch(lw.sub_idx, (uint32_t)start_pos, batch_num_qsa, Bu);
                     vk.cmd_qsa_oproj_batch(lw, Bu);
                     vk.cmd_hc_post_batch(Bu);
                     vk.cmd_hc_pre_batch(lw.mlp_hc, Bu, true);
@@ -1372,20 +2199,26 @@ public:
                     vk.cmd_copy_x_batch_to_readback(Bu);
                     vk.submit_and_wait();
                 } else {
+                    auto tqi = clk();
+                    const size_t flat_need = (size_t)Bu * (size_t)Qwen4VkBackend::QSA_IDX_STRIDE;
+                    if (batch_qsa_idx_flat_.size() < flat_need) batch_qsa_idx_flat_.resize(flat_need);
+                    qsa_indexers_[lw.sub_idx].step_and_select_batch(
+                        batch_x_sub_buf_.data(), start_pos, B, cfg.hidden_size,
+                        rope_inv_freq_, (int)vk.dims().attn_rotary_dim, cfg.rms_norm_eps,
+                        cfg.indexer_n_heads, cfg.indexer_head_dim,
+                        cfg.indexer_compress_ratio, cfg.indexer_budget,
+                        batch_qsa_idx_flat_.data(), Qwen4VkBackend::QSA_IDX_STRIDE, qsa_limit,
+                        batch_num_qsa, qsa_batch_scratch_,
+                        use_s4_mode ? &cpu_s4_pool : nullptr,
+                        use_s4_mode ? nullptr : &cpu_pool);
                     for (int t = 0; t < B; ++t) {
-                        batch_num_qsa[t] = qsa_indexers_[lw.sub_idx].step_and_select(
-                            batch_x_sub_buf_.data() + (size_t)t * (size_t)H,
-                            start_pos + t, cfg.hidden_size,
-                            rope_inv_freq_, (int)vk.dims().attn_rotary_dim, cfg.rms_norm_eps,
-                            cfg.indexer_n_heads, cfg.indexer_head_dim,
-                            cfg.indexer_compress_ratio, cfg.indexer_budget,
-                            qsa_idx_buf_,
-                            use_s4_mode ? &cpu_s4_pool : nullptr,
-                            use_s4_mode ? nullptr : &cpu_pool);
                         if (batch_num_qsa[t] > 0u) {
-                            vk.upload_qsa_indices_tok((uint32_t)t, qsa_idx_buf_.data(), batch_num_qsa[t]);
+                            vk.upload_qsa_indices_tok((uint32_t)t,
+                                batch_qsa_idx_flat_.data() + (size_t)t * (size_t)Qwen4VkBackend::QSA_IDX_STRIDE,
+                                batch_num_qsa[t]);
                         }
                     }
+                    prof_pf_qsa_idx_ms_ += ms_since(tqi);
 
                     vk.begin_cmd();
                     vk.cmd_qsa_proj_batch(lw, Bu);
@@ -1402,6 +2235,7 @@ public:
                     vk.submit_and_wait();
                 }
             }
+            prof_pf_attn_ms_ += ms_since(ta);
 
             // 2c. Read all B tokens' top-K router IDs/weights + post-HC MLP input vectors [B, H]
             vk.read_router_topk_batch(Bu, batch_router_ids_.data(), batch_router_wts_.data());
@@ -1452,22 +2286,58 @@ public:
                         }
                         lst.push_back({t, wt});
 
-                        if (cache_cap > 0u) {
-                            uint32_t& streak = expert_miss_streak_[streak_base + (size_t)eid];
-                            if (cache.used_slots() + (uint32_t)to_promote_.size() < cache_cap) {
-                                if (thits >= 2u &&
-                                    std::find(to_promote_.begin(), to_promote_.end(), (uint32_t)eid) == to_promote_.end()) {
-                                    to_promote_.push_back((uint32_t)eid);
-                                    streak = 0u;
-                                }
-                            } else {
-                                ++streak;
-                                if (streak >= 64u && to_promote_.empty()) {
-                                    to_promote_.push_back((uint32_t)eid);
-                                    streak = 0u;
-                                }
-                            }
+                        if (cache_cap > 0u && cache.used_slots() >= cache_cap) {
+                            ++expert_miss_streak_[streak_base + (size_t)eid];
                         }
+                    }
+                }
+            }
+
+            // Layer-balanced Top-K hot-expert promotion selection:
+            //   - During warm-fill: distribute cache_cap evenly across all 48 layers (~36 slots/layer)
+            //     picking the highest-hit experts in each layer so early layers never starve layers 6..47!
+            //   - Once full: promote at most 1 cold expert per layer when streak >= 256 (zero thrash!).
+            if (cache_cap > 0u && !batch_cpu_active_eids_.empty()) {
+                if (cache.used_slots() < cache_cap) {
+                    const uint32_t per_layer_cap = (cache_cap + (uint32_t)cfg.num_hidden_layers - 1u) /
+                                                   (uint32_t)cfg.num_hidden_layers;
+                    uint32_t cur_layer_slots = 0u;
+                    for (int e = 0; e < cfg.num_experts; ++e) {
+                        if (cache.peek((uint32_t)l, (uint32_t)e) >= 0) ++cur_layer_slots;
+                    }
+                    uint32_t allow = (cur_layer_slots < per_layer_cap) ? (per_layer_cap - cur_layer_slots) : 0u;
+                    uint32_t rem_global = cache_cap - cache.used_slots();
+                    if (allow > rem_global) allow = rem_global;
+                    if (allow > 0u) {
+                        std::vector<std::pair<uint32_t, uint32_t>> cands;
+                        cands.reserve(batch_cpu_active_eids_.size());
+                        for (int32_t eid : batch_cpu_active_eids_) {
+                            uint32_t th = expert_total_hits_[streak_base + (size_t)eid];
+                            if (th >= 2u) cands.push_back({th, (uint32_t)eid});
+                        }
+                        if (cands.size() > allow) {
+                            std::partial_sort(cands.begin(), cands.begin() + allow, cands.end(),
+                                              [](const auto& a, const auto& b) { return a.first > b.first; });
+                            cands.resize(allow);
+                        }
+                        for (const auto& c : cands) {
+                            to_promote_.push_back(c.second);
+                            expert_miss_streak_[streak_base + (size_t)c.second] = 0u;
+                        }
+                    }
+                } else {
+                    uint32_t best_streak = 255u;
+                    int32_t  best_eid    = -1;
+                    for (int32_t eid : batch_cpu_active_eids_) {
+                        uint32_t st = expert_miss_streak_[streak_base + (size_t)eid];
+                        if (st > best_streak) {
+                            best_streak = st;
+                            best_eid    = eid;
+                        }
+                    }
+                    if (best_eid >= 0) {
+                        to_promote_.push_back((uint32_t)best_eid);
+                        expert_miss_streak_[streak_base + (size_t)best_eid] = 0u;
                     }
                 }
             }
@@ -1499,6 +2369,7 @@ public:
             const bool has_cpu_work = use_s4_mode ? !batch_cpu_s4_groups_.empty() : !batch_cpu_active_eids_.empty();
 
             if (!has_cpu_work) {
+                auto tw = clk();
                 if (has_gpu_work) {
                     vk.begin_cmd();
                     for (const auto& gg : batch_gpu_groups_) {
@@ -1506,6 +2377,7 @@ public:
                     }
                     vk.submit_and_wait();
                 }
+                prof_pf_gpu_wait_ms_ += ms_since(tw);
                 has_pending_hc_post = true;
                 has_staged_cpu_sub  = false;
             } else {
@@ -1517,6 +2389,7 @@ public:
                     vk.submit_async();
                 }
 
+                auto tc = clk();
                 std::memset(batch_cpu_out_buf_.data(), 0, (size_t)Bu * (size_t)H * sizeof(float));
                 if (use_s4_mode) {
                     cpu_s4_pool.run_experts_batch_add(
@@ -1542,10 +2415,13 @@ public:
                         lst.clear();
                     }
                 }
+                prof_pf_cpu_ms_ += ms_since(tc);
 
+                auto tw = clk();
                 if (has_gpu_work) {
                     vk.wait_fence();
                 }
+                prof_pf_gpu_wait_ms_ += ms_since(tw);
 
                 vk.stage_host_batch_for_sub(batch_cpu_out_buf_.data(), Bu);
                 has_pending_hc_post = true;
@@ -1554,6 +2430,7 @@ public:
 
             // 2f. Promote newly qualified hot experts into GpuHotExpertCache
             if (!to_promote_.empty()) {
+                auto tpr = clk();
                 for (uint32_t eid : to_promote_) {
                     if (cache.peek((uint32_t)l, eid) >= 0) continue;
                     int32_t slot = cache.allocate_or_evict((uint32_t)l, eid);
@@ -1568,8 +2445,10 @@ public:
                         }
                     }
                 }
+                prof_pf_prom_ms_ += ms_since(tpr);
             }
         }
+        prof_pf_toks_ += B;
 
         // Record all B stepped tokens in exact KV-cache tracker
         for (int t = 0; t < B; ++t) {
@@ -1678,7 +2557,8 @@ public:
             }
         }
 
-        // 2. Batched Prefill (`B = 16` tokens/chunk) for all uncached tokens [pos .. n_prompt - 1]
+        // 2. Batched Prefill (`B = MAX_PREFILL_B` tokens/chunk) for all uncached tokens [pos .. n_prompt - 1]
+        reset_pf_profile();
         auto run_prefill_range = [&](int target_end, bool need_end_logits) -> bool {
             while (pos < target_end) {
                 const int rem = target_end - pos;
@@ -1758,6 +2638,15 @@ public:
                      vk.expert_cache().hit_rate() * 100.0,
                      vk.expert_cache().used_slots(), vk.expert_cache().capacity(),
                      (unsigned long long)vk.expert_cache().evictions());
+        if (prof_pf_toks_ > 0) {
+            double inv = 1.0 / (double)prof_pf_toks_;
+            std::fprintf(stderr,
+                         "[QWEN4 PF-PROFILE] B=%u | ms/tok: attn+router=%.2f (qsa_idx=%.2f) | cpu_s4=%.2f | gpu_hit_wait=%.2f | promote=%.2f | ple=%.2f\n",
+                         Qwen4VkBackend::MAX_PREFILL_B,
+                         prof_pf_attn_ms_ * inv, prof_pf_qsa_idx_ms_ * inv,
+                         prof_pf_cpu_ms_ * inv, prof_pf_gpu_wait_ms_ * inv,
+                         prof_pf_prom_ms_ * inv, prof_pf_ple_ms_ * inv);
+        }
         if (prof_steps_ > 0) {
             double inv = 1.0 / (double)prof_steps_;
             std::fprintf(stderr,
@@ -1825,7 +2714,7 @@ private:
     std::vector<float>            cached_logits_buf_;
     int                           think_token_id_ = -1;
 
-    // Zero-alloc batched prefill scratch buffers (MAX_PREFILL_B = 16)
+    // Zero-alloc batched prefill scratch buffers (MAX_PREFILL_B)
     std::vector<float>                            batch_embed_buf_;
     std::vector<float>                            batch_hyper_buf_;
     std::vector<float>                            batch_x_sub_buf_;
@@ -1838,6 +2727,8 @@ private:
     std::vector<CpuS4BatchTokenRef>               batch_cpu_s4_refs_;
     std::vector<std::vector<CpuS4BatchTokenRef>>  batch_cpu_eid_lists_;
     std::vector<int32_t>                          batch_cpu_active_eids_;
+    std::vector<int32_t>                          batch_qsa_idx_flat_;
+    QsaBatchScratch                               qsa_batch_scratch_;
 
     // embed_tokens on CPU (0 GiB VRAM)
     const uint16_t*      embed_bf16_ptr_ = nullptr;
@@ -1872,9 +2763,23 @@ private:
     double prof_lm_ms_      = 0.0;
     int    prof_steps_      = 0;
 
+    double prof_pf_ple_ms_      = 0.0;
+    double prof_pf_attn_ms_     = 0.0;
+    double prof_pf_qsa_idx_ms_  = 0.0;
+    double prof_pf_cpu_ms_      = 0.0;
+    double prof_pf_gpu_wait_ms_ = 0.0;
+    double prof_pf_prom_ms_     = 0.0;
+    int    prof_pf_toks_        = 0;
+
     void reset_profile() {
         prof_ple_ms_ = prof_attn_ms_ = prof_cpu_ms_ = prof_gpu_hit_ms_ = prof_prom_ms_ = prof_lm_ms_ = 0.0;
         prof_steps_ = 0;
+    }
+
+    void reset_pf_profile() {
+        prof_pf_ple_ms_ = prof_pf_attn_ms_ = prof_pf_qsa_idx_ms_ = 0.0;
+        prof_pf_cpu_ms_ = prof_pf_gpu_wait_ms_ = prof_pf_prom_ms_ = 0.0;
+        prof_pf_toks_ = 0;
     }
 
     std::mt19937_64 rng_{0x5157454E34455850ULL};

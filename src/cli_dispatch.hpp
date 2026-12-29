@@ -31,6 +31,10 @@ struct CliOptions {
     float temp = 0.0f;
     std::string spec;
     std::string prompt;
+    std::string prompt_file;
+    std::string kv_vault_path;
+    std::string save_kv_path;
+    std::string load_kv_path;
     std::string dec_req;
     std::string models_dir;
     std::string host = "0.0.0.0";

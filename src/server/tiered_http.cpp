@@ -80,26 +80,16 @@ std::string extract_last_user_prompt(const std::vector<std::pair<std::string, st
 
 std::string extract_verify_payload(const std::string& body, int& timeout_sec) {
     timeout_sec = 6;
-    size_t first = body.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) return {};
+    size_t first = skip_json_ws(body, 0);
+    if (first >= body.size()) return {};
     if (body[first] == '{') {
-        size_t tp = body.find("\"timeout\"", first);
-        if (tp != std::string::npos) {
-            size_t tc = body.find(':', tp + 9);
-            if (tc != std::string::npos) {
-                int tv = std::atoi(body.c_str() + tc + 1);
-                if (tv >= 1 && tv <= 30) timeout_sec = tv;
-            }
+        int tv = 0;
+        if (top_level_json_try_int(body, "timeout", tv) && tv >= 1 && tv <= 30) {
+            timeout_sec = tv;
         }
-        for (const char* key : {"\"text\"", "\"code\"", "\"markdown\"", "\"content\""}) {
-            size_t kp = body.find(key, first);
-            if (kp == std::string::npos) continue;
-            size_t kc = body.find(':', kp + std::strlen(key));
-            if (kc == std::string::npos) continue;
-            size_t kq = body.find_first_not_of(" \t\r\n", kc + 1);
-            if (kq == std::string::npos || body[kq] != '"') continue;
+        for (const char* key : {"text", "code", "markdown", "content"}) {
             std::string extracted;
-            if (BpeTokenizer::parse_json_str(body, kq, extracted)) {
+            if (top_level_json_try_string(body, key, extracted)) {
                 return extracted;
             }
         }
@@ -146,41 +136,21 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
     std::thread worker;
 
     auto parse_req_temp = [](const std::string& b, float def_t) -> float {
-        size_t tp = b.find("\"temperature\"");
-        if (tp != std::string::npos) {
-            size_t cp = b.find(':', tp);
-            if (cp != std::string::npos) {
-                float v = std::strtof(b.c_str() + cp + 1, nullptr);
-                if (v >= 0.0f && v <= 2.0f) return v;
-            }
+        double v = 0.0;
+        if (top_level_json_try_double(b, "temperature", v) && v >= 0.0 && v <= 2.0) {
+            return (float)v;
         }
         return def_t;
     };
-    auto parse_req_bool = [](const std::string& b, const char* key, bool def_v) -> bool {
-        size_t p = b.find(key);
-        if (p == std::string::npos) return def_v;
-        size_t c = b.find(':', p + std::strlen(key));
-        if (c == std::string::npos) return def_v;
-        size_t v = b.find_first_not_of(" \t\r\n", c + 1);
-        if (v == std::string::npos) return def_v;
-        if (b.compare(v, 4, "true") == 0) return true;
-        if (b.compare(v, 5, "false") == 0) return false;
-        return def_v;
-    };
     auto parse_req_think = [&](const std::string& b) -> bool {
-        for (const char* k : {"\"think\"", "\"thinking\"", "\"enable_thinking\""}) {
-            if (b.find(k) != std::string::npos) return parse_req_bool(b, k, false);
+        bool tv = false;
+        for (const char* k : {"think", "thinking", "enable_thinking"}) {
+            if (top_level_json_try_bool(b, k, tv)) return tv;
         }
-        size_t rp = b.find("\"reasoning_effort\"");
-        if (rp != std::string::npos) {
-            size_t c = b.find(':', rp + 18);
-            size_t q1 = (c != std::string::npos) ? b.find('"', c + 1) : std::string::npos;
-            size_t q2 = (q1 != std::string::npos) ? b.find('"', q1 + 1) : std::string::npos;
-            if (q1 != std::string::npos && q2 != std::string::npos) {
-                std::string v = b.substr(q1 + 1, q2 - q1 - 1);
-                for (char& ch : v) ch = (char)std::tolower((unsigned char)ch);
-                return (v != "none" && v != "off" && v != "0" && v != "false");
-            }
+        std::string reff;
+        if (top_level_json_try_string(b, "reasoning_effort", reff)) {
+            for (char& ch : reff) ch = (char)std::tolower((unsigned char)ch);
+            return (reff != "none" && reff != "off" && reff != "0" && reff != "false");
         }
         if (const char* dt = std::getenv("OROCHI_DEFAULT_THINK")) {
             return std::atoi(dt) != 0;
@@ -188,14 +158,12 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
         return false;
     };
     auto parse_max_tokens = [&](const std::string& b) -> int {
-        int mt = H.max_ctx;
-        size_t mp = b.find("\"max_tokens\"");
-        if (mp == std::string::npos) mp = b.find("\"max_completion_tokens\"");
-        if (mp != std::string::npos) {
-            size_t cp = b.find(':', mp);
-            if (cp != std::string::npos) mt = std::max(16, std::min(H.max_ctx, std::atoi(b.c_str() + cp + 1)));
+        int req_mt = 0;
+        if (top_level_json_try_int(b, "max_tokens", req_mt) ||
+            top_level_json_try_int(b, "max_completion_tokens", req_mt)) {
+            return std::max(16, std::min(H.max_ctx, req_mt));
         }
-        return mt;
+        return H.max_ctx;
     };
     auto make_repair_prompt = [&](const std::string& orig_user_prompt,
                                   const std::string& broken_code,
@@ -241,6 +209,7 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
             size_t clp = hdrs_low.find("content-length:");
             if (clp != std::string::npos) {
                 size_t cl = (size_t)std::strtoull(hdrs_low.c_str() + clp + 15, nullptr, 10);
+                req.reserve(std::min<size_t>(hdr_end + 4 + cl, 64ULL << 20));
                 while (req.size() < hdr_end + 4 + cl) {
                     ssize_t m = recv(cfd, buf, sizeof(buf), 0);
                     if (m <= 0) break;
@@ -252,6 +221,7 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
             }
         }
 
+        bool sock_closed = false;
         if (req.rfind("OPTIONS ", 0) == 0) {
             std::string r = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET,POST,OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nConnection: close\r\n\r\n";
             send_all(cfd, r.data(), r.size());
@@ -274,8 +244,66 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
             std::string r = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " +
                 std::to_string(html.size()) + "\r\nConnection: close\r\n\r\n" + html;
             send_all(cfd, r.data(), r.size());
-        } else if (req.rfind("GET /health", 0) == 0) {
-            send_json(cfd, H.health_json);
+        } else if (req.rfind("GET /health", 0) == 0 || req.rfind("GET /v1/status", 0) == 0) {
+            send_json(cfd, H.status_json ? H.status_json() : H.health_json);
+        } else if (req.rfind("POST /v1/orochi/vault/save", 0) == 0) {
+            if (worker.joinable()) worker.join();
+            if (!H.vault_save) {
+                send_json(cfd, "{\"ok\":false,\"error\":\"KV vault not supported by active engine\"}", "501 Not Implemented");
+            } else {
+                std::string target = top_level_json_string(body, "path");
+                if (target.empty()) target = H.vault_path;
+                if (target.empty()) {
+                    send_json(cfd, "{\"ok\":false,\"error\":\"No vault path specified (pass {\\\"path\\\":\\\"...\\\"} or start with --kv-vault <path>)\"}", "400 Bad Request");
+                } else {
+                    VaultOpResult vr = fabric.dispatch_turn(
+                        orochi::moloch::ActorKind::MemoryFabric, "vault_save", target,
+                        [&]() { return H.vault_save(target); });
+                    char jb[256];
+                    if (vr.ok) {
+                        std::snprintf(jb, sizeof(jb),
+                            "{\"ok\":true,\"tokens\":%u,\"bytes\":%llu,\"sec\":%.3f,\"path\":\"",
+                            vr.tokens, (unsigned long long)vr.bytes, vr.sec);
+                        send_json(cfd, std::string(jb) + json_escape(vr.path.empty() ? target : vr.path) + "\"}");
+                    } else {
+                        std::snprintf(jb, sizeof(jb),
+                            "{\"ok\":false,\"tokens\":%u,\"bytes\":%llu,\"sec\":%.3f,\"error\":\"",
+                            vr.tokens, (unsigned long long)vr.bytes, vr.sec);
+                        send_json(cfd, std::string(jb) + json_escape(vr.error.empty() ? "vault save failed" : vr.error) + "\"}", "500 Internal Server Error");
+                    }
+                }
+            }
+        } else if (req.rfind("POST /v1/orochi/vault/load", 0) == 0) {
+            bg.cancel_req.store(true);
+            if (worker.joinable()) worker.join();
+            if (!H.vault_load) {
+                send_json(cfd, "{\"ok\":false,\"error\":\"KV vault not supported by active engine\"}", "501 Not Implemented");
+            } else {
+                std::string target = top_level_json_string(body, "path");
+                if (target.empty()) target = H.vault_path;
+                if (target.empty()) {
+                    send_json(cfd, "{\"ok\":false,\"error\":\"No vault path specified (pass {\\\"path\\\":\\\"...\\\"} or start with --kv-vault <path>)\"}", "400 Bad Request");
+                } else {
+                    VaultOpResult vr = fabric.dispatch_turn(
+                        orochi::moloch::ActorKind::MemoryFabric, "vault_load", target,
+                        [&]() { return H.vault_load(target); });
+                    char jb[256];
+                    if (vr.ok) {
+                        std::snprintf(jb, sizeof(jb),
+                            "{\"ok\":true,\"tokens\":%u,\"bytes\":%llu,\"sec\":%.3f,\"path\":\"",
+                            vr.tokens, (unsigned long long)vr.bytes, vr.sec);
+                        send_json(cfd, std::string(jb) + json_escape(vr.path.empty() ? target : vr.path) + "\"}");
+                    } else {
+                        std::snprintf(jb, sizeof(jb),
+                            "{\"ok\":false,\"tokens\":%u,\"sec\":%.3f,\"error\":\"",
+                            vr.tokens, vr.sec);
+                        const char* http_code = (vr.error.find("not found") != std::string::npos)
+                                                    ? "404 Not Found"
+                                                    : "500 Internal Server Error";
+                        send_json(cfd, std::string(jb) + json_escape(vr.error.empty() ? "vault load failed" : vr.error) + "\"}", http_code);
+                    }
+                }
+            }
         } else if (req.rfind("GET /api/moloch", 0) == 0) {
             send_json(cfd, "{\"version\":\"0.1\",\"actors\":" + fabric.status_json() + ",\"trace\":" + fabric.trace_json() + "}");
         } else if (req.rfind("POST /api/verify", 0) == 0) {
@@ -331,33 +359,20 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
             std::string orig_user_prompt = extract_last_user_prompt(msgs);
             bool req_think = parse_req_think(body);
             std::string fprompt = H.format_msgs ? H.format_msgs(msgs, req_think) : std::string();
-            bool verify_on = parse_req_bool(body, "\"verify\"", true);
+            bool verify_on = top_level_json_bool(body, "verify", true);
             float req_temp = parse_req_temp(body, 0.2f);
             std::string req_mode = "ling_ttt";
             {
-                size_t mp = body.find("\"mode\"");
-                if (mp != std::string::npos) {
-                    size_t mc = body.find(':', mp + 6);
-                    if (mc != std::string::npos) {
-                        size_t mq = body.find_first_not_of(" \t\r\n", mc + 1);
-                        if (mq != std::string::npos && body[mq] == '"') {
-                            std::string parsed_mode;
-                            if (BpeTokenizer::parse_json_str(body, mq, parsed_mode) && !parsed_mode.empty()) {
-                                req_mode = parsed_mode;
-                            }
-                        }
-                    }
+                std::string parsed_mode;
+                if (top_level_json_try_string(body, "mode", parsed_mode) && !parsed_mode.empty()) {
+                    req_mode = std::move(parsed_mode);
                 }
             }
             float req_exit_thresh = 1.0f;
             {
-                size_t ep = body.find("\"exit_threshold\"");
-                if (ep != std::string::npos) {
-                    size_t ec = body.find(':', ep + 16);
-                    if (ec != std::string::npos) {
-                        float v = std::strtof(body.c_str() + ec + 1, nullptr);
-                        if (v >= 0.1f && v <= 1.0f) req_exit_thresh = v;
-                    }
+                double v = 0.0;
+                if (top_level_json_try_double(body, "exit_threshold", v) && v >= 0.1 && v <= 1.0) {
+                    req_exit_thresh = (float)v;
                 }
             }
             if (H.set_temp) H.set_temp(req_temp);
@@ -574,6 +589,10 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                     }
                 }
 
+                if (!bg.cancel_req.load() && H.maybe_auto_save_vault) {
+                    H.maybe_auto_save_vault();
+                }
+
                 std::lock_guard<std::mutex> lk(bg.state_mu);
                 bg.sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - bg_t_start).count();
                 bg.phase = bg.cancel_req.load() ? "stopped" : "done";
@@ -584,30 +603,20 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
             if (worker.joinable()) worker.join();
             auto msgs = parse_messages(body);
             std::string orig_user_prompt = extract_last_user_prompt(msgs);
-            if (H.ouro_ling_active && H.ouro_ling_run && !ModelConfig::get_bool(body, "stream", false)) {
+            bool stream = top_level_json_bool(body, "stream", false);
+            if (H.ouro_ling_active && H.ouro_ling_run && !stream) {
                 OuroPipelineRequest oreq;
                 oreq.user_prompt = orig_user_prompt;
                 oreq.temperature = parse_req_temp(body, 0.15f);
                 oreq.max_tokens = parse_max_tokens(body);
-                oreq.verify = parse_req_bool(body, "\"verify\"", true);
-                size_t mp = body.find("\"mode\"");
-                if (mp != std::string::npos) {
-                    size_t mc = body.find(':', mp + 6);
-                    if (mc != std::string::npos) {
-                        size_t mq = body.find_first_not_of(" \t\r\n", mc + 1);
-                        if (mq != std::string::npos && body[mq] == '"') {
-                            std::string pm;
-                            if (BpeTokenizer::parse_json_str(body, mq, pm) && !pm.empty()) oreq.mode = pm;
-                        }
-                    }
+                oreq.verify = top_level_json_bool(body, "verify", true);
+                std::string pm;
+                if (top_level_json_try_string(body, "mode", pm) && !pm.empty()) {
+                    oreq.mode = std::move(pm);
                 }
-                size_t ep = body.find("\"exit_threshold\"");
-                if (ep != std::string::npos) {
-                    size_t ec = body.find(':', ep + 16);
-                    if (ec != std::string::npos) {
-                        float v = std::strtof(body.c_str() + ec + 1, nullptr);
-                        if (v >= 0.1f && v <= 1.0f) oreq.exit_threshold = v;
-                    }
+                double ev = 0.0;
+                if (top_level_json_try_double(body, "exit_threshold", ev) && ev >= 0.1 && ev <= 1.0) {
+                    oreq.exit_threshold = (float)ev;
                 }
                 auto ores = H.ouro_ling_run(oreq);
                 std::string resp = "{\"id\":\"" + H.chat_id + "\",\"object\":\"chat.completion\",\"model\":\"" + H.mlabel +
@@ -619,11 +628,11 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                 continue;
             }
             std::string fprompt = H.format_msgs(msgs, parse_req_think(body));
-            bool verify_on = parse_req_bool(body, "\"verify\"", false);
+            bool verify_on = top_level_json_bool(body, "verify", false);
             H.set_temp(parse_req_temp(body, 0.2f));
             int mt = parse_max_tokens(body);
-            bool stream = ModelConfig::get_bool(body, "stream", false);
             double pf_tps = 0, dec_tps = 0; int gtok = 0, ptok = 0; bool hit_eos = false;
+            bool req_aborted = false;
             if (stream) {
                 std::string hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
                 send_all(cfd, hdr.data(), hdr.size());
@@ -639,9 +648,19 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                             if (verify_on) full_text += piece;
                             std::string ev = "data: {\"id\":\"" + H.chat_id + "\",\"object\":\"chat.completion.chunk\",\"model\":\"" + H.mlabel +
                                 "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + json_escape(piece) + "\"},\"finish_reason\":null}]}\n\n";
-                            return send_all(cfd, ev.data(), ev.size());
+                            if (!send_all(cfd, ev.data(), ev.size())) {
+                                req_aborted = true;
+                                return false;
+                            }
+                            return true;
                         },
-                        [&](int, int) -> bool { return !oro_client_disconnected(cfd); },
+                        [&](int, int) -> bool {
+                            if (oro_client_disconnected(cfd)) {
+                                req_aborted = true;
+                                return false;
+                            }
+                            return true;
+                        },
                         pf_tps, dec_tps, gtok, &ptok, &hit_eos);
                 };
                 if (verify_on) {
@@ -655,7 +674,7 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                 }
                 std::string fr = hit_eos ? "stop" : "length";
                 std::string moloch_suffix;
-                if (verify_on && !oro_client_disconnected(cfd)) {
+                if (verify_on && !req_aborted && !oro_client_disconnected(cfd)) {
                     std::string code_src = strip_think_block(full_text);
                     auto rep = fabric.dispatch_turn(orochi::moloch::ActorKind::Compiler, "verify", "stream", [&]() {
                         return orochi::moloch::verify_code_output(code_src, 6);
@@ -668,21 +687,28 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
             } else {
                 std::string text;
                 std::string moloch_suffix;
+                auto check_alive = [&]() -> bool {
+                    if (oro_client_disconnected(cfd)) {
+                        req_aborted = true;
+                        return false;
+                    }
+                    return true;
+                };
                 if (verify_on) {
                     fabric.clear_trace();
                     record_memory_turn();
                     if (H.dspark_active) fabric.activate(orochi::moloch::ActorKind::TinyBrain);
                     text = fabric.dispatch_turn(orochi::moloch::ActorKind::BigBrain, "prefill+decode", H.mlabel, [&]() {
                         return H.generate_stream(fprompt, mt,
-                            [&](const std::string&, int, double) -> bool { return !oro_client_disconnected(cfd); },
-                            [&](int, int) -> bool { return !oro_client_disconnected(cfd); },
+                            [&](const std::string&, int, double) -> bool { return check_alive(); },
+                            [&](int, int) -> bool { return check_alive(); },
                             pf_tps, dec_tps, gtok, &ptok, &hit_eos);
                     });
                     if (H.dspark_active) {
                         fabric.record_trace(orochi::moloch::actor_kind_name(orochi::moloch::ActorKind::TinyBrain),
                                             "speculate", "DSpark active", 0.0, true);
                     }
-                    if (!oro_client_disconnected(cfd)) {
+                    if (!req_aborted && !oro_client_disconnected(cfd)) {
                         std::string code_src = strip_think_block(text);
                         auto rep = fabric.dispatch_turn(orochi::moloch::ActorKind::Compiler, "verify", "pass 1", [&]() {
                             return orochi::moloch::verify_code_output(code_src, 6);
@@ -692,11 +718,11 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                             double rep_pf_tps = 0, rep_dec_tps = 0; int rep_gtok = 0, rep_ptok = 0; bool rep_eos = false;
                             std::string repaired_text = fabric.dispatch_turn(orochi::moloch::ActorKind::BigBrain, "repair", "pass 1/1", [&]() {
                                 return H.generate_stream(repair_prompt, mt,
-                                    [&](const std::string&, int, double) -> bool { return !oro_client_disconnected(cfd); },
-                                    [&](int, int) -> bool { return !oro_client_disconnected(cfd); },
+                                    [&](const std::string&, int, double) -> bool { return check_alive(); },
+                                    [&](int, int) -> bool { return check_alive(); },
                                     rep_pf_tps, rep_dec_tps, rep_gtok, &rep_ptok, &rep_eos);
                             });
-                            if (!repaired_text.empty() && !oro_client_disconnected(cfd)) {
+                            if (!repaired_text.empty() && !req_aborted && !oro_client_disconnected(cfd)) {
                                 auto rep2 = fabric.dispatch_turn(orochi::moloch::ActorKind::Compiler, "verify", "post-repair", [&]() {
                                     return orochi::moloch::verify_code_output(strip_think_block(repaired_text), 6);
                                 });
@@ -713,8 +739,8 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                     }
                 } else {
                     text = H.generate_stream(fprompt, mt,
-                        [&](const std::string&, int, double) -> bool { return !oro_client_disconnected(cfd); },
-                        [&](int, int) -> bool { return !oro_client_disconnected(cfd); },
+                        [&](const std::string&, int, double) -> bool { return check_alive(); },
+                        [&](int, int) -> bool { return check_alive(); },
                         pf_tps, dec_tps, gtok, &ptok, &hit_eos);
                 }
                 std::string fr = hit_eos ? "stop" : "length";
@@ -727,10 +753,15 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                     "\"},\"finish_reason\":\"" + fr + "\"}]," + std::string(tb) + moloch_suffix + "}";
                 send_json(cfd, resp);
             }
+            oro_close_sock(cfd);
+            sock_closed = true;
+            if (!req_aborted && H.maybe_auto_save_vault) {
+                H.maybe_auto_save_vault();
+            }
         } else {
             send_json(cfd, "{\"error\":\"not found\"}", "404 Not Found");
         }
-        oro_close_sock(cfd);
+        if (!sock_closed) oro_close_sock(cfd);
     }
     return 0;
 }

@@ -310,7 +310,13 @@ void op_deltanet_step() {
 
     uint state_base = (pc.p0 * num_v_heads + hv) * 16384u + d;
     uint r_start    = half_id * 64u;
-    uint r_end      = r_start + 64u;
+
+    // Register-resident DeltaNet state tile: load 64 state rows ONCE before the B-token
+    // loop and store ONCE after -> 64x-128x less global VRAM traffic during prefill!
+    float s_reg[64];
+    for (uint i = 0u; i < 64u; ++i) {
+        s_reg[i] = buf_state[state_base + ((r_start + i) << 7u)];
+    }
 
     for (uint t = 0u; t < B; ++t) {
         uint qkv_t = t * conv_dim;
@@ -342,11 +348,12 @@ void op_deltanet_step() {
 
         float v_d = buf_a[qkv_t + v_base + hv * 128u + d];
 
-        // 3. Pass 1: kv_mem = sum_r (S[r, d] * decay) * k[r] (split across 2 halves)
+        // 3. Pass 1: kv_mem = sum_r (S[r, d] * decay) * k[r] (pure register FMA!)
         float kv_part = 0.0;
-        for (uint r = r_start; r < r_end; ++r) {
-            float sv = buf_state[state_base + (r << 7u)] * decay;
-            kv_part = fma(sv, s_a[128u + r], kv_part);
+        for (uint i = 0u; i < 64u; ++i) {
+            float sv = s_reg[i] * decay;
+            s_reg[i] = sv;
+            kv_part = fma(sv, s_a[128u + r_start + i], kv_part);
         }
         s_b[tid] = kv_part;
         barrier();
@@ -354,13 +361,12 @@ void op_deltanet_step() {
         float kv_mem = s_b[d] + s_b[128u + d];
         float delta  = (v_d - kv_mem) * beta;
 
-        // 4. Pass 2: Fused state update S[r,d] = S[r,d]*decay + k[r]*delta & query dot
+        // 4. Pass 2: Fused state update S[r,d] = S[r,d]*decay + k[r]*delta & query dot (pure registers!)
         float out_part = 0.0;
-        for (uint r = r_start; r < r_end; ++r) {
-            uint idx = state_base + (r << 7u);
-            float sn = fma(s_a[128u + r], delta, buf_state[idx] * decay);
-            buf_state[idx] = sn;
-            out_part = fma(sn, s_a[r], out_part);
+        for (uint i = 0u; i < 64u; ++i) {
+            float sn = fma(s_a[128u + r_start + i], delta, s_reg[i]);
+            s_reg[i] = sn;
+            out_part = fma(sn, s_a[r_start + i], out_part);
         }
         s_c[tid] = out_part;
         barrier();
@@ -375,6 +381,11 @@ void op_deltanet_step() {
             buf_out[z_t + hv * 128u + d] = (out_d * inv_rms * nw) * gate_v;
         }
     }
+
+    // Store final updated state back to VRAM ONCE!
+    for (uint i = 0u; i < 64u; ++i) {
+        buf_state[state_base + ((r_start + i) << 7u)] = s_reg[i];
+    }
 }
 
 // ============================================================================
@@ -388,8 +399,8 @@ void op_qsa_attn_step() {
     uint nq  = gl_NumWorkGroups.x;
     uint nkv = (pc.p3 >> 24u);
     if (nkv == 0u) nkv = 2u;
-    uint tok_idx     = (pc.p3 >> 20u) & 0xFu;
-    uint num_indices = pc.p3 & 0x000FFFFFu;
+    uint tok_idx     = (pc.p3 >> 16u) & 0xFFu;
+    uint num_indices = pc.p3 & 0x0000FFFFu;
 
     uint gqa = nq / nkv;
     uint hk  = h / gqa;

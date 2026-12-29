@@ -67,7 +67,7 @@ int run_dsv41(const CliOptions& opt) {
             : std::string("DeepSeek-V4.1-Flash-1214 (763B IQ1_S)");
         char hbuf[768];
         std::snprintf(hbuf, sizeof(hbuf),
-            "{\"status\":\"ok\",\"version\":\"0.3.4\",\"moloch\":\"0.1\",\"mode\":\"%s\",\"model\":\"%s\",\"student\":\"%s\",\"vram_gib\":%.2f,\"student_vram_gib\":%.2f,\"bigbrain_vram_gib\":%.2f,\"max_ctx\":%d,\"active_experts\":%d,\"cuda_pct\":0,\"engram\":%s,\"dspark\":%s,\"dp4a\":false,\"prefill_b\":64}",
+            "{\"status\":\"ok\",\"version\":\"0.3.6\",\"moloch\":\"0.1\",\"mode\":\"%s\",\"model\":\"%s\",\"student\":\"%s\",\"vram_gib\":%.2f,\"student_vram_gib\":%.2f,\"bigbrain_vram_gib\":%.2f,\"max_ctx\":%d,\"active_experts\":%d,\"cuda_pct\":0,\"engram\":%s,\"dspark\":%s,\"dp4a\":false,\"prefill_b\":64}",
             student ? "student-teacher-compiler" : "bigbrain-compiler",
             mlabel.c_str(), student ? student->label().c_str() : "",
             vram_gib, stu_vram_gib, ds_vram_gib,

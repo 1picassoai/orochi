@@ -199,6 +199,38 @@
         return b;
     }
 
+    // Non-fatal variant of make_buf for optional GPU caches (e.g. GPU LM Head on tight 8 GB cards)
+    bool try_make_buf(VkBuf& out, VkDeviceSize sz, VkBufferUsageFlags u, VkMemoryPropertyFlags f) {
+        VkBuf b{}; b.size = sz;
+        b.is_device_local = (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size = sz; bci.usage = u; bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (vkCreateBuffer(dev, &bci, nullptr, &b.buf) != VK_SUCCESS) return false;
+        VkMemoryRequirements req{}; vkGetBufferMemoryRequirements(dev, b.buf, &req);
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize = req.size; mai.memoryTypeIndex = find_mem(req.memoryTypeBits, f);
+        if (vkAllocateMemory(dev, &mai, nullptr, &b.mem) != VK_SUCCESS) {
+            vkDestroyBuffer(dev, b.buf, nullptr);
+            return false;
+        }
+        if (vkBindBufferMemory(dev, b.buf, b.mem, 0) != VK_SUCCESS) {
+            vkFreeMemory(dev, b.mem, nullptr);
+            vkDestroyBuffer(dev, b.buf, nullptr);
+            return false;
+        }
+        b.alloc_size = req.size;
+        if (f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
+            if (vkMapMemory(dev, b.mem, 0, sz, 0, &b.mapped) != VK_SUCCESS) {
+                vkFreeMemory(dev, b.mem, nullptr);
+                vkDestroyBuffer(dev, b.buf, nullptr);
+                return false;
+            }
+        }
+        if (b.is_device_local) vram_used_gib += (double)req.size / 1073741824.0;
+        out = b;
+        return true;
+    }
+
     // Allocate pinned System RAM (HOST_VISIBLE | HOST_COHERENT, NEVER touching 256MB PCIe BAR DEVICE_LOCAL!)
     VkBuf make_host_pinned_buf(VkDeviceSize sz, VkBufferUsageFlags u) {
         VkBuf b{}; b.size = sz; b.is_device_local = false;

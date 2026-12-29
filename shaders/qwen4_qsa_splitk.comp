@@ -102,7 +102,7 @@ void mode_qsa_prep() {
     uint nq  = gl_NumWorkGroups.x;
     uint nkv = (pc.p3 >> 24u);
     if (nkv == 0u) nkv = 2u;
-    uint tok_idx = (pc.p3 >> 20u) & 0xFu;
+    uint tok_idx = (pc.p3 >> 16u) & 0xFFu;
 
     uint gqa = nq / nkv;
     uint hk  = h / gqa;
@@ -213,11 +213,12 @@ void mode_splitk_pass1() {
     uint s       = gl_WorkGroupID.y;
     uint l       = gl_LocalInvocationID.x; // 0..31
     uint nq      = gl_NumWorkGroups.x;
-    uint split_k = pc.p2;
-    uint nkv     = (pc.p3 >> 24u);
+    uint split_slot  = pc.p2 >> 16u;
+    uint split_k     = pc.p2 & 0xFFFFu;
+    uint nkv         = (pc.p3 >> 24u);
     if (nkv == 0u) nkv = 2u;
-    uint tok_idx     = (pc.p3 >> 20u) & 0xFu;
-    uint num_indices = pc.p3 & 0x000FFFFFu;
+    uint tok_idx     = (pc.p3 >> 16u) & 0xFFu;
+    uint num_indices = pc.p3 & 0x0000FFFFu;
 
     uint gqa = nq / nkv;
     uint hk  = h / gqa;
@@ -238,8 +239,10 @@ void mode_splitk_pass1() {
     float q3b = buf_qgate[q_base + 192u + d0 + 1u];
 
     uint total_steps = (num_indices == 0u) ? (pos + 1u) : num_indices;
-    uint start = (total_steps * s) / split_k;
-    uint end   = (total_steps * (s + 1u)) / split_k;
+    uint q_step = total_steps / split_k;
+    uint r_step = total_steps - q_step * split_k;
+    uint start  = q_step * s + min(s, r_step);
+    uint end    = q_step * (s + 1u) + min(s + 1u, r_step);
 
     float m_i = -1e30;
     float l_i = 0.0;
@@ -294,7 +297,7 @@ void mode_splitk_pass1() {
     }
 
     // Store coalesced partial accumulators + (m_i, l_i)
-    uint sb = (h * split_k + s) * 260u;
+    uint sb = ((split_slot * nq + h) * 32u + s) * 260u;
     buf_split[sb + l]        = a0a;
     buf_split[sb + 32u + l]  = a0b;
     buf_split[sb + 64u + l]  = a1a;
@@ -316,8 +319,9 @@ void mode_splitk_merge() {
     uint h       = gl_WorkGroupID.x;
     uint l       = gl_LocalInvocationID.x; // 0..31
     uint nq      = gl_NumWorkGroups.x;
-    uint split_k = pc.p2;
-    uint tok_idx = (pc.p3 >> 20u) & 0xFu;
+    uint split_slot = pc.p2 >> 16u;
+    uint split_k    = pc.p2 & 0xFFFFu;
+    uint tok_idx    = (pc.p3 >> 16u) & 0xFFu;
 
     uint q_base   = tok_idx * nq * 512u + h * 512u;
     uint g_base   = q_base + 256u;
@@ -326,7 +330,7 @@ void mode_splitk_merge() {
     // 1. Find global max across all non-empty splits
     float m_max = -1e30;
     for (uint s = 0u; s < split_k; ++s) {
-        uint sb = (h * split_k + s) * 260u;
+        uint sb = ((split_slot * nq + h) * 32u + s) * 260u;
         float ls = buf_split[sb + 257u];
         if (ls > 0.0) {
             m_max = max(m_max, buf_split[sb + 256u]);
@@ -341,7 +345,7 @@ void mode_splitk_merge() {
     float o3a = 0.0, o3b = 0.0;
 
     for (uint s = 0u; s < split_k; ++s) {
-        uint sb = (h * split_k + s) * 260u;
+        uint sb = ((split_slot * nq + h) * 32u + s) * 260u;
         float ls = buf_split[sb + 257u];
         if (ls <= 0.0) continue;
         float ms = buf_split[sb + 256u];

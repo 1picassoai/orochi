@@ -35,12 +35,22 @@ struct OuroPipelineResponse {
     bool cancelled = false;
 };
 
+struct VaultOpResult {
+    bool ok = false;
+    uint32_t tokens = 0;
+    uint64_t bytes = 0;
+    double sec = 0.0;
+    std::string path;
+    std::string error;
+};
+
 struct TieredHttpAdapter {
     std::string host = "0.0.0.0";
     int port = 8080;
     std::string mlabel;
     std::string chat_id = "chatcmpl-orochi";
     std::string health_json;
+    std::string vault_path;
     uint64_t size_bytes = 0;
     int max_ctx = 32768;
     double vram_gib = 0.0;
@@ -51,6 +61,10 @@ struct TieredHttpAdapter {
     bool ouro_ling_active = false;
     std::string student_label;
     double student_vram_gib = 0.0;
+    std::function<std::string()> status_json;
+    std::function<VaultOpResult(const std::string&)> vault_save;
+    std::function<VaultOpResult(const std::string&)> vault_load;
+    std::function<void()> maybe_auto_save_vault;
     std::function<std::string(const std::vector<std::pair<std::string, std::string>>&, bool)> format_msgs;
     std::function<void(float)> set_temp;
     std::function<void()> reset_state;

@@ -70,7 +70,7 @@ int run_qwen35(const CliOptions& opt) {
         const std::string mlabel = "Qwen3.5-397B-A17B (UD-IQ2_XXS)";
         char hbuf[512];
         std::snprintf(hbuf, sizeof(hbuf),
-            "{\"status\":\"ok\",\"version\":\"0.3.4\",\"moloch\":\"0.1\",\"model\":\"%s\",\"vram_gib\":%.2f,\"max_ctx\":%d,\"active_experts\":%d,\"cuda_pct\":0,\"drop_thinking\":true,\"dp4a\":false,\"prefill_b\":%d}",
+            "{\"status\":\"ok\",\"version\":\"0.3.6\",\"moloch\":\"0.1\",\"model\":\"%s\",\"vram_gib\":%.2f,\"max_ctx\":%d,\"active_experts\":%d,\"cuda_pct\":0,\"drop_thinking\":true,\"dp4a\":false,\"prefill_b\":%d}",
             mlabel.c_str(), vram_gib, q35_eng.max_ctx_limit, q35_eng.shards.cfg.n_expert_used,
             orochi::qwen35::TieredQwen35Engine::MAX_BATCH);
         TieredHttpAdapter hk;

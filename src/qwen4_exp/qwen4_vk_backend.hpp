@@ -49,6 +49,8 @@ extern const unsigned char qwen4_ops_spv[];
 extern const unsigned int  qwen4_ops_spv_len;
 extern const unsigned char qwen4_qsa_splitk_spv[];
 extern const unsigned int  qwen4_qsa_splitk_spv_len;
+extern const unsigned char qwen4_qsa_s4_splitk_spv[];
+extern const unsigned int  qwen4_qsa_s4_splitk_spv_len;
 
 namespace orochi::qwen4 {
 
@@ -216,6 +218,7 @@ struct VramReport {
     uint32_t hot_expert_slots = 0;
     uint32_t max_ctx          = 0;
     bool     use_s4_experts   = false;
+    bool     use_s4_kv        = false;
 };
 
 // ============================================================================
@@ -326,7 +329,7 @@ public:
         }
         int32_t slot = key_to_slot_[(size_t)layer * num_experts_ + expert_id];
         ++tick_;
-        if ((tick_ & 0xFFFFULL) == 0ULL) {
+        if ((tick_ & 0x7FFFFULL) == 0ULL) {
             decay_frequencies();
         }
         if (slot >= 0) {
@@ -359,10 +362,11 @@ public:
             for (uint32_t s = 0; s < capacity_; ++s) {
                 if (slot_pinned_[s]) continue;
                 uint64_t age = (tick_ > slot_last_tick_[s]) ? (tick_ - slot_last_tick_[s]) : 0ULL;
-                // Higher frequency protects hot experts; long idle age lowers priority
-                uint64_t freq_bonus = (uint64_t)slot_freq_[s] * 128ULL;
+                // Higher frequency strongly protects globally hot experts across all 48 layers
+                // (1 full B=128 pass is 61,440 ticks, so freq must outweigh single-pass age!)
+                uint64_t freq_bonus = (uint64_t)slot_freq_[s] * 4096ULL;
                 uint64_t recency    = (age < 1000000ULL) ? (1000000ULL - age) : 0ULL;
-                uint64_t score      = freq_bonus + (recency >> 3u);
+                uint64_t score      = freq_bonus + (recency >> 6u);
                 if (score < best_score) {
                     best_score = score;
                     chosen = s;
@@ -465,10 +469,14 @@ private:
 // ============================================================================
 class Qwen4VkBackend {
 public:
-    static constexpr uint32_t MAX_PREFILL_B     = 16u;
-    static constexpr uint32_t QSA_IDX_STRIDE    = 4096u;
-    static constexpr uint32_t ROUTER_TOK_STRIDE = 32u;
-    static constexpr uint32_t QSA_MAX_SPLIT_K   = 32u;
+    static constexpr uint32_t MAX_PREFILL_B        = 128u;
+    static constexpr uint32_t QSA_IDX_STRIDE       = 4096u;
+    static constexpr uint32_t ROUTER_TOK_STRIDE    = 32u;
+    static constexpr uint32_t QSA_MAX_SPLIT_K      = 32u;
+    static constexpr uint32_t QSA_SPLIT_SLOTS      = 8u;
+    static constexpr uint64_t ROUTER_RB_HALF_BYTES = (uint64_t)MAX_PREFILL_B * (uint64_t)ROUTER_TOK_STRIDE * 4ULL;
+    static_assert(MAX_PREFILL_B <= 256u, "tok_idx field in QSA push constants is 8-bit (0..255)");
+    static_assert(QSA_IDX_STRIDE <= 65535u, "num_indices field in QSA push constants is 16-bit");
 
     Qwen4VkBackend() = default;
     ~Qwen4VkBackend() { shutdown(); }
@@ -487,10 +495,17 @@ public:
         max_ctx_           = std::max<uint32_t>(max_ctx, 1u);
         vram_cap_override_ = vram_cap_override;
         use_s4_experts_    = use_s4_experts;
+        use_s4_kv_         = (max_ctx_ > 32768u);
         use_legacy_qsa_    = false;
         qsa_split_k_override_ = 0u;
+        if (const char* s4kv = std::getenv("OROCHI_QWEN4_KV_S4")) {
+            use_s4_kv_ = (std::atoi(s4kv) != 0);
+        }
         if (const char* leg = std::getenv("OROCHI_QSA_LEGACY")) {
             if (std::atoi(leg) != 0) use_legacy_qsa_ = true;
+        }
+        if (use_s4_kv_) {
+            use_legacy_qsa_ = false;
         }
         if (const char* sk = std::getenv("OROCHI_QSA_SPLIT_K")) {
             int v = std::atoi(sk);
@@ -632,8 +647,10 @@ public:
         // Host-cached readback buffer (large enough for logits & fast 32 MiB chunked state snapshots; 0 VRAM!)
         uint64_t rb_bytes = std::max<uint64_t>((uint64_t)dims_.vocab_size * 4ULL, 32ULL << 20);
         b_readback_ = make_host_cached_buf(rb_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-        // Host-cached router readback buffer (single-token [0..256) and batched [0..4096))
-        b_router_rb_ = make_host_cached_buf(4096ULL, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        // Host-cached router readback buffer (single-token [0..256) and batched [0..2*ROUTER_RB_HALF_BYTES))
+        b_router_rb_ = make_host_cached_buf(
+            std::max<uint64_t>(4096ULL, 2ULL * ROUTER_RB_HALF_BYTES),
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 
         // 3b. Dense backbone weight slabs (~4.1 GiB)
         backbone_slabs_.clear();
@@ -654,12 +671,37 @@ public:
             b_lm_head_ = make_device_buf(256ULL, ssbo_dst);
         }
 
-        // 3d. KV Cache (12 full-attn layers x max_ctx x 2 KV x 256 BF16 = 256 u32 per (t, hk))
-        //     Layer stride in uint32 = max_ctx * num_kv_heads * 256
-        kv_layer_stride_u32_ = (uint64_t)max_ctx_ * dims_.attn_num_kv_heads * 256ULL;
-        uint64_t kv_bytes = (uint64_t)dims_.num_attn_layers * kv_layer_stride_u32_ * 4ULL;
-        b_kv_cache_ = make_device_buf(std::max<uint64_t>(kv_bytes, 256ULL), ssbo_rw);
-        vram_kv_bytes_ = b_kv_cache_.alloc_size;
+        // 3d. KV Cache:
+        //     - Split S4 mode (default when max_ctx > 32K, or OROCHI_QWEN4_KV_S4=1):
+        //       36 uint32 (144 B) per (t, hk) in b_kv_k_ + 36 uint32 (144 B) in b_kv_v_.
+        //       At 1M ctx (1,048,576): 3.375 GiB K + 3.375 GiB V = 6.75 GiB (< 4 GiB per SSBO!).
+        //     - BF16 mode (default <= 32K):
+        //       256 uint32 (1024 B) per (t, hk) in b_kv_cache_.
+        if (use_s4_kv_) {
+            kv_layer_stride_u32_ = (uint64_t)max_ctx_ * dims_.attn_num_kv_heads * 36ULL;
+            uint64_t kv_half_bytes = (uint64_t)dims_.num_attn_layers * kv_layer_stride_u32_ * 4ULL;
+            if (kv_half_bytes > max_storage_buffer_range_) {
+                std::fprintf(stderr, "[QWEN4 VK ERR] S4 KV buffer (%llu B) exceeds maxStorageBufferRange (%llu B) at ctx=%u\n",
+                             (unsigned long long)kv_half_bytes,
+                             (unsigned long long)max_storage_buffer_range_, max_ctx_);
+                return false;
+            }
+            b_kv_k_        = make_device_buf(std::max<uint64_t>(kv_half_bytes, 256ULL), ssbo_rw);
+            b_kv_v_        = make_device_buf(std::max<uint64_t>(kv_half_bytes, 256ULL), ssbo_rw);
+            b_kv_cache_    = make_device_buf(256ULL, ssbo_rw);
+            vram_kv_bytes_ = b_kv_k_.alloc_size + b_kv_v_.alloc_size;
+        } else {
+            kv_layer_stride_u32_ = (uint64_t)max_ctx_ * dims_.attn_num_kv_heads * 256ULL;
+            uint64_t kv_bytes = (uint64_t)dims_.num_attn_layers * kv_layer_stride_u32_ * 4ULL;
+            if (kv_bytes > max_storage_buffer_range_) {
+                std::fprintf(stderr, "[QWEN4 VK ERR] BF16 KV buffer (%llu B) exceeds maxStorageBufferRange (%llu B) at ctx=%u (enable S4 KV)\n",
+                             (unsigned long long)kv_bytes,
+                             (unsigned long long)max_storage_buffer_range_, max_ctx_);
+                return false;
+            }
+            b_kv_cache_    = make_device_buf(std::max<uint64_t>(kv_bytes, 256ULL), ssbo_rw);
+            vram_kv_bytes_ = b_kv_cache_.alloc_size;
+        }
 
         // 3e. DeltaNet FP32 states (~0.11 GiB) + 3-slot Conv1D states (~4.4 MiB)
         dn_state_bytes_   = (uint64_t)dims_.num_linear_layers * dims_.lin_num_v_heads *
@@ -700,7 +742,8 @@ public:
         b_router_idx_    = make_device_buf(align_up(Bmax * ROUTER_TOK_STRIDE * 4ULL, 256ULL), ssbo_rw);
         uint64_t qsa_stride = std::max<uint64_t>(QSA_IDX_STRIDE, dims_.qsa_max_indices);
         b_qsa_idx_       = make_device_buf(align_up(Bmax * qsa_stride * 4ULL, 256ULL), ssbo_rw);
-        uint64_t qsa_split_sz = (uint64_t)dims_.attn_num_q_heads * (uint64_t)QSA_MAX_SPLIT_K * 260ULL * 4ULL;
+        uint64_t qsa_split_sz = (uint64_t)QSA_SPLIT_SLOTS * (uint64_t)dims_.attn_num_q_heads *
+                                (uint64_t)QSA_MAX_SPLIT_K * 260ULL * 4ULL;
         b_qsa_split_     = make_device_buf(align_up(qsa_split_sz, 256ULL), ssbo_rw);
 
         uint64_t exp_h_sz = Bmax * std::max<uint64_t>(dims_.moe_inter, dims_.shared_inter) * 4ULL;
@@ -765,10 +808,11 @@ public:
 
         finalized_ = true;
         auto rep = vram_report();
-        std::printf("[QWEN4 VK] %s | VRAM %.2f GiB | Cap %.2f GiB | Used %.2f GiB "
-                    "(Backbone %.2f + LM %.2f + KV %.2f + DeltaNet %.2f + Scratch %.2f + HotExperts %.2f [%u %s slots])\n",
+        std::printf("[QWEN4 VK] %s | VRAM %.2f GiB | Cap %.2f GiB | Used %.2f GiB | ctx=%u "
+                    "(Backbone %.2f + LM %.2f + KV(%s) %.2f + DeltaNet %.2f + Scratch %.2f + HotExperts %.2f [%u %s slots])\n",
                     gpu_name_.c_str(), rep.total_hw_gib, rep.budget_cap_gib, rep.total_used_gib,
-                    rep.backbone_gib, rep.lm_head_gib, rep.kv_cache_gib,
+                    max_ctx_, rep.backbone_gib, rep.lm_head_gib,
+                    use_s4_kv_ ? "S4" : "BF16", rep.kv_cache_gib,
                     rep.deltanet_gib, rep.scratch_misc_gib, rep.hot_experts_gib,
                     rep.hot_expert_slots, use_s4_experts_ ? "S4" : "BF16");
         std::fflush(stdout);
@@ -839,6 +883,92 @@ public:
         begin_cmd();
         barrier_transfer_to_compute();
         submit_and_wait();
+    }
+
+    // ------------------------------------------------------------------------
+    // 4b. Split-S4 / BF16 KV Cache Introspection & Chunked Vault Streaming I/O
+    // ------------------------------------------------------------------------
+    bool     kv_is_s4() const { return use_s4_kv_; }
+    uint32_t kv_words_per_token_head() const { return use_s4_kv_ ? 36u : 256u; }
+
+    // Stream GPU KV prefix [0..n_tokens) for all full-attn layers to `f` in <= 32 MiB chunks
+    // (zero multi-GB host staging allocations; scales cleanly to 1,048,576 tokens!)
+    bool dump_kv_prefix_to_file(FILE* f, uint32_t n_tokens) {
+        if (!f || !finalized_) return false;
+        if (n_tokens == 0u) return true;
+        if (n_tokens > max_ctx_) return false;
+
+        const uint64_t words_per_tok_head = use_s4_kv_ ? 36ULL : 256ULL;
+        const uint64_t layer_bytes =
+            (uint64_t)n_tokens * (uint64_t)dims_.attn_num_kv_heads * words_per_tok_head * 4ULL;
+        const uint64_t chunk_cap = std::min<uint64_t>((uint64_t)b_readback_.size, 32ULL << 20);
+        if (chunk_cap == 0ULL) return false;
+
+        auto dump_range = [&](const VkBuf& src_buf, uint64_t base_off, uint64_t total_bytes) -> bool {
+            for (uint64_t off = 0ULL; off < total_bytes; off += chunk_cap) {
+                uint64_t cur = std::min<uint64_t>(chunk_cap, total_bytes - off);
+                begin_cmd();
+                VkBufferCopy reg{(VkDeviceSize)(base_off + off), 0, (VkDeviceSize)cur};
+                vkCmdCopyBuffer(cmd_, src_buf.buf, b_readback_.buf, 1, &reg);
+                submit_and_wait();
+                if (std::fwrite(b_readback_.mapped, 1, (size_t)cur, f) != (size_t)cur) {
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        for (uint32_t l = 0u; l < dims_.num_attn_layers; ++l) {
+            uint64_t layer_off = (uint64_t)l * kv_layer_stride_u32_ * 4ULL;
+            if (use_s4_kv_) {
+                if (!dump_range(b_kv_k_, layer_off, layer_bytes)) return false;
+                if (!dump_range(b_kv_v_, layer_off, layer_bytes)) return false;
+            } else {
+                if (!dump_range(b_kv_cache_, layer_off, layer_bytes)) return false;
+            }
+        }
+        return true;
+    }
+
+    // Stream GPU KV prefix [0..n_tokens) for all full-attn layers from `f` to GPU in <= 32 MiB chunks
+    bool load_kv_prefix_from_file(FILE* f, uint32_t n_tokens) {
+        if (!f || !finalized_) return false;
+        if (n_tokens == 0u) return true;
+        if (n_tokens > max_ctx_) return false;
+
+        const uint64_t words_per_tok_head = use_s4_kv_ ? 36ULL : 256ULL;
+        const uint64_t layer_bytes =
+            (uint64_t)n_tokens * (uint64_t)dims_.attn_num_kv_heads * words_per_tok_head * 4ULL;
+        const uint64_t chunk_cap = std::min<uint64_t>((uint64_t)b_stg_up_.size, 32ULL << 20);
+        if (chunk_cap == 0ULL) return false;
+
+        auto load_range = [&](const VkBuf& dst_buf, uint64_t base_off, uint64_t total_bytes) -> bool {
+            for (uint64_t off = 0ULL; off < total_bytes; off += chunk_cap) {
+                uint64_t cur = std::min<uint64_t>(chunk_cap, total_bytes - off);
+                if (std::fread(b_stg_up_.mapped, 1, (size_t)cur, f) != (size_t)cur) {
+                    return false;
+                }
+                begin_cmd();
+                VkBufferCopy reg{0, (VkDeviceSize)(base_off + off), (VkDeviceSize)cur};
+                vkCmdCopyBuffer(cmd_, b_stg_up_.buf, dst_buf.buf, 1, &reg);
+                submit_and_wait();
+            }
+            return true;
+        };
+
+        for (uint32_t l = 0u; l < dims_.num_attn_layers; ++l) {
+            uint64_t layer_off = (uint64_t)l * kv_layer_stride_u32_ * 4ULL;
+            if (use_s4_kv_) {
+                if (!load_range(b_kv_k_, layer_off, layer_bytes)) return false;
+                if (!load_range(b_kv_v_, layer_off, layer_bytes)) return false;
+            } else {
+                if (!load_range(b_kv_cache_, layer_off, layer_bytes)) return false;
+            }
+        }
+        begin_cmd();
+        barrier_transfer_to_compute();
+        submit_and_wait();
+        return true;
     }
 
     // ------------------------------------------------------------------------
@@ -1130,7 +1260,7 @@ public:
         VkDescriptorSet dset = get_ops_dset(q_gate_buf, kv_cur_buf, b_dummy_, b_misc_,
                                             b_dummy_, b_kv_cache_, b_qsa_idx_, out_buf);
         uint32_t kv_layer_base = (uint32_t)(attn_idx * kv_layer_stride_u32_);
-        uint32_t p3 = ((dims_.attn_num_kv_heads & 0xFFu) << 24u) | (num_qsa_indices & 0x00FFFFFFu);
+        uint32_t p3 = ((dims_.attn_num_kv_heads & 0xFFu) << 24u) | (num_qsa_indices & 0x0000FFFFu);
         OpsPushConstants pc{6u, pos, kv_layer_base, qk_norm_off_f32, p3,
                             dims_.rope_theta, dims_.rms_norm_eps};
         dispatch_ops(dset, pc, dims_.attn_num_q_heads);
@@ -1149,11 +1279,14 @@ public:
 
     void cmd_qsa_prep(uint32_t attn_idx, uint32_t pos,
                       uint32_t qk_norm_off_f32, uint32_t tok_idx = 0u) {
-        VkDescriptorSet dset = get_ops_dset(b_q_gate_, b_kv_cur_, b_qsa_split_, b_misc_,
-                                            b_dummy_, b_kv_cache_, b_qsa_idx_, b_aout_);
+        VkDescriptorSet dset = use_s4_kv_
+            ? get_ops_dset(b_q_gate_, b_kv_cur_, b_qsa_split_, b_misc_,
+                           b_kv_k_, b_kv_v_, b_qsa_idx_, b_aout_)
+            : get_ops_dset(b_q_gate_, b_kv_cur_, b_qsa_split_, b_misc_,
+                           b_dummy_, b_kv_cache_, b_qsa_idx_, b_aout_);
         uint32_t kv_layer_base = (uint32_t)(attn_idx * kv_layer_stride_u32_);
         uint32_t p3 = ((dims_.attn_num_kv_heads & 0xFFu) << 24u) |
-                      ((tok_idx & 0xFu) << 20u);
+                      ((tok_idx & 0xFFu) << 16u);
         OpsPushConstants pc{0u, pos, kv_layer_base, qk_norm_off_f32, p3,
                             dims_.rope_theta, dims_.rms_norm_eps};
         dispatch_qsa_splitk(dset, pc, dims_.attn_num_q_heads, 1u);
@@ -1161,13 +1294,16 @@ public:
 
     void cmd_qsa_splitk_attn(uint32_t attn_idx, uint32_t pos,
                              uint32_t num_qsa_indices = 0u, uint32_t tok_idx = 0u) {
-        VkDescriptorSet dset = get_ops_dset(b_q_gate_, b_kv_cur_, b_qsa_split_, b_misc_,
-                                            b_dummy_, b_kv_cache_, b_qsa_idx_, b_aout_);
+        VkDescriptorSet dset = use_s4_kv_
+            ? get_ops_dset(b_q_gate_, b_kv_cur_, b_qsa_split_, b_misc_,
+                           b_kv_k_, b_kv_v_, b_qsa_idx_, b_aout_)
+            : get_ops_dset(b_q_gate_, b_kv_cur_, b_qsa_split_, b_misc_,
+                           b_dummy_, b_kv_cache_, b_qsa_idx_, b_aout_);
         uint32_t kv_layer_base = (uint32_t)(attn_idx * kv_layer_stride_u32_);
         uint32_t split_k = choose_qsa_split_k(pos, num_qsa_indices);
         uint32_t p3 = ((dims_.attn_num_kv_heads & 0xFFu) << 24u) |
-                      ((tok_idx & 0xFu) << 20u) |
-                      (num_qsa_indices & 0x000FFFFFu);
+                      ((tok_idx & 0xFFu) << 16u) |
+                      (num_qsa_indices & 0x0000FFFFu);
         OpsPushConstants pc1{1u, pos, kv_layer_base, split_k, p3, 0.0f, 0.0f};
         dispatch_qsa_splitk(dset, pc1, dims_.attn_num_q_heads, split_k);
         barrier_compute();
@@ -1175,6 +1311,44 @@ public:
         OpsPushConstants pc2{2u, 0u, 0u, split_k, p3, 0.0f, 0.0f};
         dispatch_qsa_splitk(dset, pc2, dims_.attn_num_q_heads, 1u);
         barrier_compute();
+    }
+
+    // Multi-slot batched Wave32 Split-K QSA Attention: dispatches up to QSA_SPLIT_SLOTS (8)
+    // tokens concurrently in Pass 1 and Merge with 8x fewer compute barriers & full SM occupancy!
+    void cmd_qsa_splitk_attn_batch(uint32_t attn_idx, uint32_t start_pos,
+                                   const uint32_t* num_qsa_indices, uint32_t B) {
+        if (B == 0u) return;
+        VkDescriptorSet dset = use_s4_kv_
+            ? get_ops_dset(b_q_gate_, b_kv_cur_, b_qsa_split_, b_misc_,
+                           b_kv_k_, b_kv_v_, b_qsa_idx_, b_aout_)
+            : get_ops_dset(b_q_gate_, b_kv_cur_, b_qsa_split_, b_misc_,
+                           b_dummy_, b_kv_cache_, b_qsa_idx_, b_aout_);
+        uint32_t kv_layer_base = (uint32_t)(attn_idx * kv_layer_stride_u32_);
+        uint32_t nkv_hi = (dims_.attn_num_kv_heads & 0xFFu) << 24u;
+
+        for (uint32_t t0 = 0u; t0 < B; t0 += QSA_SPLIT_SLOTS) {
+            uint32_t wave = std::min(QSA_SPLIT_SLOTS, B - t0);
+            uint32_t sk[QSA_SPLIT_SLOTS];
+            uint32_t p3_arr[QSA_SPLIT_SLOTS];
+            for (uint32_t w = 0u; w < wave; ++w) {
+                uint32_t t   = t0 + w;
+                uint32_t pos = start_pos + t;
+                uint32_t nq  = num_qsa_indices ? num_qsa_indices[t] : 0u;
+                sk[w]     = choose_qsa_split_k(pos, nq);
+                p3_arr[w] = nkv_hi | ((t & 0xFFu) << 16u) | (nq & 0x0000FFFFu);
+                uint32_t p2 = (w << 16u) | (sk[w] & 0xFFFFu);
+                OpsPushConstants pc1{1u, pos, kv_layer_base, p2, p3_arr[w], 0.0f, 0.0f};
+                dispatch_qsa_splitk(dset, pc1, dims_.attn_num_q_heads, sk[w]);
+            }
+            barrier_compute();
+
+            for (uint32_t w = 0u; w < wave; ++w) {
+                uint32_t p2 = (w << 16u) | (sk[w] & 0xFFFFu);
+                OpsPushConstants pc2{2u, 0u, 0u, p2, p3_arr[w], 0.0f, 0.0f};
+                dispatch_qsa_splitk(dset, pc2, dims_.attn_num_q_heads, 1u);
+            }
+            barrier_compute();
+        }
     }
 
     void cmd_router_topk(const VkBuf& logits_buf) {
@@ -1262,12 +1436,18 @@ public:
 
     void cmd_qsa_attn_step_tok(uint32_t attn_idx, uint32_t pos, uint32_t tok_idx,
                                uint32_t qk_norm_off_f32, uint32_t num_qsa_indices = 0u) {
+        if (use_s4_kv_) {
+            cmd_qsa_prep(attn_idx, pos, qk_norm_off_f32, tok_idx);
+            barrier_compute();
+            cmd_qsa_splitk_attn(attn_idx, pos, num_qsa_indices, tok_idx);
+            return;
+        }
         VkDescriptorSet dset = get_ops_dset(b_q_gate_, b_kv_cur_, b_dummy_, b_misc_,
                                             b_dummy_, b_kv_cache_, b_qsa_idx_, b_aout_);
         uint32_t kv_layer_base = (uint32_t)(attn_idx * kv_layer_stride_u32_);
         uint32_t p3 = ((dims_.attn_num_kv_heads & 0xFFu) << 24u) |
-                      ((tok_idx & 0xFu) << 20u) |
-                      (num_qsa_indices & 0x000FFFFFu);
+                      ((tok_idx & 0xFFu) << 16u) |
+                      (num_qsa_indices & 0x0000FFFFu);
         OpsPushConstants pc{6u, pos, kv_layer_base, qk_norm_off_f32, p3,
                             dims_.rope_theta, dims_.rms_norm_eps};
         dispatch_ops(dset, pc, dims_.attn_num_q_heads);
@@ -1514,8 +1694,8 @@ public:
         barrier_compute_to_transfer();
 
         VkDeviceSize r_bytes = (VkDeviceSize)B * ROUTER_TOK_STRIDE * 4ULL;
-        VkBufferCopy c_idx{0, 0,    r_bytes};
-        VkBufferCopy c_w  {0, 2048, r_bytes};
+        VkBufferCopy c_idx{0, 0,                    r_bytes};
+        VkBufferCopy c_w  {0, ROUTER_RB_HALF_BYTES, r_bytes};
         vkCmdCopyBuffer(cmd_, b_router_idx_.buf, b_router_rb_.buf, 1, &c_idx);
         vkCmdCopyBuffer(cmd_, b_router_w_.buf,   b_router_rb_.buf, 1, &c_w);
     }
@@ -1673,6 +1853,10 @@ public:
         barrier_transfer_to_compute();
     }
 
+    int32_t* stage_qsa_indices_ptr() {
+        return reinterpret_cast<int32_t*>(b_stg_up_.mapped);
+    }
+
     void stage_qsa_indices_tok(uint32_t tok_idx, const int32_t* indices, uint32_t count) {
         uint32_t n = std::min(count, std::min(dims_.qsa_max_indices, QSA_IDX_STRIDE));
         if (n == 0u || tok_idx >= MAX_PREFILL_B) return;
@@ -1759,7 +1943,7 @@ public:
     void read_router_topk_batch(uint32_t B, int32_t* out_ids_BxK, float* out_wts_BxK) const {
         const uint8_t* p = (const uint8_t*)b_router_rb_.mapped;
         const int32_t* idx_all = reinterpret_cast<const int32_t*>(p);
-        const float*   wts_all = reinterpret_cast<const float*>(p + 2048);
+        const float*   wts_all = reinterpret_cast<const float*>(p + ROUTER_RB_HALF_BYTES);
         const uint32_t K = dims_.top_k;
         for (uint32_t t = 0; t < B; ++t) {
             std::memcpy(out_ids_BxK + (size_t)t * K, idx_all + (size_t)t * ROUTER_TOK_STRIDE, (size_t)K * 4ULL);
@@ -1781,6 +1965,8 @@ public:
     const VkBuf& buf_aout()          const { return b_aout_; }
     const VkBuf& buf_logits()        const { return b_logits_; }
     const VkBuf& buf_kv_cache()      const { return b_kv_cache_; }
+    const VkBuf& buf_kv_k()          const { return b_kv_k_; }
+    const VkBuf& buf_kv_v()          const { return b_kv_v_; }
     const VkBuf& buf_deltanet_state()const { return b_deltanet_state_; }
     const VkBuf& buf_conv_state()    const { return b_conv_state_; }
     const Qwen4ModelDims& dims()           const { return dims_; }
@@ -1803,6 +1989,7 @@ public:
         r.hot_expert_slots = expert_cache_.capacity();
         r.max_ctx          = max_ctx_;
         r.use_s4_experts   = use_s4_experts_;
+        r.use_s4_kv        = use_s4_kv_;
         return r;
     }
 
@@ -1822,6 +2009,8 @@ public:
 
             free_buf(b_lm_head_);
             free_buf(b_kv_cache_);
+            free_buf(b_kv_k_);
+            free_buf(b_kv_v_);
             free_buf(b_deltanet_state_);
             free_buf(b_conv_state_);
             free_buf(b_misc_);
@@ -1863,6 +2052,7 @@ public:
             if (pipe_gemv_bf16_) { vkDestroyPipeline(dev_, pipe_gemv_bf16_, nullptr); pipe_gemv_bf16_ = VK_NULL_HANDLE; }
             if (gemv_layout_)    { vkDestroyPipelineLayout(dev_, gemv_layout_, nullptr); gemv_layout_ = VK_NULL_HANDLE; }
             if (gemv_dsl_)       { vkDestroyDescriptorSetLayout(dev_, gemv_dsl_, nullptr); gemv_dsl_ = VK_NULL_HANDLE; }
+            if (p_qsa_s4_splitk_) { vkDestroyPipeline(dev_, p_qsa_s4_splitk_, nullptr); p_qsa_s4_splitk_ = VK_NULL_HANDLE; }
             if (qsa_splitk_pipe_) { vkDestroyPipeline(dev_, qsa_splitk_pipe_, nullptr); qsa_splitk_pipe_ = VK_NULL_HANDLE; }
             if (ops_pipe_)       { vkDestroyPipeline(dev_, ops_pipe_, nullptr); ops_pipe_ = VK_NULL_HANDLE; }
             if (ops_layout_)     { vkDestroyPipelineLayout(dev_, ops_layout_, nullptr); ops_layout_ = VK_NULL_HANDLE; }
@@ -1888,6 +2078,7 @@ public:
         finalized_              = false;
         cmd_recording_          = false;
         use_s4_experts_         = false;
+        use_s4_kv_              = false;
     }
 
 private:
@@ -2077,6 +2268,11 @@ private:
         create_pipeline_with_layout(
             qwen4_qsa_splitk_spv, qwen4_qsa_splitk_spv_len,
             ops_layout_, qsa_splitk_pipe_);
+
+        // 4. Wave32 Split-K FlashAttention-2 Split-S4 KV QSA pipeline (shares ops_dsl_ & ops_layout_)
+        create_pipeline_with_layout(
+            qwen4_qsa_s4_splitk_spv, qwen4_qsa_s4_splitk_spv_len,
+            ops_layout_, p_qsa_s4_splitk_);
 
         return true;
     }
@@ -2447,7 +2643,7 @@ private:
         vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_gemm_s4_);
         vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, gemm_layout_, 0, 1, &dset, 0, nullptr);
         vkCmdPushConstants(cmd_, gemm_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-        vkCmdDispatch(cmd_, (M + 3u) >> 2u, 1u, 1u);
+        vkCmdDispatch(cmd_, (M + 3u) >> 2u, (B + 15u) >> 4u, 1u);
     }
 
     void dispatch_ops(VkDescriptorSet dset, const OpsPushConstants& pc, uint32_t gx) {
@@ -2459,7 +2655,8 @@ private:
 
     void dispatch_qsa_splitk(VkDescriptorSet dset, const OpsPushConstants& pc,
                              uint32_t gx, uint32_t gy = 1u) {
-        vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, qsa_splitk_pipe_);
+        vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE,
+                          use_s4_kv_ ? p_qsa_s4_splitk_ : qsa_splitk_pipe_);
         vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, ops_layout_, 0, 1, &dset, 0, nullptr);
         vkCmdPushConstants(cmd_, ops_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         vkCmdDispatch(cmd_, gx, gy, 1u);
@@ -2472,6 +2669,7 @@ private:
     uint32_t       max_ctx_           = 4096;
     uint64_t       vram_cap_override_ = 0;
     bool           use_s4_experts_       = false;
+    bool           use_s4_kv_            = false;
     bool           use_legacy_qsa_       = false;
     uint32_t       qsa_split_k_override_ = 0u;
     bool           finalized_            = false;
@@ -2501,10 +2699,11 @@ private:
     VkPipeline            pipe_gemv_s4_   = VK_NULL_HANDLE;
     VkPipeline            pipe_gemm_s4_   = VK_NULL_HANDLE;
 
-    VkDescriptorSetLayout ops_dsl_         = VK_NULL_HANDLE;
-    VkPipelineLayout      ops_layout_      = VK_NULL_HANDLE;
-    VkPipeline            ops_pipe_        = VK_NULL_HANDLE;
-    VkPipeline            qsa_splitk_pipe_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout ops_dsl_          = VK_NULL_HANDLE;
+    VkPipelineLayout      ops_layout_       = VK_NULL_HANDLE;
+    VkPipeline            ops_pipe_         = VK_NULL_HANDLE;
+    VkPipeline            qsa_splitk_pipe_  = VK_NULL_HANDLE;
+    VkPipeline            p_qsa_s4_splitk_  = VK_NULL_HANDLE;
 
     std::unordered_map<GemvDsetKey, VkDescriptorSet, GemvDsetHash> gemv_dsets_;
     std::unordered_map<OpsDsetKey,  VkDescriptorSet, OpsDsetHash>  ops_dsets_;
@@ -2532,6 +2731,8 @@ private:
     std::vector<VkBuf> backbone_slabs_;
     VkBuf              b_lm_head_{};
     VkBuf              b_kv_cache_{};
+    VkBuf              b_kv_k_{};
+    VkBuf              b_kv_v_{};
     VkBuf              b_deltanet_state_{};
     VkBuf              b_conv_state_{};
     VkBuf              b_misc_{};

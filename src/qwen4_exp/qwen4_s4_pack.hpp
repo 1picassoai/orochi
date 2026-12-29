@@ -780,13 +780,52 @@ inline void dot4_s4_q8_multi(const uint32_t* __restrict__ w0,
         return;
     }
 
-    for (int j0 = 0; j0 < m; j0 += 16) {
-        const int mc = std::min(m - j0, 16);
 #if defined(__AVX2__)
-        const __m256i mask0f = _mm256_set1_epi8(0x0F);
-        const __m256i ones16 = _mm256_set1_epi16(1);
-        __m128 acc[16];
-        for (int j = 0; j < mc; ++j) acc[j] = _mm_setzero_ps();
+    // Register-tiled 4-token AVX2 micro-kernel:
+    //   Holds 4 unpacked weight rows (u0..u3) + 4 XMM accumulators (a0..a3) +
+    //   constants strictly inside the 16 YMM registers (ZERO stack spills!),
+    //   while w0..w3 (1.6-6.4 KiB) remain 100% L1D-resident across j0 tiles!
+    const __m256i mask0f = _mm256_set1_epi8(0x0F);
+    const __m256i ones16 = _mm256_set1_epi16(1);
+
+    auto dot_one_tok = [&](const __m256i& u0, const __m256i& u1,
+                           const __m256i& u2, const __m256i& u3,
+                           const __m128& ws, const BlockQ8& xb,
+                           __m128& acc_j) {
+        const __m256i xq = _mm256_loadu_si256((const __m256i*)xb.q_eo);
+        __m256i d0 = _mm256_madd_epi16(_mm256_maddubs_epi16(u0, xq), ones16);
+        __m256i d1 = _mm256_madd_epi16(_mm256_maddubs_epi16(u1, xq), ones16);
+        __m256i d2 = _mm256_madd_epi16(_mm256_maddubs_epi16(u2, xq), ones16);
+        __m256i d3 = _mm256_madd_epi16(_mm256_maddubs_epi16(u3, xq), ones16);
+
+        __m256i h01   = _mm256_hadd_epi32(d0, d1);
+        __m256i h23   = _mm256_hadd_epi32(d2, d3);
+        __m256i h0123 = _mm256_hadd_epi32(h01, h23);
+        __m128i sums4 = _mm_add_epi32(_mm256_castsi256_si128(h0123),
+                                      _mm256_extracti128_si256(h0123, 1));
+        sums4 = _mm_sub_epi32(sums4, _mm_set1_epi32(xb.sum8));
+        __m128 fdot   = _mm_cvtepi32_ps(sums4);
+        __m128 scales = _mm_mul_ps(ws, _mm_set1_ps(xb.scale));
+        acc_j = _mm_fmadd_ps(fdot, scales, acc_j);
+    };
+
+    auto unpack32 = [&](const uint32_t* p) -> __m256i {
+        __m128i raw = _mm_loadu_si128((const __m128i*)(p + 1));
+        return _mm256_and_si256(
+            _mm256_inserti128_si256(_mm256_castsi128_si256(raw), _mm_srli_epi16(raw, 4), 1),
+            mask0f);
+    };
+
+    int j0 = 0;
+    for (; j0 + 4 <= m; j0 += 4) {
+        const BlockQ8* xp0 = x_q8_ptrs[j0];
+        const BlockQ8* xp1 = x_q8_ptrs[j0 + 1];
+        const BlockQ8* xp2 = x_q8_ptrs[j0 + 2];
+        const BlockQ8* xp3 = x_q8_ptrs[j0 + 3];
+        __m128 a0 = _mm_setzero_ps();
+        __m128 a1 = _mm_setzero_ps();
+        __m128 a2 = _mm_setzero_ps();
+        __m128 a3 = _mm_setzero_ps();
 
         for (int b = 0; b < num_blocks; ++b) {
             const size_t boff = (size_t)b * 5u;
@@ -795,19 +834,12 @@ inline void dot4_s4_q8_multi(const uint32_t* __restrict__ w0,
             const uint32_t* p2 = w2 + boff;
             const uint32_t* p3 = w3 + boff;
 
-            if (b + 8 < num_blocks) {
+            if (j0 == 0 && b + 8 < num_blocks) {
                 _mm_prefetch((const char*)(p0 + 40), _MM_HINT_T0);
                 _mm_prefetch((const char*)(p1 + 40), _MM_HINT_T0);
                 _mm_prefetch((const char*)(p2 + 40), _MM_HINT_T0);
                 _mm_prefetch((const char*)(p3 + 40), _MM_HINT_T0);
             }
-
-            auto unpack32 = [&](const uint32_t* p) -> __m256i {
-                __m128i raw = _mm_loadu_si128((const __m128i*)(p + 1));
-                return _mm256_and_si256(
-                    _mm256_inserti128_si256(_mm256_castsi128_si256(raw), _mm_srli_epi16(raw, 4), 1),
-                    mask0f);
-            };
 
             const __m256i u0 = unpack32(p0);
             const __m256i u1 = unpack32(p1);
@@ -821,30 +853,99 @@ inline void dot4_s4_q8_multi(const uint32_t* __restrict__ w0,
             std::memcpy(&ws3, p3, sizeof(float));
             const __m128 ws = _mm_set_ps(ws3, ws2, ws1, ws0);
 
-            for (int j = 0; j < mc; ++j) {
-                const BlockQ8& xb = x_q8_ptrs[j0 + j][b];
-                const __m256i xq = _mm256_loadu_si256((const __m256i*)xb.q_eo);
+            dot_one_tok(u0, u1, u2, u3, ws, xp0[b], a0);
+            dot_one_tok(u0, u1, u2, u3, ws, xp1[b], a1);
+            dot_one_tok(u0, u1, u2, u3, ws, xp2[b], a2);
+            dot_one_tok(u0, u1, u2, u3, ws, xp3[b], a3);
+        }
+        _mm_storeu_ps(out_4xm + (size_t)j0 * 4u,       a0);
+        _mm_storeu_ps(out_4xm + (size_t)(j0 + 1) * 4u, a1);
+        _mm_storeu_ps(out_4xm + (size_t)(j0 + 2) * 4u, a2);
+        _mm_storeu_ps(out_4xm + (size_t)(j0 + 3) * 4u, a3);
+    }
 
-                __m256i d0 = _mm256_madd_epi16(_mm256_maddubs_epi16(u0, xq), ones16);
-                __m256i d1 = _mm256_madd_epi16(_mm256_maddubs_epi16(u1, xq), ones16);
-                __m256i d2 = _mm256_madd_epi16(_mm256_maddubs_epi16(u2, xq), ones16);
-                __m256i d3 = _mm256_madd_epi16(_mm256_maddubs_epi16(u3, xq), ones16);
-
-                __m256i h01   = _mm256_hadd_epi32(d0, d1);
-                __m256i h23   = _mm256_hadd_epi32(d2, d3);
-                __m256i h0123 = _mm256_hadd_epi32(h01, h23);
-                __m128i sums4 = _mm_add_epi32(_mm256_castsi256_si128(h0123),
-                                              _mm256_extracti128_si256(h0123, 1));
-                sums4 = _mm_sub_epi32(sums4, _mm_set1_epi32(xb.sum8));
-                __m128 fdot   = _mm_cvtepi32_ps(sums4);
-                __m128 scales = _mm_mul_ps(ws, _mm_set1_ps(xb.scale));
-                acc[j] = _mm_fmadd_ps(fdot, scales, acc[j]);
+    const int rem = m - j0;
+    if (rem == 1) {
+        dot4_s4_q8(w0, w1, w2, w3, x_q8_ptrs[j0], num_blocks,
+                   out_4xm[(size_t)j0 * 4u],
+                   out_4xm[(size_t)j0 * 4u + 1u],
+                   out_4xm[(size_t)j0 * 4u + 2u],
+                   out_4xm[(size_t)j0 * 4u + 3u]);
+    } else if (rem == 2) {
+        const BlockQ8* xp0 = x_q8_ptrs[j0];
+        const BlockQ8* xp1 = x_q8_ptrs[j0 + 1];
+        __m128 a0 = _mm_setzero_ps();
+        __m128 a1 = _mm_setzero_ps();
+        for (int b = 0; b < num_blocks; ++b) {
+            const size_t boff = (size_t)b * 5u;
+            const uint32_t* p0 = w0 + boff;
+            const uint32_t* p1 = w1 + boff;
+            const uint32_t* p2 = w2 + boff;
+            const uint32_t* p3 = w3 + boff;
+            if (j0 == 0 && b + 8 < num_blocks) {
+                _mm_prefetch((const char*)(p0 + 40), _MM_HINT_T0);
+                _mm_prefetch((const char*)(p1 + 40), _MM_HINT_T0);
+                _mm_prefetch((const char*)(p2 + 40), _MM_HINT_T0);
+                _mm_prefetch((const char*)(p3 + 40), _MM_HINT_T0);
             }
+            const __m256i u0 = unpack32(p0);
+            const __m256i u1 = unpack32(p1);
+            const __m256i u2 = unpack32(p2);
+            const __m256i u3 = unpack32(p3);
+            float ws0 = 0.0f, ws1 = 0.0f, ws2 = 0.0f, ws3 = 0.0f;
+            std::memcpy(&ws0, p0, sizeof(float));
+            std::memcpy(&ws1, p1, sizeof(float));
+            std::memcpy(&ws2, p2, sizeof(float));
+            std::memcpy(&ws3, p3, sizeof(float));
+            const __m128 ws = _mm_set_ps(ws3, ws2, ws1, ws0);
+            dot_one_tok(u0, u1, u2, u3, ws, xp0[b], a0);
+            dot_one_tok(u0, u1, u2, u3, ws, xp1[b], a1);
         }
-        for (int j = 0; j < mc; ++j) {
-            _mm_storeu_ps(out_4xm + (size_t)(j0 + j) * 4u, acc[j]);
+        _mm_storeu_ps(out_4xm + (size_t)j0 * 4u,       a0);
+        _mm_storeu_ps(out_4xm + (size_t)(j0 + 1) * 4u, a1);
+    } else if (rem == 3) {
+        const BlockQ8* xp0 = x_q8_ptrs[j0];
+        const BlockQ8* xp1 = x_q8_ptrs[j0 + 1];
+        const BlockQ8* xp2 = x_q8_ptrs[j0 + 2];
+        __m128 a0 = _mm_setzero_ps();
+        __m128 a1 = _mm_setzero_ps();
+        __m128 a2 = _mm_setzero_ps();
+        for (int b = 0; b < num_blocks; ++b) {
+            const size_t boff = (size_t)b * 5u;
+            const uint32_t* p0 = w0 + boff;
+            const uint32_t* p1 = w1 + boff;
+            const uint32_t* p2 = w2 + boff;
+            const uint32_t* p3 = w3 + boff;
+            if (j0 == 0 && b + 8 < num_blocks) {
+                _mm_prefetch((const char*)(p0 + 40), _MM_HINT_T0);
+                _mm_prefetch((const char*)(p1 + 40), _MM_HINT_T0);
+                _mm_prefetch((const char*)(p2 + 40), _MM_HINT_T0);
+                _mm_prefetch((const char*)(p3 + 40), _MM_HINT_T0);
+            }
+            const __m256i u0 = unpack32(p0);
+            const __m256i u1 = unpack32(p1);
+            const __m256i u2 = unpack32(p2);
+            const __m256i u3 = unpack32(p3);
+            float ws0 = 0.0f, ws1 = 0.0f, ws2 = 0.0f, ws3 = 0.0f;
+            std::memcpy(&ws0, p0, sizeof(float));
+            std::memcpy(&ws1, p1, sizeof(float));
+            std::memcpy(&ws2, p2, sizeof(float));
+            std::memcpy(&ws3, p3, sizeof(float));
+            const __m128 ws = _mm_set_ps(ws3, ws2, ws1, ws0);
+            dot_one_tok(u0, u1, u2, u3, ws, xp0[b], a0);
+            dot_one_tok(u0, u1, u2, u3, ws, xp1[b], a1);
+            dot_one_tok(u0, u1, u2, u3, ws, xp2[b], a2);
         }
-#elif defined(__ARM_NEON) && defined(__ARM_FEATURE_DOTPROD)
+        _mm_storeu_ps(out_4xm + (size_t)j0 * 4u,       a0);
+        _mm_storeu_ps(out_4xm + (size_t)(j0 + 1) * 4u, a1);
+        _mm_storeu_ps(out_4xm + (size_t)(j0 + 2) * 4u, a2);
+    }
+    return;
+#endif
+
+    for (int j0 = 0; j0 < m; j0 += 16) {
+        const int mc = std::min(m - j0, 16);
+#if defined(__ARM_NEON) && defined(__ARM_FEATURE_DOTPROD)
         const uint8x16_t mask0f = vdupq_n_u8(0x0Fu);
         float32x4_t acc[16];
         for (int j = 0; j < mc; ++j) acc[j] = vdupq_n_f32(0.0f);
@@ -1685,6 +1786,32 @@ public:
         dispatch_phase(3);
     }
 
+    // Batched S4 GEMM on CPU: Y[B, M] = W[M, K] @ X[B, K]^T
+    // Reads W[M, K] ONCE across all B tokens via dot4_s4_q8_multi (bit-exact with B calls to gemv_s4!)
+    void gemm_s4(const uint32_t* w_s4, const float* x_batch, float* y_batch,
+                 int M, int K, int B) {
+        if (B <= 0 || M <= 0) return;
+        if (B == 1) {
+            gemv_s4(w_s4, x_batch, y_batch, M, K, false, 1.0f);
+            return;
+        }
+        const int kb = K / 32;
+        if ((int)gemm_x_q8_.size() < B * kb) {
+            gemm_x_q8_.resize((size_t)B * (size_t)kb);
+        }
+        for (int t = 0; t < B; ++t) {
+            quantize_f32_to_q8(x_batch + (size_t)t * (size_t)K,
+                               gemm_x_q8_.data() + (size_t)t * (size_t)kb,
+                               K);
+        }
+        cur_w_       = w_s4;
+        cur_out_     = y_batch;
+        cur_M_       = M;
+        cur_K_       = K;
+        cur_gemm_B_  = B;
+        dispatch_phase(10);
+    }
+
     // Expert-Grouped Batched Prefill on CPU (loads each expert's S4 weights ONCE for all
     // tokens in the batch that routed to it; bit-accurate with B calls to run_experts_add!)
     void run_experts_batch_add(const float* x_batch,
@@ -1727,6 +1854,8 @@ public:
         cur_out_              = out_batch;
 
         // Phase 6: Expert-grouped gate_up + SwiGLU across all (unique_expert, row_pair)
+        //          with dynamic work-stealing so heavy experts (m >= 8) never stall threads!
+        batch_next_item_.store(0, std::memory_order_relaxed);
         dispatch_phase(6);
 
         // Phase 7: Quantize all intermediate activations [total_inst, I] -> BlockQ8
@@ -1985,54 +2114,59 @@ private:
             }
         } else if (phase == 6) {
             // Expert-Grouped Batch Phase 1: gate_up + SwiGLU over all (unique_expert, row_pair)
+            // Dynamic chunk stealing (8 row-pairs/grab) balances uneven token counts across experts!
             const int i_steps = (I_ + 1) / 2;
             const int total_items = cur_batch_n_groups_ * i_steps;
-            const int begin = (int)(((int64_t)total_items * tid) / n_threads_);
-            const int end   = (tid + 1 == n_threads_)
-                                  ? total_items
-                                  : (int)(((int64_t)total_items * (tid + 1)) / n_threads_);
             const BlockQ8* bxq = batch_x_q8_.data();
-            const BlockQ8* xptrs[16];
-            float out4[16 * 4];
+            constexpr int kStackMaxM = 128;
+            const BlockQ8* xptrs[kStackMaxM];
+            float out4[kStackMaxM * 4];
+            constexpr int kChunk = 8;
 
-            for (int item = begin; item < end; ++item) {
-                const int g = item / i_steps;
-                const int i = (item - g * i_steps) * 2;
-                const CpuS4BatchExpertGroup& grp = cur_batch_groups_[g];
-                const int m = grp.tok_count;
-                if (m <= 0) continue;
-                const int inst_off = group_inst_off_[(size_t)g];
-                const uint32_t* gu = grp.gate_up_s4;
+            while (true) {
+                const int begin = batch_next_item_.fetch_add(kChunk, std::memory_order_relaxed);
+                if (begin >= total_items) break;
+                const int end = std::min(begin + kChunk, total_items);
 
-                if (i + 1 < I_) {
-                    const uint32_t* w0 = gu + (size_t)i * gu_row_words_;
-                    const uint32_t* w1 = gu + (size_t)(i + 1) * gu_row_words_;
-                    const uint32_t* w2 = gu + (size_t)(i + I_) * gu_row_words_;
-                    const uint32_t* w3 = gu + (size_t)(i + 1 + I_) * gu_row_words_;
+                for (int item = begin; item < end; ++item) {
+                    const int g = item / i_steps;
+                    const int i = (item - g * i_steps) * 2;
+                    const CpuS4BatchExpertGroup& grp = cur_batch_groups_[g];
+                    const int m = grp.tok_count;
+                    if (m <= 0) continue;
+                    const int inst_off = group_inst_off_[(size_t)g];
+                    const uint32_t* gu = grp.gate_up_s4;
 
-                    for (int j0 = 0; j0 < m; j0 += 16) {
-                        const int mc = std::min(m - j0, 16);
-                        for (int j = 0; j < mc; ++j) {
-                            const int tok = cur_batch_refs_[grp.tok_offset + j0 + j].token_idx;
-                            xptrs[j] = bxq + (size_t)tok * (size_t)H_blocks_;
+                    if (i + 1 < I_) {
+                        const uint32_t* w0 = gu + (size_t)i * gu_row_words_;
+                        const uint32_t* w1 = gu + (size_t)(i + 1) * gu_row_words_;
+                        const uint32_t* w2 = gu + (size_t)(i + I_) * gu_row_words_;
+                        const uint32_t* w3 = gu + (size_t)(i + 1 + I_) * gu_row_words_;
+
+                        for (int j0 = 0; j0 < m; j0 += kStackMaxM) {
+                            const int mc = std::min(m - j0, kStackMaxM);
+                            for (int j = 0; j < mc; ++j) {
+                                const int tok = cur_batch_refs_[grp.tok_offset + j0 + j].token_idx;
+                                xptrs[j] = bxq + (size_t)tok * (size_t)H_blocks_;
+                            }
+                            dot4_s4_q8_multi(w0, w1, w2, w3, xptrs, mc, H_blocks_, out4);
+                            for (int j = 0; j < mc; ++j) {
+                                const float* r = out4 + (size_t)j * 4u;
+                                float* md = batch_mid_.data() + (size_t)(inst_off + j0 + j) * (size_t)I_ + i;
+                                md[0] = s4_detail::silu_safe(r[0]) * r[2];
+                                md[1] = s4_detail::silu_safe(r[1]) * r[3];
+                            }
                         }
-                        dot4_s4_q8_multi(w0, w1, w2, w3, xptrs, mc, H_blocks_, out4);
-                        for (int j = 0; j < mc; ++j) {
-                            const float* r = out4 + (size_t)j * 4u;
-                            float* md = batch_mid_.data() + (size_t)(inst_off + j0 + j) * (size_t)I_ + i;
-                            md[0] = s4_detail::silu_safe(r[0]) * r[2];
-                            md[1] = s4_detail::silu_safe(r[1]) * r[3];
+                    } else {
+                        const uint32_t* wg = gu + (size_t)i * gu_row_words_;
+                        const uint32_t* wu = gu + (size_t)(i + I_) * gu_row_words_;
+                        for (int j = 0; j < m; ++j) {
+                            const int tok = cur_batch_refs_[grp.tok_offset + j].token_idx;
+                            const BlockQ8* xq = bxq + (size_t)tok * (size_t)H_blocks_;
+                            float gv = dot_s4_q8(wg, xq, H_blocks_);
+                            float uv = dot_s4_q8(wu, xq, H_blocks_);
+                            batch_mid_[(size_t)(inst_off + j) * (size_t)I_ + (size_t)i] = s4_detail::silu_safe(gv) * uv;
                         }
-                    }
-                } else {
-                    const uint32_t* wg = gu + (size_t)i * gu_row_words_;
-                    const uint32_t* wu = gu + (size_t)(i + I_) * gu_row_words_;
-                    for (int j = 0; j < m; ++j) {
-                        const int tok = cur_batch_refs_[grp.tok_offset + j].token_idx;
-                        const BlockQ8* xq = bxq + (size_t)tok * (size_t)H_blocks_;
-                        float gv = dot_s4_q8(wg, xq, H_blocks_);
-                        float uv = dot_s4_q8(wu, xq, H_blocks_);
-                        batch_mid_[(size_t)(inst_off + j) * (size_t)I_ + (size_t)i] = s4_detail::silu_safe(gv) * uv;
                     }
                 }
             }
@@ -2050,16 +2184,18 @@ private:
         } else if (phase == 8) {
             // Expert-Grouped Batch Phase 2: down_proj weighted accumulate into out_batch[B, H]
             // Each thread owns disjoint h in [begin, end) -> zero locks / zero atomics!
+            // Streams each expert's down_s4 weights ONCE from DRAM across ALL m <= 64 tokens!
             const int begin = (int)(((int64_t)H_ * tid) / n_threads_) & ~3;
             const int end   = (tid + 1 == n_threads_)
                                   ? H_
                                   : ((int)(((int64_t)H_ * (tid + 1)) / n_threads_) & ~3);
             if (begin >= end) return;
 
-            const BlockQ8* mq_ptrs[16];
-            int   tok_ids[16];
-            float tok_wts[16];
-            float out4[16 * 4];
+            constexpr int kStackMaxM = 128;
+            const BlockQ8* mq_ptrs[kStackMaxM];
+            int   tok_ids[kStackMaxM];
+            float tok_wts[kStackMaxM];
+            float out4[kStackMaxM * 4];
 
             for (int g = 0; g < cur_batch_n_groups_; ++g) {
                 const CpuS4BatchExpertGroup& grp = cur_batch_groups_[g];
@@ -2068,8 +2204,8 @@ private:
                 const int inst_off = group_inst_off_[(size_t)g];
                 const uint32_t* dn = grp.down_s4;
 
-                for (int j0 = 0; j0 < m; j0 += 16) {
-                    const int mc = std::min(m - j0, 16);
+                for (int j0 = 0; j0 < m; j0 += kStackMaxM) {
+                    const int mc = std::min(m - j0, kStackMaxM);
                     for (int j = 0; j < mc; ++j) {
                         const CpuS4BatchTokenRef& ref = cur_batch_refs_[grp.tok_offset + j0 + j];
                         tok_ids[j] = ref.token_idx;
@@ -2111,6 +2247,50 @@ private:
             if (begin < end) {
                 cur_pfor_fn_(cur_pfor_ctx_, begin, end);
             }
+        } else if (phase == 10) {
+            // Batched S4 GEMM: Y[B, M] = W[M, K] @ X[B, K]^T (reads W ONCE for all B tokens!)
+            const int begin = (int)(((int64_t)cur_M_ * tid) / n_threads_) & ~3;
+            const int end   = (tid + 1 == n_threads_)
+                                  ? cur_M_
+                                  : ((int)(((int64_t)cur_M_ * (tid + 1)) / n_threads_) & ~3);
+            if (begin >= end) return;
+            const size_t rw = s4_row_words((size_t)cur_K_);
+            const int kb    = cur_K_ / 32;
+            const int B     = cur_gemm_B_;
+            const BlockQ8* gxq = gemm_x_q8_.data();
+            constexpr int kStackMaxB = 128;
+            const BlockQ8* xptrs[kStackMaxB];
+            float out4[kStackMaxB * 4];
+
+            int r = begin;
+            for (; r + 4 <= end; r += 4) {
+                const uint32_t* w0 = cur_w_ + (size_t)r * rw;
+                const uint32_t* w1 = cur_w_ + (size_t)(r + 1) * rw;
+                const uint32_t* w2 = cur_w_ + (size_t)(r + 2) * rw;
+                const uint32_t* w3 = cur_w_ + (size_t)(r + 3) * rw;
+                for (int t0 = 0; t0 < B; t0 += kStackMaxB) {
+                    const int bc = std::min(B - t0, kStackMaxB);
+                    for (int j = 0; j < bc; ++j) {
+                        xptrs[j] = gxq + (size_t)(t0 + j) * (size_t)kb;
+                    }
+                    dot4_s4_q8_multi(w0, w1, w2, w3, xptrs, bc, kb, out4);
+                    for (int j = 0; j < bc; ++j) {
+                        float* dst = cur_out_ + (size_t)(t0 + j) * (size_t)cur_M_ + r;
+                        const float* src = out4 + (size_t)j * 4u;
+                        dst[0] = src[0];
+                        dst[1] = src[1];
+                        dst[2] = src[2];
+                        dst[3] = src[3];
+                    }
+                }
+            }
+            for (; r < end; ++r) {
+                const uint32_t* wr = cur_w_ + (size_t)r * rw;
+                for (int t = 0; t < B; ++t) {
+                    cur_out_[(size_t)t * (size_t)cur_M_ + (size_t)r] =
+                        dot_s4_q8(wr, gxq + (size_t)t * (size_t)kb, kb);
+                }
+            }
         }
     }
 
@@ -2128,6 +2308,7 @@ private:
     std::vector<BlockQ8>     x_q8_;
     std::vector<BlockQ8>     mid_q8_;
     std::vector<BlockQ8>     gemv_x_q8_;
+    std::vector<BlockQ8>     gemm_x_q8_;
 
     // Reusable batched prefill buffers (zero per-call heap allocations)
     std::vector<BlockQ8>     batch_x_q8_;
@@ -2140,6 +2321,7 @@ private:
     std::atomic<bool>       stop_{false};
     std::atomic<uint64_t>   gen_{0};
     std::atomic<int>        done_count_{0};
+    std::atomic<int>        batch_next_item_{0};
 
     int                    cur_phase_   = 0;
     const float*           cur_x_       = nullptr;
@@ -2149,6 +2331,7 @@ private:
     const uint32_t*        cur_w_       = nullptr;
     int                    cur_M_       = 0;
     int                    cur_K_       = 0;
+    int                    cur_gemm_B_  = 0;
     bool                   cur_acc_     = false;
     float                  cur_scale_   = 1.0f;
 

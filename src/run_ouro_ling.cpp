@@ -491,7 +491,7 @@ int run_ouro_ling(const CliOptions& opt) {
             const std::string mlabel = "Ling-3.0-Flash (124B/5.1B Q4_K_M)";
             char hbuf[512];
             std::snprintf(hbuf, sizeof(hbuf),
-                "{\"status\":\"ok\",\"version\":\"0.3.4\",\"model\":\"%s\",\"vram_gib\":%.2f,\"max_ctx\":%d,\"cuda_pct\":0}",
+                "{\"status\":\"ok\",\"version\":\"0.3.6\",\"model\":\"%s\",\"vram_gib\":%.2f,\"max_ctx\":%d,\"cuda_pct\":0}",
                 mlabel.c_str(), vram_gib, ling.max_ctx());
             TieredHttpAdapter hk;
             hk.host = opt.host; hk.port = opt.port; hk.mlabel = mlabel; hk.chat_id = "chatcmpl-ling3";
@@ -618,7 +618,7 @@ int run_ouro_ling(const CliOptions& opt) {
             : std::string("Ouro-2.6B-Thinking (192L LoopLM)");
         char hbuf[1024];
         std::snprintf(hbuf, sizeof(hbuf),
-            "{\"status\":\"ok\",\"version\":\"0.3.4\",\"ouro_ling\":true,\"mode\":\"%s\",\"model\":\"%s\",\"ouro_vram_gib\":%.2f,\"ling_vram_gib\":%.2f,\"vram_gib\":%.2f,\"total_vram_gib\":%.2f,\"max_ctx\":%d,\"ouro_max_ctx\":%d,\"adapter_mb\":%.2f,\"base_checksum\":\"%s\",\"cuda_pct\":0}",
+            "{\"status\":\"ok\",\"version\":\"0.3.6\",\"ouro_ling\":true,\"mode\":\"%s\",\"model\":\"%s\",\"ouro_vram_gib\":%.2f,\"ling_vram_gib\":%.2f,\"vram_gib\":%.2f,\"total_vram_gib\":%.2f,\"max_ctx\":%d,\"ouro_max_ctx\":%d,\"adapter_mb\":%.2f,\"base_checksum\":\"%s\",\"cuda_pct\":0}",
             ling ? "ling_ttt" : "raw_ouro",
             mlabel.c_str(),
             ouro_vram, ling_vram, total_alloc_vram, gpu_total_vram,

@@ -1,4 +1,4 @@
-// main.cpp — OROCHI Native v0.3.5 Single-Binary CLI Entrypoint & Lightweight Dispatcher
+// main.cpp — OROCHI Native v0.3.6 Single-Binary CLI Entrypoint & Lightweight Dispatcher
 // Modular Translation Units (build/obj/*.o):
 //   src/main.cpp                - CLI parsing + GGUF shard arch sniffer (zero Vulkan/engine headers)
 //   src/server/tiered_http.cpp  - Unified HTTP/Web UI/SSE server + single OROCHI_CHAT_UI_HTML copy
@@ -77,7 +77,7 @@ static std::vector<std::string> discover_gguf_shards(const std::string& path) {
 
 static void print_usage(const char* prog) {
 #ifdef OROCHI_METAL
-    std::printf("OROCHI Native v0.3.5 (Apple Silicon Metal 4 · Strict Q3+/Q4 SoA S3_G128 · O(1) SAM B=16 Spec · OpenAI/Anthropic API)\n");
+    std::printf("OROCHI Native v0.3.6 (Apple Silicon Metal 4 · Strict Q3+/Q4 SoA S3_G128 · O(1) SAM B=16 Spec · OpenAI/Anthropic API)\n");
     std::printf("Usage:\n");
     std::printf("  %s probe [--all]\n", prog);
     std::printf("  %s bench <model.gguf> [--hot 512] [--warm 3|23|2] [--cascade 20|dense] [--tokens 96] [--ctx 16384] [--no-cache]\n", prog);
@@ -85,14 +85,14 @@ static void print_usage(const char* prog) {
     std::printf("  %s serve <model.gguf> [--port 8080] [--host 0.0.0.0] [--hot 512] [--warm 3|23|2] [--cascade 20|dense] [--ctx 16384]\n", prog);
     std::printf("  %s -m <model.gguf> --port 8080 [-c 16384]\n", prog);
 #else
-    std::printf("OROCHI Native v0.3.5 (Pure C++17 + Vulkan 1.2 · Qwen3.8 180B Split-K QSA · Dual-Hemisphere ONI DRIFT · OpenAI + Ollama API)\n");
+    std::printf("OROCHI Native v0.3.6 (Pure C++17 + Vulkan 1.2 · Qwen3.8 180B 1M Context + .orokv Vault · Dual-Hemisphere ONI DRIFT · OpenAI + Ollama API)\n");
     std::printf("Usage:\n");
     std::printf("  %s probe [--all]\n", prog);
     std::printf("  %s run|serve <model.gguf|dir> --gpus 0,1,2,3|all [--tp|--pp] [--prompt \"...\"] [--port 8080] [--ctx 8192]\n", prog);
     std::printf("  %s pack <model.gguf|hf-repo|local-dir> <repo-dir-or-file> -o <repo.orokv> [--ctx 65536] [--max-tokens 60000]\n", prog);
     std::printf("  %s run <model.gguf|hf-repo|local-dir> --brain <repo.orokv> --port 8080 [--host 0.0.0.0] [--ctx 65536]\n", prog);
-    std::printf("  %s run <model.gguf|hf-repo|local-dir> --prompt \"...\" [--brain <repo.orokv>] [--max-tokens 512] [--ctx 16384] [--temp 0.0]\n", prog);
-    std::printf("  %s run <model.gguf|hf-repo|local-dir> --port 8080 [--models-dir <dir>] [--brains-dir <dir>] [--ctx 32768]\n", prog);
+    std::printf("  %s run <model.gguf|hf-repo|local-dir> --prompt \"...\" [--brain <repo.orokv>] [--kv-vault <session.orokv>] [--max-tokens 512] [--ctx 16384] [--temp 0.0]\n", prog);
+    std::printf("  %s serve <model.gguf|hf-repo|local-dir> --port 8080 [--ctx 1048576] [--kv-vault <session.orokv>] [--models-dir <dir>] [--brains-dir <dir>]\n", prog);
     std::printf("  %s -m <model.gguf> --port 8080 [-c 32768]    (llama-server compatible flags)\n", prog);
     std::printf("  %s decide <hf-repo-or-local-dir> --request '<json-or-@file>' [--repeat 1]\n", prog);
     std::printf("  %s drift --left <m1> --right <m2> [--split 0.5] [--left-gpu N] [--right-gpu N] [--left-vram-gb X] [--right-vram-gb Y] [--mode full|fast|left|right] [--rounds 3] [--ctx 16384] [--port 8080] [--prompt \"...\"]\n", prog);
@@ -119,6 +119,10 @@ int main(int argc, char** argv) {
     }
     if (argc >= 2 && (std::string(argv[1]) == "-h" || std::string(argv[1]) == "--help")) {
         print_usage(argv[0]);
+        return 0;
+    }
+    if (argc >= 2 && (std::string(argv[1]) == "-v" || std::string(argv[1]) == "--version")) {
+        std::printf("OROCHI v0.3.6\n");
         return 0;
     }
 #ifndef OROCHI_METAL
@@ -188,6 +192,10 @@ int main(int argc, char** argv) {
         else if (a == "--brain" && i + 1 < argc) opt.brain_path = argv[++i];
         else if (a == "--brains-dir" && i + 1 < argc) opt.brains_dir = argv[++i];
         else if ((a == "--prompt" || a == "-p") && i + 1 < argc) opt.prompt = argv[++i];
+        else if (a == "--prompt-file" && i + 1 < argc) opt.prompt_file = argv[++i];
+        else if (a == "--kv-vault" && i + 1 < argc) opt.kv_vault_path = argv[++i];
+        else if (a == "--save-kv" && i + 1 < argc) opt.save_kv_path = argv[++i];
+        else if (a == "--load-kv" && i + 1 < argc) opt.load_kv_path = argv[++i];
         else if (a == "--request" && i + 1 < argc) opt.dec_req = argv[++i];
         else if (a == "--repeat" && i + 1 < argc) opt.dec_repeat = std::max(1, std::atoi(argv[++i]));
         else if (a == "--port" && i + 1 < argc) opt.port = std::atoi(argv[++i]);

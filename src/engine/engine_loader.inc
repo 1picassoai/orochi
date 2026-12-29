@@ -199,7 +199,7 @@
                     gpu_s2_use_s3_gu = (gpu_s2_use_s3_g || gpu_s2_use_s3_u);
                     cpu_s2_up_s4 = C.use_gelu;
                     if (const char* cus = std::getenv("OROCHI_CPU_UP_S4")) cpu_s2_up_s4 = (std::atoi(cus) != 0);
-                    uint64_t vram_pad_mb = 380ULL; // Safe below NVIDIA driver ceiling (~400 MiB spare on 8 GB GPUs!)
+                    uint64_t vram_pad_mb = (total_vram_bytes <= 10ULL * 1073741824ULL) ? 480ULL : 380ULL; // Extra headroom on 8 GB cards for g128 Attn-S3 + driver/desktop overhead!
                     if (const char* vp = std::getenv("OROCHI_VRAM_PAD_MB")) vram_pad_mb = (uint64_t)std::max(128, std::atoi(vp));
                     uint64_t per_n4 = (uint64_t)C.num_hidden_layers * 3ULL * (row_qb + row_sb);
                     uint64_t s2_row_b = (uint64_t)(H / 4) + (uint64_t)(H / 128) * 4ULL;
@@ -1881,7 +1881,12 @@
                 uint64_t lm2_qb  = (((uint64_t)C.vocab_size * (uint64_t)(H >> 2)) + 15ULL) & ~15ULL;
                 uint64_t lm2_szb = (((uint64_t)C.vocab_size * (uint64_t)(H >> (use_g256_lm ? 8 : 7)) * 4ULL) + 15ULL) & ~15ULL;
                 uint64_t lm2_tot = lm2_qb + lm2_szb;
-                if (lm2_tot > 0 && free_b >= lm2_tot + (340ULL << 20)) {
+                if (lm2_tot > 0 && free_b >= lm2_tot + (420ULL << 20)) {
+                    if (!try_make_buf(b_lm_s2, lm2_tot, S, DL)) {
+                        printf("[OROCHI GPU-LM] Tight VRAM on 2-bit LM Head (%.2f GiB needed) — falling back cleanly to AVX2 CPU LM Head\n",
+                               (double)lm2_tot / 1073741824.0);
+                        fflush(stdout);
+                    } else {
                     auto t_lm0 = std::chrono::steady_clock::now();
                     std::vector<uint8_t> lm_host(lm2_tot, 0);
                     int Vc = C.vocab_size;
@@ -1942,7 +1947,6 @@
                     }
                     lm_s2_mat = {0ULL, lm2_qb, Vc, H, 0};
                     lm_s2_g256 = use_g256_lm;
-                    b_lm_s2  = make_buf(lm2_tot, S, DL);
                     upload_chunked(b_lm_s2, lm_host.data(), lm2_tot);
                     b_lm_out = make_buf((size_t)Vc * 4ULL, S, DL);
                     b_lm_rb  = make_buf((size_t)Vc * 4ULL, S, HC);
@@ -1970,6 +1974,7 @@
                     printf("[OROCHI GPU-LM] Uploaded 2-bit DP4A LM Head (%.2f GiB, V=%d%s) to VRAM in %.0f ms (+ Top-128 exact BF16 rerank!)\n",
                            (double)lm2_tot / 1073741824.0, Vc, lm_hit ? " · CACHE HIT" : "", lm_ms);
                     fflush(stdout);
+                    }
                 }
             }
         }

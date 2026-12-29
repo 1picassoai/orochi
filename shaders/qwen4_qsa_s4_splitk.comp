@@ -1,0 +1,457 @@
+#version 450
+#extension GL_KHR_shader_subgroup_basic : enable
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+
+// ============================================================================
+// qwen4_qsa_s4_splitk.comp — 1M-Context Split 4.5-bit Group-64 S4 KV Cache +
+//                            Zero-Barrier Wave32 Subgroup Split-K FlashAttention-2
+//                            for Qwen/Qwen3.8-Flash-Next (180B) QSA Full Attention
+//
+// Target: 24 Q heads, 2 KV heads (GQA=12), head_dim=256, partial RoPE=64.
+// Split K/V 4.5-bit Group-64 Asymmetric S4 KV Cache Layout:
+//   - binding 4 (BufK) stores ONLY K; binding 5 (BufV) stores ONLY V.
+//   - Per (t, hk): 36 uint32 (144 bytes) in BufK, and 36 uint32 (144 bytes) in BufV:
+//       words [0..31]  : 32 x uint32 packed 4-bit nibbles (lane l holds 8 consecutive
+//                        dims [8*l .. 8*l+7], nibble i at bits [4*i .. 4*i+3])
+//       words [32..35] : 4 x packHalf2x16(vec2(scale, min)) for the 4 Group-64 blocks
+//                        (group g = l >> 3 covers dims [64*g .. 64*g+63])
+//   - At 1,048,576 tokens x 12 layers x 2 KV heads:
+//       BufK = 3.375 GiB (< 4 GiB maxStorageBufferRange)
+//       BufV = 3.375 GiB (< 4 GiB maxStorageBufferRange)
+//       Total 1M KV VRAM = 6.75 GiB; max uint32 index = 905,969,663 < 2^30!
+//
+// Single-warp workgroup (local_size_x = 32):
+//   - Each K/V nibble read is ONE 128-byte coalesced warp transaction (buf[kv_off + l]).
+//   - Each K/V scale/min read is a 4-word L1-broadcast read (buf[kv_off + 32 + (l>>3)]).
+//   - Inner dot product uses subgroupAdd() with ZERO workgroup barriers on Wave32 GPUs
+//     (automatic shared-memory fallback if gl_NumSubgroups > 1).
+//
+// Modes (pc.op):
+//   op=0 : QSA Prep — Dispatch (num_q_heads=24, 1, 1)
+//          RMSNorm (1+w) + Partial RoPE(64) on Q & K; pre-scales Q by 0.0625
+//          and writes back to buf_qgate[q_tok_off + h*512 .. +255] in-place
+//          (preserving gate_val at +256..+511); leader heads (h % gqa == 0)
+//          Group-64 S4 quantize & store current K -> buf_k and V -> buf_v at `pos`.
+//          p0=pos, p1=kv_layer_base_u32, p2=qk_norm_off_f32,
+//          p3=(nkv<<24)|(tok_idx<<20), f0=rope_theta, f1=rms_eps
+//
+//   op=1 : Split-K FlashAttention-2 Pass 1 — Dispatch (num_q_heads=24, split_k, 1)
+//          Divides [0, total_steps) across `split_k` warps per Q head.
+//          Zero-barrier online softmax in registers; writes coalesced partials to buf_split.
+//          p0=pos, p1=kv_layer_base_u32, p2=split_k,
+//          p3=(nkv<<24)|(tok_idx<<20)|num_indices (num_indices=0 => dense 0..pos)
+//
+//   op=2 : Split-K Merge + Sigmoid Output Gate — Dispatch (num_q_heads=24, 1, 1)
+//          Exact log-sum-exp merge across `split_k` partials, multiplies by
+//          sigmoid(gate_val), writes buf_out[out_tok_off + h*256 + d].
+//          p2=split_k, p3=(nkv<<24)|(tok_idx<<20)
+// ============================================================================
+
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+// Shares exact 8-SSBO descriptor set layout & 28-byte push constants with qwen4_ops.comp
+layout(std430, set = 0, binding = 0) buffer          BufQGate { float buf_qgate[]; };
+layout(std430, set = 0, binding = 1) readonly buffer BufKvCur { float buf_kvcur[]; };
+layout(std430, set = 0, binding = 2) buffer          BufSplit { float buf_split[]; };
+layout(std430, set = 0, binding = 3) readonly buffer BufMisc  { float buf_misc[];  };
+layout(std430, set = 0, binding = 4) buffer          BufK     { uint  buf_k[];     };
+layout(std430, set = 0, binding = 5) buffer          BufV     { uint  buf_v[];     };
+layout(std430, set = 0, binding = 6) readonly buffer BufIdx   { int   buf_idx[];   };
+layout(std430, set = 0, binding = 7) buffer          BufOut   { float buf_out[];   };
+
+layout(push_constant) uniform PC {
+    uint  op;
+    uint  p0;
+    uint  p1;
+    uint  p2;
+    uint  p3;
+    float f0;
+    float f1;
+} pc;
+
+shared float s_red[32];
+shared float s_rot[64];
+shared float s_min[32];
+shared float s_max[32];
+
+float wg_sum_32(float v) {
+    if (gl_NumSubgroups == 1u) {
+        return subgroupAdd(v);
+    }
+    float sg = subgroupAdd(v);
+    if (gl_SubgroupInvocationID == 0u) {
+        s_red[gl_SubgroupID] = sg;
+    }
+    barrier();
+    float tot = 0.0;
+    for (uint i = 0u; i < gl_NumSubgroups; ++i) {
+        tot += s_red[i];
+    }
+    barrier();
+    return tot;
+}
+
+float sigmoid_f(float x) {
+    return 1.0 / (1.0 + exp(-clamp(x, -80.0, 80.0)));
+}
+
+// ============================================================================
+// Mode 0: QSA Prep (Q/K RMSNorm + Partial RoPE 64 + pre-scale Q + Split S4 KV store)
+// ============================================================================
+void mode_qsa_prep() {
+    uint h   = gl_WorkGroupID.x;
+    uint l   = gl_LocalInvocationID.x;   // 0..31
+    uint nq  = gl_NumWorkGroups.x;
+    uint nkv = (pc.p3 >> 24u);
+    if (nkv == 0u) nkv = 2u;
+    uint tok_idx = (pc.p3 >> 16u) & 0xFFu;
+
+    uint gqa    = nq / nkv;
+    uint hk     = h / gqa;
+    uint pos    = pc.p0;
+    uint d_base = l << 3u;               // lane l owns contiguous dims [8*l .. 8*l+7]
+    float rms_eps = (pc.f1 > 0.0) ? pc.f1 : 1e-6;
+
+    uint q_base = tok_idx * nq * 512u + h * 512u;
+
+    // 1. Load Q[h, 0..255] and compute RMSNorm (1 + w)
+    float qv[8];
+    float q_ss_loc = 0.0;
+    for (uint i = 0u; i < 8u; ++i) {
+        float v = buf_qgate[q_base + d_base + i];
+        qv[i] = v;
+        q_ss_loc = fma(v, v, q_ss_loc);
+    }
+    float q_inv = inversesqrt(wg_sum_32(q_ss_loc) / 256.0 + rms_eps);
+    for (uint i = 0u; i < 8u; ++i) {
+        qv[i] = qv[i] * q_inv * (1.0 + buf_misc[pc.p2 + d_base + i]);
+    }
+
+    // 2. Partial RoPE (rotary_dim = 64, half = 32) on Q[0..63] (lanes l = 0..7)
+    float theta = (pc.f0 > 0.0) ? pc.f0 : 10000000.0;
+    float inv_freq = pow(theta, -float(l << 1u) / 64.0);
+    float ang = float(pos) * inv_freq;
+    float cs = cos(ang);
+    float sn = sin(ang);
+
+    if (l < 8u) {
+        for (uint i = 0u; i < 8u; ++i) {
+            s_rot[d_base + i] = qv[i];
+        }
+    }
+    barrier();
+    float q0 = s_rot[l];
+    float q1 = s_rot[l + 32u];
+    s_rot[l]       = q0 * cs - q1 * sn;
+    s_rot[l + 32u] = q1 * cs + q0 * sn;
+    barrier();
+    if (l < 8u) {
+        for (uint i = 0u; i < 8u; ++i) {
+            qv[i] = s_rot[d_base + i];
+        }
+    }
+
+    // 3. Write pre-scaled Q (* 1/sqrt(256) = 0.0625) in-place (gate_val at +256..+511 untouched!)
+    for (uint i = 0u; i < 8u; ++i) {
+        buf_qgate[q_base + d_base + i] = qv[i] * 0.0625;
+    }
+
+    // 4. Leader Q-head per KV group normalizes + RoPEs K and S4-quantizes K -> buf_k, V -> buf_v
+    if ((h % gqa) == 0u) {
+        uint kv_tok_off = tok_idx * nkv * 512u;
+        uint k_base = kv_tok_off + hk * 256u;
+        uint v_base = kv_tok_off + (nkv + hk) * 256u;
+
+        // 4a. Load & RMSNorm (1 + w) K
+        float kv[8];
+        float k_ss_loc = 0.0;
+        for (uint i = 0u; i < 8u; ++i) {
+            float v = buf_kvcur[k_base + d_base + i];
+            kv[i] = v;
+            k_ss_loc = fma(v, v, k_ss_loc);
+        }
+        float k_inv = inversesqrt(wg_sum_32(k_ss_loc) / 256.0 + rms_eps);
+        for (uint i = 0u; i < 8u; ++i) {
+            kv[i] = kv[i] * k_inv * (1.0 + buf_misc[pc.p2 + 256u + d_base + i]);
+        }
+
+        // 4b. Partial RoPE (64) on K[0..63] reusing cs, sn already in registers
+        if (l < 8u) {
+            for (uint i = 0u; i < 8u; ++i) {
+                s_rot[d_base + i] = kv[i];
+            }
+        }
+        barrier();
+        float k0 = s_rot[l];
+        float k1 = s_rot[l + 32u];
+        s_rot[l]       = k0 * cs - k1 * sn;
+        s_rot[l + 32u] = k1 * cs + k0 * sn;
+        barrier();
+        if (l < 8u) {
+            for (uint i = 0u; i < 8u; ++i) {
+                kv[i] = s_rot[d_base + i];
+            }
+        }
+
+        uint kv_off = pc.p1 + (pos * nkv + hk) * 36u;
+        uint g      = l >> 3u;           // Group-64 index: 0..3
+        uint base_l = g << 3u;           // First lane in group g
+
+        // 4c. Group-64 Asymmetric 4-bit S4 quantize & store K -> buf_k
+        {
+            float lmin = kv[0];
+            float lmax = kv[0];
+            for (uint i = 1u; i < 8u; ++i) {
+                lmin = min(lmin, kv[i]);
+                lmax = max(lmax, kv[i]);
+            }
+            s_min[l] = lmin;
+            s_max[l] = lmax;
+            barrier();
+
+            float gmin = s_min[base_l];
+            float gmax = s_max[base_l];
+            for (uint j = 1u; j < 8u; ++j) {
+                gmin = min(gmin, s_min[base_l + j]);
+                gmax = max(gmax, s_max[base_l + j]);
+            }
+            // Clamp to FP16 finite range so packHalf2x16 never produces Inf/NaN
+            gmin = clamp(gmin, -65000.0, 65000.0);
+            gmax = clamp(gmax, -65000.0, 65000.0);
+            float range     = gmax - gmin;
+            float raw_scale = (range > 1e-7) ? (range / 15.0) : 0.0;
+            uint  sz_u32    = packHalf2x16(vec2(raw_scale, gmin));
+            vec2  sz_f16    = unpackHalf2x16(sz_u32);
+            float inv_scale = (sz_f16.x > 0.0) ? (1.0 / sz_f16.x) : 0.0;
+
+            uint packed_k = 0u;
+            for (uint i = 0u; i < 8u; ++i) {
+                uint q = uint(clamp(round((kv[i] - sz_f16.y) * inv_scale), 0.0, 15.0));
+                packed_k |= (q & 15u) << (i << 2u);
+            }
+            buf_k[kv_off + l] = packed_k;
+            if ((l & 7u) == 0u) {
+                buf_k[kv_off + 32u + g] = sz_u32;
+            }
+        }
+
+        // Prevent WAR hazard on s_min/s_max before quantizing V
+        barrier();
+
+        // 4d. Load, Group-64 Asymmetric 4-bit S4 quantize & store V -> buf_v
+        {
+            float vv[8];
+            for (uint i = 0u; i < 8u; ++i) {
+                vv[i] = buf_kvcur[v_base + d_base + i];
+            }
+            float lmin = vv[0];
+            float lmax = vv[0];
+            for (uint i = 1u; i < 8u; ++i) {
+                lmin = min(lmin, vv[i]);
+                lmax = max(lmax, vv[i]);
+            }
+            s_min[l] = lmin;
+            s_max[l] = lmax;
+            barrier();
+
+            float gmin = s_min[base_l];
+            float gmax = s_max[base_l];
+            for (uint j = 1u; j < 8u; ++j) {
+                gmin = min(gmin, s_min[base_l + j]);
+                gmax = max(gmax, s_max[base_l + j]);
+            }
+            gmin = clamp(gmin, -65000.0, 65000.0);
+            gmax = clamp(gmax, -65000.0, 65000.0);
+            float range     = gmax - gmin;
+            float raw_scale = (range > 1e-7) ? (range / 15.0) : 0.0;
+            uint  sz_u32    = packHalf2x16(vec2(raw_scale, gmin));
+            vec2  sz_f16    = unpackHalf2x16(sz_u32);
+            float inv_scale = (sz_f16.x > 0.0) ? (1.0 / sz_f16.x) : 0.0;
+
+            uint packed_v = 0u;
+            for (uint i = 0u; i < 8u; ++i) {
+                uint q = uint(clamp(round((vv[i] - sz_f16.y) * inv_scale), 0.0, 15.0));
+                packed_v |= (q & 15u) << (i << 2u);
+            }
+            buf_v[kv_off + l] = packed_v;
+            if ((l & 7u) == 0u) {
+                buf_v[kv_off + 32u + g] = sz_u32;
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Mode 1: Split-K FlashAttention-2 Pass 1 (ZERO barriers in inner loop!)
+// ============================================================================
+void mode_splitk_pass1() {
+    uint h       = gl_WorkGroupID.x;
+    uint s       = gl_WorkGroupID.y;
+    uint l       = gl_LocalInvocationID.x; // 0..31
+    uint nq      = gl_NumWorkGroups.x;
+    uint split_slot  = pc.p2 >> 16u;
+    uint split_k     = pc.p2 & 0xFFFFu;
+    uint nkv         = (pc.p3 >> 24u);
+    if (nkv == 0u) nkv = 2u;
+    uint tok_idx     = (pc.p3 >> 16u) & 0xFFu;
+    uint num_indices = pc.p3 & 0x0000FFFFu;
+
+    uint gqa = nq / nkv;
+    uint hk  = h / gqa;
+    uint pos = pc.p0;
+    uint g   = l >> 3u;                    // Group-64 index: 0..3
+    uint d_base = l << 3u;                 // [8*l .. 8*l+7]
+
+    uint q_base      = tok_idx * nq * 512u + h * 512u;
+    uint idx_tok_off = tok_idx * 4096u;
+
+    // Load pre-scaled Q into 8 registers (contiguous 8 floats per lane matching S4 packing)
+    float q0 = buf_qgate[q_base + d_base];
+    float q1 = buf_qgate[q_base + d_base + 1u];
+    float q2 = buf_qgate[q_base + d_base + 2u];
+    float q3 = buf_qgate[q_base + d_base + 3u];
+    float q4 = buf_qgate[q_base + d_base + 4u];
+    float q5 = buf_qgate[q_base + d_base + 5u];
+    float q6 = buf_qgate[q_base + d_base + 6u];
+    float q7 = buf_qgate[q_base + d_base + 7u];
+    float q_sum = (q0 + q1) + (q2 + q3) + (q4 + q5) + (q6 + q7);
+
+    uint total_steps = (num_indices == 0u) ? (pos + 1u) : num_indices;
+    uint q_step = total_steps / split_k;
+    uint r_step = total_steps - q_step * split_k;
+    uint start  = q_step * s + min(s, r_step);
+    uint end    = q_step * (s + 1u) + min(s + 1u, r_step);
+
+    float m_i   = -1e30;
+    float l_i   = 0.0;
+    float z_acc = 0.0;
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    float a4 = 0.0, a5 = 0.0, a6 = 0.0, a7 = 0.0;
+
+    for (uint step = start; step < end; ++step) {
+        int t_signed = (num_indices == 0u) ? int(step) : buf_idx[idx_tok_off + step];
+        if (t_signed < 0 || uint(t_signed) > pos) continue;
+        uint t      = uint(t_signed);
+        uint kv_off = pc.p1 + (t * nkv + hk) * 36u;
+
+        // 1 coalesced 128-byte warp read + 1 broadcast Group-64 (scale, min) read for K
+        uint pk  = buf_k[kv_off + l];
+        vec2 ksz = unpackHalf2x16(buf_k[kv_off + 32u + g]);
+
+        // Factored asymmetric dot: sum(q_i * (n_i * scale + min)) = scale * sum(q_i * n_i) + min * sum(q_i)
+        float q_dot_n = fma(q0, float( pk         & 15u),
+                        fma(q1, float((pk >>  4u) & 15u),
+                        fma(q2, float((pk >>  8u) & 15u),
+                        fma(q3, float((pk >> 12u) & 15u),
+                        fma(q4, float((pk >> 16u) & 15u),
+                        fma(q5, float((pk >> 20u) & 15u),
+                        fma(q6, float((pk >> 24u) & 15u),
+                            q7 * float((pk >> 28u) & 15u))))))));
+        float part  = fma(q_dot_n, ksz.x, q_sum * ksz.y);
+        float score = wg_sum_32(part);
+
+        // 1 coalesced 128-byte warp read + 1 broadcast Group-64 (scale, min) read for V
+        uint pv  = buf_v[kv_off + l];
+        vec2 vsz = unpackHalf2x16(buf_v[kv_off + 32u + g]);
+
+        float m_new = max(m_i, score);
+        float alpha = exp(m_i - m_new);
+        float p_val = exp(score - m_new);
+        float p_vs  = p_val * vsz.x;
+
+        // Factored online softmax: track shared min-offset in z_acc, scaled nibbles in a0..a7
+        a0    = fma(a0,    alpha, p_vs  * float( pv         & 15u));
+        a1    = fma(a1,    alpha, p_vs  * float((pv >>  4u) & 15u));
+        a2    = fma(a2,    alpha, p_vs  * float((pv >>  8u) & 15u));
+        a3    = fma(a3,    alpha, p_vs  * float((pv >> 12u) & 15u));
+        a4    = fma(a4,    alpha, p_vs  * float((pv >> 16u) & 15u));
+        a5    = fma(a5,    alpha, p_vs  * float((pv >> 20u) & 15u));
+        a6    = fma(a6,    alpha, p_vs  * float((pv >> 24u) & 15u));
+        a7    = fma(a7,    alpha, p_vs  * float((pv >> 28u) & 15u));
+        z_acc = fma(z_acc, alpha, p_val * vsz.y);
+        l_i   = fma(l_i,   alpha, p_val);
+        m_i   = m_new;
+    }
+
+    // Store coalesced partial accumulators + (m_i, l_i)
+    uint sb = ((split_slot * nq + h) * 32u + s) * 260u;
+    buf_split[sb + l]        = a0 + z_acc;
+    buf_split[sb + 32u + l]  = a1 + z_acc;
+    buf_split[sb + 64u + l]  = a2 + z_acc;
+    buf_split[sb + 96u + l]  = a3 + z_acc;
+    buf_split[sb + 128u + l] = a4 + z_acc;
+    buf_split[sb + 160u + l] = a5 + z_acc;
+    buf_split[sb + 192u + l] = a6 + z_acc;
+    buf_split[sb + 224u + l] = a7 + z_acc;
+    if (l == 0u) {
+        buf_split[sb + 256u] = m_i;
+        buf_split[sb + 257u] = l_i;
+    }
+}
+
+// ============================================================================
+// Mode 2: Split-K Exact Log-Sum-Exp Merge + Sigmoid Output Gate
+// ============================================================================
+void mode_splitk_merge() {
+    uint h       = gl_WorkGroupID.x;
+    uint l       = gl_LocalInvocationID.x; // 0..31
+    uint nq      = gl_NumWorkGroups.x;
+    uint split_slot = pc.p2 >> 16u;
+    uint split_k    = pc.p2 & 0xFFFFu;
+    uint tok_idx    = (pc.p3 >> 16u) & 0xFFu;
+
+    uint q_base   = tok_idx * nq * 512u + h * 512u;
+    uint g_base   = q_base + 256u;
+    uint out_base = tok_idx * nq * 256u + h * 256u;
+
+    // 1. Find global max across all non-empty splits
+    float m_max = -1e30;
+    for (uint s = 0u; s < split_k; ++s) {
+        uint sb = ((split_slot * nq + h) * 32u + s) * 260u;
+        float ls = buf_split[sb + 257u];
+        if (ls > 0.0) {
+            m_max = max(m_max, buf_split[sb + 256u]);
+        }
+    }
+
+    // 2. Exact log-sum-exp weighted merge
+    float L = 0.0;
+    float o0 = 0.0, o1 = 0.0, o2 = 0.0, o3 = 0.0;
+    float o4 = 0.0, o5 = 0.0, o6 = 0.0, o7 = 0.0;
+
+    for (uint s = 0u; s < split_k; ++s) {
+        uint sb = ((split_slot * nq + h) * 32u + s) * 260u;
+        float ls = buf_split[sb + 257u];
+        if (ls <= 0.0) continue;
+        float ms = buf_split[sb + 256u];
+        float w  = exp(ms - m_max);
+        L  = fma(w, ls, L);
+        o0 = fma(w, buf_split[sb + l],        o0);
+        o1 = fma(w, buf_split[sb + 32u + l],  o1);
+        o2 = fma(w, buf_split[sb + 64u + l],  o2);
+        o3 = fma(w, buf_split[sb + 96u + l],  o3);
+        o4 = fma(w, buf_split[sb + 128u + l], o4);
+        o5 = fma(w, buf_split[sb + 160u + l], o5);
+        o6 = fma(w, buf_split[sb + 192u + l], o6);
+        o7 = fma(w, buf_split[sb + 224u + l], o7);
+    }
+
+    // 3. Normalize and apply sigmoid output gate (dims [8*l .. 8*l+7])
+    float inv_L = (L > 0.0) ? (1.0 / L) : 0.0;
+    uint d_base = l << 3u;
+
+    buf_out[out_base + d_base]      = (o0 * inv_L) * sigmoid_f(buf_qgate[g_base + d_base]);
+    buf_out[out_base + d_base + 1u] = (o1 * inv_L) * sigmoid_f(buf_qgate[g_base + d_base + 1u]);
+    buf_out[out_base + d_base + 2u] = (o2 * inv_L) * sigmoid_f(buf_qgate[g_base + d_base + 2u]);
+    buf_out[out_base + d_base + 3u] = (o3 * inv_L) * sigmoid_f(buf_qgate[g_base + d_base + 3u]);
+    buf_out[out_base + d_base + 4u] = (o4 * inv_L) * sigmoid_f(buf_qgate[g_base + d_base + 4u]);
+    buf_out[out_base + d_base + 5u] = (o5 * inv_L) * sigmoid_f(buf_qgate[g_base + d_base + 5u]);
+    buf_out[out_base + d_base + 6u] = (o6 * inv_L) * sigmoid_f(buf_qgate[g_base + d_base + 6u]);
+    buf_out[out_base + d_base + 7u] = (o7 * inv_L) * sigmoid_f(buf_qgate[g_base + d_base + 7u]);
+}
+
+void main() {
+    if (pc.op == 0u)      mode_qsa_prep();
+    else if (pc.op == 1u) mode_splitk_pass1();
+    else if (pc.op == 2u) mode_splitk_merge();
+}
