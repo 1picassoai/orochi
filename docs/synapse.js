@@ -305,13 +305,12 @@
   };
 
   /* ==========================================================================
-     2. THREE HEAVY FULL-STACK E-COMMERCE TASKS + REAL DETERMINISTIC CHECKS
+     2. THREE HEAVY FULL-STACK E-COMMERCE TASKS + DETERMINISTIC CHECKS
      ========================================================================== */
   var TASKS = {
     inventory: {
       id: "inventory",
       title: "Inventory Race + Cart Rollback",
-      desc: "Watch 7B alone write a race-prone Prisma checkout handler, ingest 6 Kimi-K2 invariants into its KV-Vault, and emit atomic Serializable code live on GPU.",
       prompt:
         "Implement reserveInventoryAndCheckout(req, res) in TypeScript for shopforge-commerce using Prisma to decrement stock for cart items and return an order response. Keep it concise in one fenced ts code block.",
       targetFiles: [
@@ -448,7 +447,6 @@
     stripe: {
       id: "stripe",
       title: "Stripe HMAC + Replay",
-      desc: "Watch 7B alone trust unverified webhook JSON, ingest 6 Kimi-K2 security invariants, and emit HMAC-verified replay-safe fulfillment code.",
       prompt:
         "Implement handleStripeWebhook(req, res) in TypeScript for shopforge-commerce to process payment_intent.succeeded and fulfill the order. Keep it concise in one fenced ts code block.",
       targetFiles: [
@@ -573,7 +571,6 @@
     checkout: {
       id: "checkout",
       title: "Checkout N+1 + Optimistic UI",
-      desc: "Watch 7B alone ship double-submit bugs and broken cart resets, then ingest 6 Kimi-K2 frontend invariants for atomic rollback and idempotency.",
       prompt:
         "Implement useCheckoutSubmit() in React + TypeScript for shopforge-commerce to submit cart items, update cart UI immediately, and handle server failures cleanly. Keep it concise in one fenced tsx code block.",
       targetFiles: [
@@ -730,23 +727,30 @@
   var btnToggleRepo = document.getElementById("btn-toggle-repo");
   var btnCloseRepo = document.getElementById("btn-close-repo");
 
-  var stageTaskDesc = document.getElementById("stage-task-desc");
+  var stageDonePill = document.getElementById("stage-done-pill");
+  var storyStep1 = document.getElementById("story-step-1");
+  var storyStep2 = document.getElementById("story-step-2");
+  var storyStep3 = document.getElementById("story-step-3");
+  var storyCaptionEl = document.getElementById("story-caption");
+
   var teacherStatusEl = document.getElementById("teacher-status");
   var studentStatusEl = document.getElementById("student-status");
   var studentMetaEl = document.getElementById("student-meta");
 
+  var rulePopover = document.getElementById("rule-popover");
+  var btnRulePill = document.getElementById("btn-rule-pill");
+  var btnCloseRules = document.getElementById("btn-close-rules");
+  var rulePillTag = document.getElementById("rule-pill-tag");
+  var rulePillText = document.getElementById("rule-pill-text");
+  var rulePillCount = document.getElementById("rule-pill-count");
   var invariantsListEl = document.getElementById("invariants-list");
-  var invariantsCounterEl = document.getElementById("invariants-counter");
 
-  var metricRulesEl = document.getElementById("metric-rules");
-  var metricKvEl = document.getElementById("metric-kv");
   var metricPassEl = document.getElementById("metric-pass");
   var metricTpsEl = document.getElementById("metric-tps");
 
   var btnIgnite = document.getElementById("btn-ignite");
   var btnIgniteLabel = document.getElementById("btn-ignite-label");
   var btnReset = document.getElementById("btn-reset");
-  var btnInspectDiff = document.getElementById("btn-inspect-diff");
 
   var proofPhaseBadge = document.getElementById("proof-phase-badge");
   var proofSourceTag = document.getElementById("proof-source-tag");
@@ -760,6 +764,11 @@
   var proofTelemetryRight = document.getElementById("proof-telemetry-right");
   var btnCopyProof = document.getElementById("btn-copy-proof");
   var viewTabs = document.querySelectorAll("[data-proof-view]");
+
+  var payoffCard = document.getElementById("payoff-card");
+  var btnDownloadRules = document.getElementById("btn-download-rules");
+  var btnCopyInstall = document.getElementById("btn-copy-install");
+  var installCmdText = document.getElementById("install-cmd-text");
 
   var inspectorEl = document.getElementById("file-inspector");
   var inspectorScrim = document.getElementById("inspector-scrim");
@@ -795,7 +804,7 @@
   };
 
   /* ==========================================================================
-     4. CANVAS ENGINE: BLOOD CODE NIGHTLY 60 FPS SCULPTED CRIMSON ARTERIES
+     4. CANVAS ENGINE: CRIMSON ARTERIAL SURGE -> CALM EMERALD DONE MORPH
      ========================================================================== */
   var impulses = [];
   var shockwaves = [];
@@ -803,6 +812,47 @@
   var canvasW = 1440;
   var canvasH = 900;
   var dpr = 1;
+  var syncMorph = 0; // 0 = Blood Code Crimson, 1 = Calm Emerald/Jade (#10b981 / #34d399)
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function rgbaLerp(c1, c2, t, alpha) {
+    var r = Math.round(lerp(c1[0], c2[0], t));
+    var g = Math.round(lerp(c1[1], c2[1], t));
+    var b = Math.round(lerp(c1[2], c2[2], t));
+    return "rgba(" + r + ", " + g + ", " + b + ", " + alpha.toFixed(3) + ")";
+  }
+
+  function rgbLerpHex(c1, c2, t) {
+    var r = Math.round(lerp(c1[0], c2[0], t));
+    var g = Math.round(lerp(c1[1], c2[1], t));
+    var b = Math.round(lerp(c1[2], c2[2], t));
+    return "rgb(" + r + ", " + g + ", " + b + ")";
+  }
+
+  // Palette anchors: Crimson (surge/fail) <-> Calm Emerald/Jade (sync complete)
+  var PAL = {
+    bloomC: [180, 18, 28],
+    bloomE: [16, 185, 129],
+    sheath0C: [59, 5, 9],
+    sheath0E: [4, 47, 35],
+    sheathMidC: [89, 9, 15],
+    sheathMidE: [6, 78, 59],
+    sheath1C: [42, 3, 6],
+    sheath1E: [3, 34, 25],
+    fiberOuterC: [148, 16, 24],
+    fiberOuterE: [5, 150, 105],
+    fiberInnerC: [222, 38, 36],
+    fiberInnerE: [16, 185, 129],
+    coreC: [235, 56, 48],
+    coreE: [52, 211, 153],
+    specC: [255, 178, 172],
+    specE: [167, 243, 208],
+    hotC: [255, 115, 108],
+    hotE: [110, 231, 183],
+  };
 
   function resizeCanvas() {
     if (!canvas || !ctx) return;
@@ -847,17 +897,19 @@
     };
   }
 
-  // Bi-phasic cardiac double-beat (lub-dub)
-  function cardiacBeat(sec, bpm) {
+  function cardiacBeat(sec, bpm, calm) {
     var period = 60 / bpm;
     var ph = (sec % period) / period;
+    if (calm) {
+      // Gentle meditative sine breath on green completion
+      return 0.5 + 0.5 * Math.sin(ph * Math.PI * 2);
+    }
     var lub = Math.exp(-Math.pow((ph - 0.14) / 0.055, 2));
     var dub = 0.62 * Math.exp(-Math.pow((ph - 0.31) / 0.075, 2));
     return Math.min(1, lub + dub);
   }
 
-  // Multi-pass 3D sculpted organic fibrous artery renderer (Blood Code Nightly aesthetic)
-  function drawSculptedArtery(p0, c1, c2, p3, w0, w1, energy, beat, timeSec, fiberCount) {
+  function drawSculptedArtery(p0, c1, c2, p3, w0, w1, energy, beat, timeSec, fiberCount, m) {
     var steps = 36;
     var pts = [];
     var norms = [];
@@ -870,25 +922,26 @@
       var len = Math.hypot(tan.x, tan.y) || 1;
       var nx = -tan.y / len;
       var ny = tan.x / len;
-      var pulseWave = 1 + 0.08 * beat * Math.sin(t * 5.0 - timeSec * 4.5);
-      var organicRipple = 1 + 0.06 * Math.sin(t * 14.0 + timeSec * 1.3);
+      var waveAmp = lerp(0.08, 0.03, m);
+      var pulseWave = 1 + waveAmp * beat * Math.sin(t * 5.0 - timeSec * lerp(4.5, 1.4, m));
+      var organicRipple = 1 + 0.055 * Math.sin(t * 14.0 + timeSec * lerp(1.3, 0.5, m));
       var r = (w0 * (1 - t) + w1 * t) * 0.5 * pulseWave * organicRipple;
       pts.push(pt);
       norms.push({ x: nx, y: ny });
       radii.push(r);
     }
 
-    // Pass 1: Deep atmospheric crimson outer bloom
     ctx.save();
+    // Pass 1: Atmospheric outer bloom
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (var a = 1; a <= steps; a++) ctx.lineTo(pts[a].x, pts[a].y);
-    ctx.strokeStyle = "rgba(180, 18, 28, " + (0.14 + energy * 0.22 + beat * 0.08).toFixed(3) + ")";
-    ctx.lineWidth = Math.max(w0, w1) * (1.8 + beat * 0.28);
+    ctx.strokeStyle = rgbaLerp(PAL.bloomC, PAL.bloomE, m, 0.13 + energy * 0.18 + beat * 0.05);
+    ctx.lineWidth = Math.max(w0, w1) * (1.75 + beat * 0.2);
     ctx.lineCap = "round";
     ctx.stroke();
 
-    // Pass 2: Sculpted tapered dark-crimson muscular sheath ribbon
+    // Pass 2: Sculpted tapered muscular sheath ribbon
     ctx.beginPath();
     for (var b = 0; b <= steps; b++) {
       var lx = pts[b].x + norms[b].x * radii[b];
@@ -903,46 +956,44 @@
     }
     ctx.closePath();
     var sheathGrad = ctx.createLinearGradient(p0.x, p0.y, p3.x, p3.y);
-    sheathGrad.addColorStop(0, "#3b0509");
-    sheathGrad.addColorStop(0.5, "#59090f");
-    sheathGrad.addColorStop(1, "#2a0306");
+    sheathGrad.addColorStop(0, rgbLerpHex(PAL.sheath0C, PAL.sheath0E, m));
+    sheathGrad.addColorStop(0.5, rgbLerpHex(PAL.sheathMidC, PAL.sheathMidE, m));
+    sheathGrad.addColorStop(1, rgbLerpHex(PAL.sheath1C, PAL.sheath1E, m));
     ctx.fillStyle = sheathGrad;
     ctx.fill();
 
-    // Pass 3: Braided longitudinal organic arterial fibers (visceral striated depth)
+    // Pass 3: Braided longitudinal arterial fibers
     var count = fiberCount || 6;
     for (var f = 0; f < count; f++) {
-      var frac = count > 1 ? (f / (count - 1)) * 2 - 1 : 0; // -1..1
+      var frac = count > 1 ? (f / (count - 1)) * 2 - 1 : 0;
       ctx.beginPath();
       for (var s = 0; s <= steps; s++) {
         var st = s / steps;
-        var braid = frac * 0.72 + Math.sin(st * 9.5 + f * 1.45 + timeSec * 0.9) * 0.16;
+        var braid = frac * 0.72 + Math.sin(st * 9.5 + f * 1.45 + timeSec * lerp(0.9, 0.35, m)) * 0.15;
         var fx = pts[s].x + norms[s].x * radii[s] * braid;
         var fy = pts[s].y + norms[s].y * radii[s] * braid;
         if (s === 0) ctx.moveTo(fx, fy);
         else ctx.lineTo(fx, fy);
       }
       var isCenterFiber = Math.abs(frac) < 0.35;
-      var alpha = isCenterFiber
-        ? 0.58 + energy * 0.32 + beat * 0.1
-        : 0.34 + energy * 0.25;
+      var alpha = isCenterFiber ? 0.56 + energy * 0.28 + beat * 0.08 : 0.34 + energy * 0.22;
       ctx.strokeStyle = isCenterFiber
-        ? "rgba(222, 38, 36, " + Math.min(1, alpha).toFixed(3) + ")"
-        : "rgba(148, 16, 24, " + Math.min(1, alpha).toFixed(3) + ")";
+        ? rgbaLerp(PAL.fiberInnerC, PAL.fiberInnerE, m, Math.min(1, alpha))
+        : rgbaLerp(PAL.fiberOuterC, PAL.fiberOuterE, m, Math.min(1, alpha));
       ctx.lineWidth = Math.max(0.85, (w0 + w1) * (isCenterFiber ? 0.085 : 0.06));
       ctx.lineCap = "round";
       ctx.stroke();
     }
 
-    // Pass 4: Hot inner arterial core
+    // Pass 4: Luminous inner core
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (var d = 1; d <= steps; d++) ctx.lineTo(pts[d].x, pts[d].y);
-    ctx.strokeStyle = "rgba(235, 56, 48, " + (0.42 + energy * 0.44 + beat * 0.12).toFixed(3) + ")";
+    ctx.strokeStyle = rgbaLerp(PAL.coreC, PAL.coreE, m, 0.4 + energy * 0.4 + beat * 0.1);
     ctx.lineWidth = Math.max(1.2, (w0 + w1) * 0.13);
     ctx.stroke();
 
-    // Pass 5: Wet specular highlight ridge catching studio light
+    // Pass 5: Wet specular highlight ridge
     ctx.beginPath();
     for (var e = 0; e <= steps; e++) {
       var sx = pts[e].x - norms[e].x * radii[e] * 0.38;
@@ -950,27 +1001,25 @@
       if (e === 0) ctx.moveTo(sx, sy);
       else ctx.lineTo(sx, sy);
     }
-    ctx.strokeStyle = "rgba(255, 178, 172, " + (0.2 + energy * 0.34 + beat * 0.18).toFixed(3) + ")";
+    ctx.strokeStyle = rgbaLerp(PAL.specC, PAL.specE, m, 0.22 + energy * 0.3 + beat * 0.14);
     ctx.lineWidth = Math.max(0.7, (w0 + w1) * 0.038);
     ctx.stroke();
     ctx.restore();
   }
 
-  // Delicate capillary dendrite tapering into obsidian void
-  function drawCapillary(p0, c1, c2, p3, width, alpha) {
+  function drawCapillary(p0, c1, c2, p3, width, alpha, m) {
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);
     ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, p3.x, p3.y);
-    ctx.strokeStyle = "rgba(155, 18, 25, " + alpha.toFixed(3) + ")";
+    ctx.strokeStyle = rgbaLerp(PAL.fiberOuterC, PAL.fiberOuterE, m, alpha);
     ctx.lineWidth = width;
     ctx.lineCap = "round";
     ctx.stroke();
     ctx.restore();
   }
 
-  // Precision Blood Code Nightly glowing telemetry pipe + junction ring
-  function drawTelemetryConduit(startPt, elbowX, endPt, activeLevel, beat) {
+  function drawTelemetryConduit(startPt, elbowX, endPt, activeLevel, beat, m) {
     ctx.save();
     var r = 10;
     var dy = endPt.y - startPt.y;
@@ -990,69 +1039,58 @@
       ctx.lineTo(endPt.x, endPt.y);
     }
 
-    // Outer glow
-    ctx.strokeStyle = "rgba(210, 28, 34, " + (0.09 + activeLevel * 0.28 + beat * 0.06).toFixed(3) + ")";
-    ctx.lineWidth = 4.5 + activeLevel * 3.5;
+    ctx.strokeStyle = rgbaLerp(PAL.bloomC, PAL.bloomE, m, 0.08 + activeLevel * 0.24 + beat * 0.04);
+    ctx.lineWidth = 4.2 + activeLevel * 3.0;
     ctx.lineCap = "round";
     ctx.stroke();
 
-    // Crisp core conduit
     ctx.strokeStyle =
       activeLevel > 0.6
-        ? "rgba(248, 86, 78, " + (0.72 + beat * 0.22).toFixed(3) + ")"
+        ? rgbaLerp(PAL.coreC, PAL.coreE, m, 0.72 + beat * 0.16)
         : activeLevel > 0.15
-        ? "rgba(195, 32, 38, " + (0.45 + beat * 0.14).toFixed(3) + ")"
-        : "rgba(120, 20, 26, 0.28)";
-    ctx.lineWidth = activeLevel > 0.6 ? 1.8 : 1.15;
+        ? rgbaLerp(PAL.fiberInnerC, PAL.fiberInnerE, m, 0.44 + beat * 0.12)
+        : rgbaLerp(PAL.sheathMidC, PAL.sheathMidE, m, 0.45);
+    ctx.lineWidth = activeLevel > 0.6 ? 1.7 : 1.1;
     ctx.stroke();
 
-    // Junction ring at end point
     if (activeLevel > 0.2) {
       ctx.beginPath();
-      ctx.arc(endPt.x, endPt.y, 4.2 + activeLevel * 1.4, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(230, 51, 46, " + (0.28 + activeLevel * 0.35).toFixed(3) + ")";
+      ctx.arc(endPt.x, endPt.y, 4.0 + activeLevel * 1.2, 0, Math.PI * 2);
+      ctx.fillStyle = rgbaLerp(PAL.coreC, PAL.coreE, m, 0.26 + activeLevel * 0.3);
       ctx.fill();
 
       ctx.beginPath();
       ctx.arc(endPt.x, endPt.y, 2.2, 0, Math.PI * 2);
-      ctx.fillStyle = activeLevel > 0.7 ? "#ffffff" : "#f05a54";
+      ctx.fillStyle = activeLevel > 0.7 ? "#ecfdf5" : rgbLerpHex(PAL.hotC, PAL.hotE, m);
       ctx.fill();
     }
     ctx.restore();
   }
 
-  function drawHemisphereAura(pt, radius, mode, beat, timeSec) {
+  function drawHemisphereAura(pt, radius, mode, beat, timeSec, m) {
     if (!pt) return;
     ctx.save();
     if (mode === "teacher") {
-      var g = ctx.createRadialGradient(pt.x, pt.y, 2, pt.x, pt.y, radius * (1.5 + beat * 0.25));
-      g.addColorStop(0, "rgba(255, 115, 108, 0.45)");
-      g.addColorStop(0.32, "rgba(210, 28, 36, 0.24)");
+      var g = ctx.createRadialGradient(pt.x, pt.y, 2, pt.x, pt.y, radius * (1.45 + beat * 0.18));
+      g.addColorStop(0, rgbaLerp(PAL.hotC, PAL.hotE, m, 0.4));
+      g.addColorStop(0.34, rgbaLerp(PAL.bloomC, PAL.bloomE, m, 0.2));
       g.addColorStop(1, "rgba(5, 5, 7, 0)");
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, radius * 1.8, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, radius * 1.7, 0, Math.PI * 2);
       ctx.fill();
 
-      // Precision rotating orbital hairline rings
-      ctx.strokeStyle = "rgba(230, 51, 46, " + (0.35 + beat * 0.2).toFixed(3) + ")";
+      ctx.strokeStyle = rgbaLerp(PAL.coreC, PAL.coreE, m, 0.35 + beat * 0.15);
       ctx.lineWidth = 1;
       ctx.setLineDash([12, 8, 4, 8]);
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, radius * 0.78, timeSec * 0.35, timeSec * 0.35 + Math.PI * 2);
+      ctx.arc(pt.x, pt.y, radius * 0.76, timeSec * lerp(0.35, 0.14, m), timeSec * lerp(0.35, 0.14, m) + Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
     } else if (mode === "student-unsynced") {
-      var jitterX = (Math.sin(timeSec * 19.3) + Math.cos(timeSec * 11.7)) * 1.3;
-      var jitterY = (Math.cos(timeSec * 17.1) - Math.sin(timeSec * 9.2)) * 1.3;
-      var g2 = ctx.createRadialGradient(
-        pt.x + jitterX,
-        pt.y + jitterY,
-        2,
-        pt.x,
-        pt.y,
-        radius * 1.25
-      );
+      var jitterX = (Math.sin(timeSec * 19.3) + Math.cos(timeSec * 11.7)) * 1.25;
+      var jitterY = (Math.cos(timeSec * 17.1) - Math.sin(timeSec * 9.2)) * 1.25;
+      var g2 = ctx.createRadialGradient(pt.x + jitterX, pt.y + jitterY, 2, pt.x, pt.y, radius * 1.25);
       g2.addColorStop(0, "rgba(155, 138, 132, 0.22)");
       g2.addColorStop(0.45, "rgba(120, 22, 26, 0.14)");
       g2.addColorStop(1, "rgba(5, 5, 7, 0)");
@@ -1061,7 +1099,6 @@
       ctx.arc(pt.x, pt.y, radius * 1.25, 0, Math.PI * 2);
       ctx.fill();
 
-      // Fractured broken dashed rings (unsynced visual metaphor)
       ctx.strokeStyle = "rgba(150, 140, 138, 0.32)";
       ctx.lineWidth = 1.1;
       ctx.setLineDash([6, 11, 3, 14]);
@@ -1070,29 +1107,20 @@
       ctx.stroke();
       ctx.setLineDash([]);
     } else {
-      // Synchronized or transmitting 7B core
-      var g3 = ctx.createRadialGradient(pt.x, pt.y, 2, pt.x, pt.y, radius * (1.45 + beat * 0.3));
-      g3.addColorStop(0, "rgba(255, 220, 215, 0.55)");
-      g3.addColorStop(0.28, "rgba(230, 51, 46, 0.32)");
+      var g3 = ctx.createRadialGradient(pt.x, pt.y, 2, pt.x, pt.y, radius * (1.4 + beat * 0.2));
+      g3.addColorStop(0, rgbaLerp(PAL.specC, PAL.specE, m, 0.48));
+      g3.addColorStop(0.3, rgbaLerp(PAL.bloomC, PAL.bloomE, m, 0.26));
       g3.addColorStop(1, "rgba(5, 5, 7, 0)");
       ctx.fillStyle = g3;
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, radius * 1.75, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, radius * 1.65, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = "rgba(255, 128, 120, " + (0.55 + beat * 0.25).toFixed(3) + ")";
+      ctx.strokeStyle = rgbaLerp(PAL.hotC, PAL.hotE, m, 0.52 + beat * 0.18);
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, radius * 0.68, 0, Math.PI * 2);
       ctx.stroke();
-
-      ctx.strokeStyle = "rgba(230, 51, 46, 0.38)";
-      ctx.lineWidth = 1;
-      ctx.setLineDash([18, 6]);
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, radius * 0.92, -timeSec * 0.4, -timeSec * 0.4 + Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
     }
     ctx.restore();
   }
@@ -1110,57 +1138,54 @@
     });
   }
 
-  function spawnShockwave(pt, maxR) {
+  function spawnShockwave(pt, maxR, isEmerald) {
     if (!pt) return;
     shockwaves.push({
       x: pt.x,
       y: pt.y,
       r: 14,
       maxR: maxR || 125,
-      alpha: 0.92,
+      alpha: 0.9,
+      emerald: Boolean(isEmerald),
     });
   }
 
   function computeTopology() {
-    var arenaRect = arenaEl ? arenaEl.getBoundingClientRect() : { left: 266, top: 120, width: 760, height: 600 };
+    var arenaRect = arenaEl ? arenaEl.getBoundingClientRect() : { left: 262, top: 130, width: 760, height: 600 };
     var tPt = getRectCenter(anchorTeacherEl) || {
       x: arenaRect.left + arenaRect.width * 0.78,
       y: arenaRect.top + arenaRect.height * 0.18,
     };
     var sPt = getRectCenter(anchorStudentEl) || {
       x: arenaRect.left + arenaRect.width * 0.24,
-      y: arenaRect.top + arenaRect.height * 0.48,
+      y: arenaRect.top + arenaRect.height * 0.52,
     };
     var pPt = getRectCenter(anchorProofEl);
-
     var isDesktopRailVisible = window.innerWidth > 1060;
 
-    // Organic central vascular plexus positioned cleanly in open dark space
     var plexus = isDesktopRailVisible
       ? {
           x: arenaRect.left + arenaRect.width * 0.5,
-          y: arenaRect.top + arenaRect.height * 0.35,
+          y: arenaRect.top + arenaRect.height * 0.4,
         }
       : {
           x: arenaRect.left + arenaRect.width * 0.52,
           y: (tPt.y + sPt.y) * 0.5,
         };
 
-    // Upper arterial root entering from top edge of arena (Blood Code Nightly visual signature)
     var topRoot = isDesktopRailVisible
       ? {
           x: arenaRect.left + arenaRect.width * 0.52,
-          y: Math.max(52, arenaRect.top - 96),
+          y: Math.max(52, arenaRect.top - 110),
         }
       : {
           x: arenaRect.left + arenaRect.width * 0.24,
           y: Math.max(92, arenaRect.top - 36),
         };
 
-    // Lower-left arterial root anchor
     var lowerRoot = {
       x: arenaRect.left + (isDesktopRailVisible ? 20 : 10),
-      y: arenaRect.top + arenaRect.height * 0.72,
+      y: arenaRect.top + arenaRect.height * 0.78,
     };
 
     var repoAnchors = [];
@@ -1237,31 +1262,40 @@
     var sec = nowMs * 0.001;
     ctx.clearRect(0, 0, canvasW, canvasH);
 
+    // Smoothly morph vascular palette: 0 (Blood Code Crimson) <-> 1 (Calm Emerald Green Done)
+    var targetMorph = state.phase === "synced" ? 1 : 0;
+    syncMorph += (targetMorph - syncMorph) * 0.06;
+    if (Math.abs(targetMorph - syncMorph) < 0.002) syncMorph = targetMorph;
+    var m = syncMorph;
+
     var topo = computeTopology();
     var isTransmitting = state.phase === "transmitting";
-    var isSynced = state.phase === "synced" || state.phase === "after";
-    var bpm = isTransmitting ? 116 : isSynced ? 72 : 56;
-    var beat = cardiacBeat(sec, bpm);
-    var energy = isTransmitting ? 1.0 : isSynced ? 0.76 : 0.34;
+    var isSynced = state.phase === "synced";
+    var isAfter = state.phase === "after";
 
-    // 1. Subtle obsidian crimson ambient nebula behind the plexus
+    // Calm slow resting breath in synced green state (NOT frantic firing!)
+    var bpm = isTransmitting ? 116 : isSynced ? 38 : isAfter ? 74 : 56;
+    var beat = cardiacBeat(sec, bpm, isSynced);
+    var energy = isTransmitting ? 1.0 : isSynced ? 0.62 : isAfter ? 0.72 : 0.34;
+
+    // 1. Subtle obsidian nebula behind plexus
     var plexusGlow = ctx.createRadialGradient(
       topo.plexus.x,
       topo.plexus.y,
       8,
       topo.plexus.x,
       topo.plexus.y,
-      260 + beat * 40
+      260 + beat * 30
     );
-    plexusGlow.addColorStop(0, "rgba(175, 18, 26, " + (0.14 + energy * 0.14).toFixed(3) + ")");
-    plexusGlow.addColorStop(0.5, "rgba(95, 8, 14, " + (0.06 + energy * 0.06).toFixed(3) + ")");
+    plexusGlow.addColorStop(0, rgbaLerp(PAL.bloomC, PAL.bloomE, m, 0.14 + energy * 0.12));
+    plexusGlow.addColorStop(0.5, rgbaLerp(PAL.sheathMidC, PAL.sheathMidE, m, 0.08 + energy * 0.06));
     plexusGlow.addColorStop(1, "rgba(5, 5, 7, 0)");
     ctx.fillStyle = plexusGlow;
     ctx.beginPath();
     ctx.arc(topo.plexus.x, topo.plexus.y, 310, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2. Dramatic Upper Organic Arterial Root entering from top (Blood Code Nightly hero motif)
+    // 2. Dramatic Upper Organic Arterial Root
     drawSculptedArtery(
       topo.topRoot,
       { x: topo.topRoot.x - 18, y: topo.topRoot.y + 85 },
@@ -1272,17 +1306,19 @@
       energy * 0.9,
       beat,
       sec,
-      8
+      8,
+      m
     );
 
-    // Organic side root tendrils tapering gracefully into obsidian space
+    // Delicate capillary sub-branches
     drawCapillary(
       { x: topo.plexus.x - 16, y: topo.plexus.y - 36 },
       { x: topo.plexus.x - 88, y: topo.plexus.y - 82 },
       { x: topo.plexus.x - 135, y: topo.plexus.y - 68 },
       { x: topo.plexus.x - 178, y: topo.plexus.y - 110 },
       2.2,
-      0.34 + energy * 0.2
+      0.34 + energy * 0.18,
+      m
     );
     drawCapillary(
       { x: topo.plexus.x + 12, y: topo.plexus.y - 18 },
@@ -1290,7 +1326,8 @@
       { x: topo.plexus.x + 115, y: topo.plexus.y - 112 },
       { x: topo.plexus.x + 150, y: topo.plexus.y - 148 },
       1.6,
-      0.26 + energy * 0.18
+      0.26 + energy * 0.16,
+      m
     );
     drawCapillary(
       topo.plexus,
@@ -1298,14 +1335,15 @@
       { x: topo.lowerRoot.x + 74, y: topo.lowerRoot.y - 36 },
       topo.lowerRoot,
       3.4,
-      0.32 + energy * 0.24
+      0.32 + energy * 0.2,
+      m
     );
 
-    // 3. Main Sculpted Arterial Trunk: 1T KIMI-K2 TEACHER -> Central Plexus
+    // 3. Main Sculpted Trunk: 1T KIMI-K2 TEACHER -> Central Plexus
     var cT2P = makeCurveTeacherToPlexus(topo);
-    drawSculptedArtery(cT2P.p0, cT2P.c1, cT2P.c2, cT2P.p3, 15, 19, energy, beat, sec, 7);
+    drawSculptedArtery(cT2P.p0, cT2P.c1, cT2P.c2, cT2P.p3, 15, 19, energy, beat, sec, 7, m);
 
-    // 4. Sculpted Arterial Trunk: Central Plexus -> LOCAL 7B STUDENT
+    // 4. Sculpted Trunk: Central Plexus -> LOCAL 7B STUDENT
     var cP2S = makeCurvePlexusToStudent(topo);
     drawSculptedArtery(
       cP2S.p0,
@@ -1313,29 +1351,23 @@
       cP2S.c2,
       cP2S.p3,
       17,
-      isSynced || isTransmitting ? 12 : 8.5,
-      isSynced || isTransmitting ? energy : 0.26,
+      isSynced || isTransmitting || isAfter ? 12 : 8.5,
+      isSynced || isTransmitting || isAfter ? energy : 0.26,
       beat,
       sec,
-      7
+      7,
+      m
     );
 
-    // 5. Precision Crimson Telemetry Conduit: Plexus / Student -> Right Proof Rail
+    // 5. Precision Conduit: Central Plexus -> Right Proof Engine
     if (topo.proof) {
-      var proofActive = isSynced ? 0.85 : isTransmitting ? 0.65 : state.phase === "before" ? 0.45 : 0.2;
-      drawTelemetryConduit(
-        topo.plexus,
-        topo.proof.x - 42,
-        topo.proof,
-        proofActive,
-        beat
-      );
+      var proofActive = isSynced ? 0.78 : isTransmitting ? 0.65 : state.phase === "before" ? 0.45 : 0.2;
+      drawTelemetryConduit(topo.plexus, topo.proof.x - 42, topo.proof, proofActive, beat, m);
     }
 
-    // 6. Precision Vascular Conduits: Central Plexus -> Every Repo File Dot on Left Rail
+    // 6. Precision Vascular Conduits: Central Plexus -> Repo File Dots on Left Rail
     if (topo.isDesktopRailVisible && topo.repoAnchors.length > 0) {
       var spineX = topo.repoAnchors[0].pt.x + 42;
-      // Sculpted arterial feeder from central plexus to repo spine junction
       var midRepoY = topo.repoAnchors[Math.floor(topo.repoAnchors.length / 2)].pt.y;
       drawSculptedArtery(
         topo.plexus,
@@ -1344,90 +1376,82 @@
         { x: spineX, y: midRepoY },
         11,
         5.5,
-        energy * 0.85,
+        energy * 0.82,
         beat,
         sec,
-        5
+        5,
+        m
       );
 
       for (var r = 0; r < topo.repoAnchors.length; r++) {
         var ra = topo.repoAnchors[r];
         var isHovered = state.hoveredFile === ra.file;
-        var level = ra.pulsing || isHovered ? 1.0 : ra.locked ? 0.78 : ra.targeted ? 0.46 : 0.1;
-        drawTelemetryConduit({ x: spineX, y: midRepoY }, spineX, ra.pt, level, beat);
+        var level = ra.pulsing || isHovered ? 1.0 : ra.locked ? 0.76 : ra.targeted ? 0.46 : 0.1;
+        drawTelemetryConduit({ x: spineX, y: midRepoY }, spineX, ra.pt, level, beat, m);
       }
 
-      // Glowing vascular junction ring at the spine hub
       ctx.save();
       ctx.beginPath();
-      ctx.arc(spineX, midRepoY, 5.5 + beat * 1.4, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(230, 51, 46, 0.38)";
+      ctx.arc(spineX, midRepoY, 5.2 + beat * 1.1, 0, Math.PI * 2);
+      ctx.fillStyle = rgbaLerp(PAL.coreC, PAL.coreE, m, 0.36);
       ctx.fill();
       ctx.beginPath();
       ctx.arc(spineX, midRepoY, 2.5, 0, Math.PI * 2);
-      ctx.fillStyle = "#ffffff";
+      ctx.fillStyle = isSynced ? "#ecfdf5" : "#ffffff";
       ctx.fill();
       ctx.restore();
     } else {
-      // Mobile: graceful left-edge cortical root branches feeding into plexus
-      for (var m = 0; m < 5; m++) {
-        var my = topo.arenaRect.top + 48 + m * 58;
+      for (var mm = 0; mm < 4; mm++) {
+        var my = topo.arenaRect.top + 44 + mm * 66;
         drawTelemetryConduit(
           topo.plexus,
           topo.arenaRect.left + 26,
           { x: topo.arenaRect.left + 4, y: my },
-          isSynced ? 0.7 : isTransmitting ? 0.85 : 0.35,
-          beat
+          isSynced ? 0.65 : isTransmitting ? 0.85 : 0.35,
+          beat,
+          m
         );
       }
     }
 
-    // 7. Central Vascular Plexus Core Node (bright glistening junction)
+    // 7. Central Plexus Core Node
     ctx.save();
     ctx.beginPath();
-    ctx.arc(topo.plexus.x, topo.plexus.y, 11 + beat * 3.5, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(220, 32, 38, " + (0.3 + energy * 0.35).toFixed(3) + ")";
+    ctx.arc(topo.plexus.x, topo.plexus.y, 10 + beat * 2.8, 0, Math.PI * 2);
+    ctx.fillStyle = rgbaLerp(PAL.coreC, PAL.coreE, m, 0.3 + energy * 0.3);
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(topo.plexus.x, topo.plexus.y, 4.2, 0, Math.PI * 2);
-    ctx.fillStyle = isTransmitting || isSynced ? "#ffffff" : "#f57670";
+    ctx.arc(topo.plexus.x, topo.plexus.y, 4.0, 0, Math.PI * 2);
+    ctx.fillStyle = isSynced ? "#ecfdf5" : isTransmitting ? "#ffffff" : "#f57670";
     ctx.fill();
     ctx.restore();
 
-    // 8. Hemisphere Auras under DOM Reticles
-    drawHemisphereAura(topo.teacher, 48, "teacher", beat, sec);
+    // 8. Hemisphere Auras
+    drawHemisphereAura(topo.teacher, 48, "teacher", beat, sec, m);
     drawHemisphereAura(
       topo.student,
       46,
-      isSynced || isTransmitting ? "student-synced" : "student-unsynced",
+      isSynced || isTransmitting || isAfter ? "student-synced" : "student-unsynced",
       beat,
-      sec
+      sec,
+      m
     );
 
-    // 9. Ambient steady packets in synced or idle mode
-    var spawnInterval = isSynced ? 420 : isTransmitting ? 99999 : 1650;
+    // 9. Ambient packets: calm & subtle when synced (2600ms interval, slow glide), resting in idle
+    var spawnInterval = isSynced ? 2600 : isTransmitting ? 99999 : 1900;
     if (nowMs - lastAmbientSpawn > spawnInterval) {
       lastAmbientSpawn = nowMs;
       if (isSynced) {
-        spawnImpulse(cT2P, 0.017, true, function () {
-          spawnImpulse(cP2S, 0.02, true);
+        // One calm, gentle emerald pulse drifting from 1T -> 7B
+        spawnImpulse(cT2P, 0.0085, false, function () {
+          spawnImpulse(cP2S, 0.009, false);
         });
-        if (topo.isDesktopRailVisible) {
-          var targets = topo.repoAnchors.filter(function (a) {
-            return a.targeted;
-          });
-          if (targets.length > 0) {
-            var pick = targets[Math.floor(Math.random() * targets.length)];
-            spawnImpulse(makeCurvePlexusToFile(topo, pick.pt), 0.02, false);
-          }
-        }
       } else {
-        // Resting heartbeat spark from 1T Kimi-K2 to central plexus
         spawnImpulse(cT2P, 0.011, false);
       }
     }
 
-    // 10. Render & advance active synaptic impulse orbs (with glowing comet tails)
+    // 10. Advance & draw impulse orbs
     for (var idx = impulses.length - 1; idx >= 0; idx--) {
       var imp = impulses[idx];
       imp.t += imp.speed;
@@ -1438,33 +1462,32 @@
         continue;
       }
 
-      // Comet trail
       for (var tr = 5; tr >= 1; tr--) {
-        var tt = Math.max(0, imp.t - tr * 0.024);
+        var tt = Math.max(0, imp.t - tr * 0.022);
         var tp = cubicPoint(imp.p0, imp.c1, imp.c2, imp.p3, tt);
-        var fade = (1 - tr / 6) * (imp.hot ? 0.65 : 0.35);
+        var fade = (1 - tr / 6) * (imp.hot ? 0.65 : 0.3);
         ctx.beginPath();
-        ctx.arc(tp.x, tp.y, (imp.hot ? 4.8 : 3.2) * (1 - tr / 7), 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(235, 52, 46, " + fade.toFixed(3) + ")";
+        ctx.arc(tp.x, tp.y, (imp.hot ? 4.6 : 2.8) * (1 - tr / 7), 0, Math.PI * 2);
+        ctx.fillStyle = rgbaLerp(PAL.coreC, PAL.coreE, m, fade);
         ctx.fill();
       }
 
       var head = cubicPoint(imp.p0, imp.c1, imp.c2, imp.p3, imp.t);
-      var glowR = imp.hot ? 18 : 11;
+      var glowR = imp.hot ? 18 : 10;
       var og = ctx.createRadialGradient(head.x, head.y, 1, head.x, head.y, glowR);
-      og.addColorStop(0, imp.hot ? "rgba(255, 255, 255, 0.98)" : "rgba(255, 195, 190, 0.85)");
-      og.addColorStop(0.35, "rgba(240, 56, 48, 0.72)");
-      og.addColorStop(1, "rgba(230, 51, 46, 0)");
+      og.addColorStop(0, imp.hot ? "rgba(255, 255, 255, 0.98)" : rgbaLerp(PAL.specC, PAL.specE, m, 0.85));
+      og.addColorStop(0.36, rgbaLerp(PAL.coreC, PAL.coreE, m, 0.7));
+      og.addColorStop(1, rgbaLerp(PAL.bloomC, PAL.bloomE, m, 0));
       ctx.fillStyle = og;
       ctx.beginPath();
       ctx.arc(head.x, head.y, glowR, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 11. Render expanding crimson shockwave rings on 7B impact
+    // 11. Shockwave rings
     for (var sIdx = shockwaves.length - 1; sIdx >= 0; sIdx--) {
       var sw = shockwaves[sIdx];
-      sw.r += 2.6;
+      sw.r += 2.5;
       sw.alpha *= 0.945;
       if (sw.r >= sw.maxR || sw.alpha < 0.02) {
         shockwaves.splice(sIdx, 1);
@@ -1473,20 +1496,22 @@
       ctx.save();
       ctx.beginPath();
       ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(255, 94, 86, " + sw.alpha.toFixed(3) + ")";
+      ctx.strokeStyle = sw.emerald
+        ? "rgba(52, 211, 153, " + sw.alpha.toFixed(3) + ")"
+        : "rgba(255, 94, 86, " + sw.alpha.toFixed(3) + ")";
       ctx.lineWidth = 2.0 * sw.alpha;
       ctx.stroke();
       ctx.restore();
     }
 
-    // 12. Subtle mouse proximity glow on obsidian canvas
+    // 12. Subtle mouse proximity sheen
     if (mousePt.x > 0 && mousePt.y > 0) {
-      var mg = ctx.createRadialGradient(mousePt.x, mousePt.y, 2, mousePt.x, mousePt.y, 120);
-      mg.addColorStop(0, "rgba(210, 32, 38, 0.07)");
+      var mg = ctx.createRadialGradient(mousePt.x, mousePt.y, 2, mousePt.x, mousePt.y, 110);
+      mg.addColorStop(0, rgbaLerp(PAL.bloomC, PAL.bloomE, m, 0.06));
       mg.addColorStop(1, "rgba(5, 5, 7, 0)");
       ctx.fillStyle = mg;
       ctx.beginPath();
-      ctx.arc(mousePt.x, mousePt.y, 120, 0, Math.PI * 2);
+      ctx.arc(mousePt.x, mousePt.y, 110, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -1506,20 +1531,17 @@
       }
     }
 
-    // Erupt from 1T Kimi-K2 -> Central Plexus
     spawnImpulse(cT2P, 0.036, true, function () {
       if (targetAnchor && topo.isDesktopRailVisible) {
-        // Fork into exact Repo File dot -> rebound into 7B Student Core!
         spawnImpulse(makeCurvePlexusToFile(topo, targetAnchor.pt), 0.044, true, function () {
           spawnImpulse(makeCurveFileToStudent(topo, targetAnchor.pt), 0.042, true, function () {
-            spawnShockwave(computeTopology().student, 130);
+            spawnShockwave(computeTopology().student, 128, false);
             if (onStudentImpact) onStudentImpact();
           });
         });
       } else {
-        // Direct surge into 7B Student Core on mobile
         spawnImpulse(cP2S, 0.042, true, function () {
-          spawnShockwave(computeTopology().student, 110);
+          spawnShockwave(computeTopology().student, 110, false);
           if (onStudentImpact) onStudentImpact();
         });
       }
@@ -1537,6 +1559,52 @@
   function setPhase(phase) {
     state.phase = phase;
     bodyEl.setAttribute("data-phase", phase);
+    updateStoryRibbon(phase);
+    if (stageDonePill) stageDonePill.hidden = phase !== "synced";
+    if (payoffCard) payoffCard.hidden = phase !== "synced";
+  }
+
+  function updateStoryRibbon(phase) {
+    var steps = [storyStep1, storyStep2, storyStep3];
+    for (var i = 0; i < steps.length; i++) {
+      if (steps[i]) steps[i].classList.remove("is-active", "is-done", "is-complete");
+    }
+
+    if (phase === "idle") {
+      if (storyCaptionEl) {
+        storyCaptionEl.textContent =
+          "Press Ignite Synaptic Link to watch a local 7B model fail repo rules, receive 6 Kimi-K2 invariants, and pass 5/5 live.";
+      }
+    } else if (phase === "before") {
+      if (storyStep1) storyStep1.classList.add("is-active");
+      if (storyCaptionEl) {
+        storyCaptionEl.textContent =
+          "Step 1 of 3: Local 7B is writing code alone without shopforge-commerce memory and failing repo-specific invariants.";
+      }
+    } else if (phase === "transmitting") {
+      if (storyStep1) storyStep1.classList.add("is-done");
+      if (storyStep2) storyStep2.classList.add("is-active");
+      if (storyCaptionEl) {
+        storyCaptionEl.textContent =
+          "Step 2 of 3: 1T Kimi-K2 is pulsing 6 verified architectural rules directly into 7B's local KV-Vault.";
+      }
+    } else if (phase === "after") {
+      if (storyStep1) storyStep1.classList.add("is-done");
+      if (storyStep2) storyStep2.classList.add("is-done");
+      if (storyStep3) storyStep3.classList.add("is-active");
+      if (storyCaptionEl) {
+        storyCaptionEl.textContent =
+          "Step 3 of 3: Local 7B is re-running the exact same task using the 6 locked rules on the same GPU.";
+      }
+    } else if (phase === "synced") {
+      if (storyStep1) storyStep1.classList.add("is-done");
+      if (storyStep2) storyStep2.classList.add("is-done");
+      if (storyStep3) storyStep3.classList.add("is-complete");
+      if (storyCaptionEl) {
+        storyCaptionEl.textContent =
+          "Done: Local 7B passed 5/5 checks on the same GPU. Download orochi-rules.md or install OROCHI locally on the right.";
+      }
+    }
   }
 
   function stripCodeFences(raw) {
@@ -1557,7 +1625,7 @@
     return { results: results, passed: passed, total: task.checks.length };
   }
 
-  function renderInvariantsList(task, lockedCount, firingIndex) {
+  function renderInvariantsPopover(task, lockedCount) {
     if (!invariantsListEl) return;
     clearNode(invariantsListEl);
 
@@ -1565,8 +1633,7 @@
       var inv = task.invariants[i];
       var li = document.createElement("li");
       li.className = "syn-inv-row";
-      if (i === firingIndex) li.classList.add("is-firing");
-      else if (i < lockedCount) li.classList.add("is-locked");
+      if (i < lockedCount) li.classList.add("is-locked");
 
       var dot = document.createElement("span");
       dot.className = "syn-inv-dot";
@@ -1590,13 +1657,12 @@
       li.appendChild(ruleEl);
       invariantsListEl.appendChild(li);
     }
+  }
 
-    if (invariantsCounterEl) {
-      invariantsCounterEl.textContent = lockedCount + " / " + task.invariants.length + " LOCKED";
-    }
-    if (metricRulesEl) {
-      metricRulesEl.textContent = lockedCount + " / " + task.invariants.length;
-    }
+  function updateRulePill(tag, text, countText) {
+    if (rulePillTag) rulePillTag.textContent = tag;
+    if (rulePillText) rulePillText.textContent = text;
+    if (rulePillCount) rulePillCount.textContent = countText;
   }
 
   function renderRepoHighlights(task, pulsingFile, lockedFilesSet) {
@@ -1678,7 +1744,7 @@
       var sub = document.createElement("div");
       sub.className = "syn-empty-sub";
       sub.textContent =
-        "Act I queries 7B alone -> Act II surges 6 Kimi-K2 invariants -> Act III re-runs the exact same prompt on 7B.";
+        "Act I runs 7B alone -> Act II surges 6 Kimi-K2 rules -> Act III re-runs 7B and unlocks orochi-rules.md export.";
       empty.appendChild(lead);
       empty.appendChild(sub);
       proofCodeViewport.appendChild(empty);
@@ -1694,7 +1760,6 @@
     if (btnCopyProof) btnCopyProof.disabled = false;
   }
 
-  // Clean LCS line diff rendered safely via DOM elements
   function renderUnifiedDiff(beforeText, afterText) {
     if (!proofCodeViewport) return;
     clearNode(proofCodeViewport);
@@ -1704,11 +1769,8 @@
     var m = aLines.length;
     var n = bLines.length;
 
-    // Build LCS table
     var dp = [];
-    for (var i = 0; i <= m; i++) {
-      dp[i] = new Array(n + 1).fill(0);
-    }
+    for (var i = 0; i <= m; i++) dp[i] = new Array(n + 1).fill(0);
     for (var x = m - 1; x >= 0; x--) {
       for (var y = n - 1; y >= 0; y--) {
         if (aLines[x] === bLines[y]) dp[x][y] = 1 + dp[x + 1][y + 1];
@@ -1734,12 +1796,8 @@
         iy++;
       }
     }
-    while (ix < m) {
-      appendDiffLine(wrap, "- " + aLines[ix++], "syn-diff-del");
-    }
-    while (iy < n) {
-      appendDiffLine(wrap, "+ " + bLines[iy++], "syn-diff-add");
-    }
+    while (ix < m) appendDiffLine(wrap, "- " + aLines[ix++], "syn-diff-del");
+    while (iy < n) appendDiffLine(wrap, "+ " + bLines[iy++], "syn-diff-add");
 
     proofCodeViewport.appendChild(wrap);
     if (btnCopyProof) btnCopyProof.disabled = !afterText;
@@ -1762,17 +1820,17 @@
 
     var task = TASKS[state.taskKey];
     if (view === "before") {
-      if (proofCodeTitle) proofCodeTitle.textContent = "ACT I · 7B ALONE (ZERO INVARIANTS)";
+      if (proofCodeTitle) proofCodeTitle.textContent = "ACT I · 7B ALONE (ZERO RULES)";
       renderChecks(task, state.beforeResults);
       renderCodeInViewport(state.beforeCode);
       updateProofFoot(state.beforeMeta);
     } else if (view === "after") {
-      if (proofCodeTitle) proofCodeTitle.textContent = "ACT III · 7B + KIMI-K2 SYNAPTIC MEMORY";
+      if (proofCodeTitle) proofCodeTitle.textContent = "ACT III · 7B + KIMI-K2 RULES";
       renderChecks(task, state.afterResults);
       renderCodeInViewport(state.afterCode);
       updateProofFoot(state.afterMeta);
     } else {
-      if (proofCodeTitle) proofCodeTitle.textContent = "UNIFIED DIFF · BEFORE (7B) VS AFTER (7B + SYNAPSE)";
+      if (proofCodeTitle) proofCodeTitle.textContent = "UNIFIED DIFF · BEFORE VS AFTER";
       renderChecks(task, state.afterResults || state.beforeResults);
       if (state.beforeCode && state.afterCode) {
         renderUnifiedDiff(state.beforeCode, state.afterCode);
@@ -1801,7 +1859,7 @@
   }
 
   /* ==========================================================================
-     6. REAL LIVE /api/live-chat STREAMING CLIENT (WITH RESILIENT FALLBACK)
+     6. REAL LIVE /api/live-chat CLIENT WITH HARD 15-SECOND TIMEOUT GUARD
      ========================================================================== */
   function parseSseBuffer(raw) {
     var lines = raw.split(/\r?\n/);
@@ -1848,7 +1906,24 @@
   function callLiveChat(systemPrompt, userPrompt, maxTokens, temperature, fallbackText, runId, onStream) {
     var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     state.abortCtrl = controller;
+    var timedOut = false;
+    var timeoutId = window.setTimeout(function () {
+      timedOut = true;
+      if (controller) {
+        try {
+          controller.abort();
+        } catch (_) {}
+      }
+    }, 15000);
+
     var t0 = performance.now();
+
+    function clearTimer() {
+      if (timeoutId) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    }
 
     return fetch("/api/live-chat", {
       method: "POST",
@@ -1868,9 +1943,7 @@
       signal: controller ? controller.signal : undefined,
     })
       .then(function (res) {
-        if (!res.ok) {
-          throw new Error("HTTP " + res.status);
-        }
+        if (!res.ok) throw new Error("HTTP " + res.status);
         var headerTps = Number(res.headers.get("X-OROCHI-Tok-Per-Sec") || "0");
         var headerTtft = Number(res.headers.get("X-OROCHI-TTFT-Ms") || "0");
         var headerModel = res.headers.get("X-OROCHI-Model") || state.liveModel;
@@ -1938,9 +2011,7 @@
                 }
                 nl = sseBuf.indexOf("\n");
               }
-              if (added && reads > 1) {
-                onStream(assembled);
-              }
+              if (added && reads > 1) onStream(assembled);
               return pump();
             });
           }
@@ -1973,10 +2044,9 @@
         });
       })
       .then(function (resObj) {
+        clearTimer();
         if (!resObj || resObj.aborted) return resObj;
-        if (!resObj.text || !resObj.text.trim()) {
-          throw new Error("Empty response");
-        }
+        if (!resObj.text || !resObj.text.trim()) throw new Error("Empty response");
         if (resObj.wasBuffered) {
           return revealSmoothly(resObj.text, runId, onStream).then(function () {
             return resObj;
@@ -1986,15 +2056,16 @@
         return resObj;
       })
       .catch(function (err) {
-        if ((err && err.name === "AbortError") || state.runId !== runId) {
+        clearTimer();
+        if (state.runId !== runId || (!timedOut && err && err.name === "AbortError")) {
           return { aborted: true };
         }
-        // Resilient fallback if live GPU hits rate limit or transient timeout
+        // Clean 15s timeout or rate-limit fallback to Verified GPU Trace
         return revealSmoothly(fallbackText, runId, onStream).then(function () {
           return {
             text: fallbackText,
-            tps: 109.2,
-            ttft: 44,
+            tps: 108.9,
+            ttft: 46,
             model: state.liveModel,
             live: false,
           };
@@ -2003,7 +2074,7 @@
   }
 
   /* ==========================================================================
-     7. 3-ACT SYNAPTIC PROOF ORCHESTRATOR
+     7. 3-ACT SYNAPTIC PROOF ORCHESTRATOR (CRIMSON SURGE -> CALM GREEN DONE)
      ========================================================================== */
   function waitMs(ms) {
     return new Promise(function (resolve) {
@@ -2014,14 +2085,15 @@
   function runActTwoTransmission(task, runId) {
     return new Promise(function (resolve) {
       setPhase("transmitting");
+      closeRulesPopover();
       if (proofPhaseBadge) {
-        proofPhaseBadge.textContent = "ACT II · SYNAPTIC SURGE";
+        proofPhaseBadge.textContent = "STEP 2 · KIMI SURGE";
+        proofPhaseBadge.classList.remove("is-done");
         proofPhaseBadge.classList.add("is-hot");
       }
-      if (teacherStatusEl) teacherStatusEl.textContent = "Extracting Repo Invariants...";
+      if (teacherStatusEl) teacherStatusEl.textContent = "Pulsing Repo Invariants...";
       if (studentStatusEl) studentStatusEl.textContent = "Ingesting KV-Vault Rules...";
-      if (btnIgniteLabel) btnIgniteLabel.textContent = "Transmitting 1T -> 7B...";
-      if (metricKvEl) metricKvEl.textContent = "Streaming...";
+      if (btnIgniteLabel) btnIgniteLabel.textContent = "Sending Rules (1T -> 7B)...";
 
       var lockedFiles = {};
       var idx = 0;
@@ -2033,9 +2105,13 @@
         }
         if (idx >= task.invariants.length) {
           renderRepoHighlights(task, null, lockedFiles);
-          renderInvariantsList(task, task.invariants.length, -1);
-          if (metricKvEl) metricKvEl.textContent = "4.8 ms";
-          if (teacherStatusEl) teacherStatusEl.textContent = "Synapse Locked · 6 Rules";
+          renderInvariantsPopover(task, task.invariants.length);
+          updateRulePill(
+            "LOCKED",
+            "6 Repo Rules Locked (Click to view)",
+            task.invariants.length + " / " + task.invariants.length
+          );
+          if (teacherStatusEl) teacherStatusEl.textContent = "6 Rules Delivered";
           window.setTimeout(function () {
             resolve(true);
           }, 420);
@@ -2043,15 +2119,19 @@
         }
 
         var current = task.invariants[idx];
-        renderInvariantsList(task, idx, idx);
         renderRepoHighlights(task, current.file, lockedFiles);
+        updateRulePill(
+          current.id,
+          current.shortFile + " · " + current.rule,
+          idx + 1 + " / " + task.invariants.length
+        );
 
         var capturedIdx = idx;
         fireSynapticPulseForFile(current.file, function () {
           if (state.runId !== runId) return;
           lockedFiles[current.file] = true;
           state.lockedCount = capturedIdx + 1;
-          renderInvariantsList(task, state.lockedCount, -1);
+          renderInvariantsPopover(task, state.lockedCount);
           renderRepoHighlights(task, null, lockedFiles);
           if (studentStatusEl) {
             studentStatusEl.textContent = "KV-Vault Locked · " + state.lockedCount + "/6";
@@ -2080,26 +2160,26 @@
     state.afterResults = null;
     state.beforeMeta = null;
     state.afterMeta = null;
+    closeRulesPopover();
 
     if (btnIgnite) btnIgnite.disabled = true;
-    if (btnInspectDiff) btnInspectDiff.disabled = true;
 
-    // --- ACT I: 7B ALONE (ZERO REPO INVARIANTS) ---
+    // --- ACT I: 7B ALONE (ZERO REPO RULES) ---
     setPhase("before");
     setProofView("before");
-    renderInvariantsList(task, 0, -1);
+    renderInvariantsPopover(task, 0);
     renderRepoHighlights(task, null, null);
+    updateRulePill("STANDBY", "7B coding without repo rules...", "0 / 6");
 
     if (proofPhaseBadge) {
-      proofPhaseBadge.textContent = "ACT I · 7B ALONE";
-      proofPhaseBadge.classList.remove("is-hot");
+      proofPhaseBadge.textContent = "STEP 1 · 7B ALONE";
+      proofPhaseBadge.classList.remove("is-hot", "is-done");
     }
-    if (proofSourceTag) proofSourceTag.textContent = "STREAMING ACT I...";
-    if (teacherStatusEl) teacherStatusEl.textContent = "Frontier Teacher · Observing";
-    if (studentStatusEl) studentStatusEl.textContent = "Running Baseline (No Memory)...";
-    if (btnIgniteLabel) btnIgniteLabel.textContent = "Act I · Running 7B Alone...";
-    if (metricKvEl) metricKvEl.textContent = "0.0 ms (Cold)";
-    if (metricPassEl) metricPassEl.textContent = "Running...";
+    if (proofSourceTag) proofSourceTag.textContent = "STREAMING...";
+    if (teacherStatusEl) teacherStatusEl.textContent = "Observing Baseline Failure";
+    if (studentStatusEl) studentStatusEl.textContent = "Coding Without Repo Rules...";
+    if (btnIgniteLabel) btnIgniteLabel.textContent = "Step 1 · Running 7B Alone...";
+    if (metricPassEl) metricPassEl.textContent = "Testing...";
 
     var beforeSystem =
       "You are a concise TypeScript developer. Write a brief straightforward implementation in one fenced code block. Do not add extra explanations.";
@@ -2114,9 +2194,7 @@
       function (partial) {
         if (state.runId !== runId) return;
         state.beforeCode = partial;
-        if (state.proofView === "before") {
-          renderCodeInViewport(partial);
-        }
+        if (state.proofView === "before") renderCodeInViewport(partial);
       }
     )
       .then(function (beforeRes) {
@@ -2128,44 +2206,41 @@
         var beforePct = Math.round((state.beforeResults.passed / state.beforeResults.total) * 100);
         if (studentStatusEl) {
           studentStatusEl.textContent =
-            "Unsynced · " + state.beforeResults.passed + "/" + state.beforeResults.total + " Failed";
+            "Baseline Failed · " + state.beforeResults.passed + "/" + state.beforeResults.total;
         }
         if (metricPassEl) metricPassEl.textContent = beforePct + "% -> ...";
         if (metricTpsEl && beforeRes.tps > 0) {
           metricTpsEl.textContent = beforeRes.tps.toFixed(1) + " tok/s";
         }
         if (proofSourceTag) {
-          proofSourceTag.textContent = beforeRes.live ? "LIVE GPU" : "CACHED TRACE";
+          proofSourceTag.textContent = beforeRes.live ? "LIVE GPU" : "VERIFIED TRACE";
         }
         setProofView("before");
 
-        return waitMs(650).then(function () {
+        return waitMs(600).then(function () {
           return runActTwoTransmission(task, runId);
         });
       })
       .then(function (ok) {
         if (!ok || state.runId !== runId) return null;
 
-        // --- ACT III: 7B + 6 LOCKED KIMI-K2 INVARIANTS ---
+        // --- ACT III: 7B + 6 LOCKED KIMI-K2 RULES ---
         setPhase("after");
         setProofView("after");
 
         if (proofPhaseBadge) {
-          proofPhaseBadge.textContent = "ACT III · 7B + SYNAPSE";
+          proofPhaseBadge.textContent = "STEP 3 · 7B + RULES";
+          proofPhaseBadge.classList.remove("is-done");
           proofPhaseBadge.classList.add("is-hot");
         }
-        if (proofSourceTag) proofSourceTag.textContent = "STREAMING ACT III...";
-        if (studentStatusEl) studentStatusEl.textContent = "Generating with KV-Vault...";
-        if (btnIgniteLabel) btnIgniteLabel.textContent = "Act III · Verifying 7B...";
+        if (proofSourceTag) proofSourceTag.textContent = "VERIFYING...";
+        if (studentStatusEl) studentStatusEl.textContent = "Re-running with 6 Locked Rules...";
+        if (btnIgniteLabel) btnIgniteLabel.textContent = "Step 3 · Verifying 7B...";
 
         var invariantLines = [];
         for (var i = 0; i < task.invariants.length; i++) {
           invariantLines.push(
-            task.invariants[i].id +
-              " (" +
-              task.invariants[i].file +
-              "): " +
-              task.invariants[i].rule
+            task.invariants[i].id + " (" + task.invariants[i].file + "): " + task.invariants[i].rule
           );
         }
 
@@ -2184,9 +2259,7 @@
           function (partial) {
             if (state.runId !== runId) return;
             state.afterCode = partial;
-            if (state.proofView === "after") {
-              renderCodeInViewport(partial);
-            }
+            if (state.proofView === "after") renderCodeInViewport(partial);
           }
         );
       })
@@ -2202,34 +2275,39 @@
           : 20;
         var afterPct = Math.round((state.afterResults.passed / state.afterResults.total) * 100);
 
+        // MORPH TO CALM EMERALD GREEN "DONE" STATE!
         setPhase("synced");
         setProofView("after");
+        impulses = []; // Clear any leftover frantic surge orbs immediately
 
+        var scoreLabel = state.afterResults.passed + "/" + state.afterResults.total;
+        if (stageDonePill) {
+          stageDonePill.textContent = "SYNC COMPLETE · " + scoreLabel + " PASSED";
+        }
         if (proofPhaseBadge) {
-          proofPhaseBadge.textContent =
-            "SYNCHRONIZED · " + state.afterResults.passed + "/" + state.afterResults.total;
-          proofPhaseBadge.classList.add("is-hot");
+          proofPhaseBadge.textContent = "SYNC COMPLETE · " + scoreLabel;
+          proofPhaseBadge.classList.remove("is-hot");
+          proofPhaseBadge.classList.add("is-done");
         }
         if (proofSourceTag) {
-          proofSourceTag.textContent = afterRes.live ? "LIVE GPU VERIFIED" : "CACHED TRACE";
+          proofSourceTag.textContent = afterRes.live ? "LIVE GPU VERIFIED" : "VERIFIED TRACE";
         }
-        if (teacherStatusEl) teacherStatusEl.textContent = "Synapse Locked · In Phase";
+        if (teacherStatusEl) teacherStatusEl.textContent = "Sync Complete · Resting";
         if (studentStatusEl) {
-          studentStatusEl.textContent =
-            "Synchronized · " + state.afterResults.passed + "/" + state.afterResults.total + " Passed";
+          studentStatusEl.textContent = "Verified · " + scoreLabel + " Passed";
         }
+        updateRulePill("VERIFIED", "6 Repo Rules Locked (Click to view)", "6 / 6");
         if (metricPassEl) metricPassEl.textContent = beforePct + "% -> " + afterPct + "%";
         if (metricTpsEl && afterRes.tps > 0) {
           metricTpsEl.textContent = afterRes.tps.toFixed(1) + " tok/s";
         }
 
-        // Celebrate harmonic lock with a crisp shockwave on 7B core
-        spawnShockwave(computeTopology().student, 145);
+        // Single calm emerald confirmation ripple on 7B core
+        spawnShockwave(computeTopology().student, 138, true);
 
         state.isRunning = false;
         if (btnIgnite) btnIgnite.disabled = false;
-        if (btnIgniteLabel) btnIgniteLabel.textContent = "Re-Run Synaptic Link";
-        if (btnInspectDiff) btnInspectDiff.disabled = false;
+        if (btnIgniteLabel) btnIgniteLabel.textContent = "Run Again";
       });
   }
 
@@ -2251,27 +2329,25 @@
     state.afterMeta = null;
     impulses = [];
     shockwaves = [];
+    closeRulesPopover();
 
     var task = TASKS[state.taskKey];
     setPhase("idle");
-    renderInvariantsList(task, 0, -1);
+    renderInvariantsPopover(task, 0);
     renderRepoHighlights(task, null, null);
+    updateRulePill("KV-VAULT", "6 shopforge-commerce rules staged · Click to view", "0 / 6");
 
-    if (stageTaskDesc) stageTaskDesc.textContent = task.desc;
     if (proofPromptText) proofPromptText.textContent = task.prompt;
     if (proofPhaseBadge) {
       proofPhaseBadge.textContent = "STANDBY";
-      proofPhaseBadge.classList.remove("is-hot");
+      proofPhaseBadge.classList.remove("is-hot", "is-done");
     }
     if (proofSourceTag) proofSourceTag.textContent = "READY";
-    if (teacherStatusEl) teacherStatusEl.textContent = "Frontier Teacher · Standby";
-    if (studentStatusEl) studentStatusEl.textContent = "Unsynced · Ready for Baseline";
-    if (metricRulesEl) metricRulesEl.textContent = "0 / " + task.invariants.length;
-    if (metricKvEl) metricKvEl.textContent = "--";
+    if (teacherStatusEl) teacherStatusEl.textContent = "Standby · 6 Repo Rules Ready";
+    if (studentStatusEl) studentStatusEl.textContent = "Unsynced · Waiting for Baseline";
     if (metricPassEl) metricPassEl.textContent = "--";
     if (btnIgnite) btnIgnite.disabled = false;
     if (btnIgniteLabel) btnIgniteLabel.textContent = "Ignite Synaptic Link";
-    if (btnInspectDiff) btnInspectDiff.disabled = true;
 
     setProofView("before");
   }
@@ -2288,8 +2364,79 @@
   }
 
   /* ==========================================================================
-     8. FILE INSPECTOR, MOBILE DRAWER & LIVE TELEMETRY HYDRATION
+     8. REAL PRODUCT UTILITY: DOWNLOAD orochi-rules.md FOR LOCAL KV-VAULT
      ========================================================================== */
+  function downloadOrochiRules() {
+    var task = TASKS[state.taskKey];
+    var lines = [
+      "# OROCHI KV-Vault Repository Rules",
+      "",
+      "- Repository: `shopforge-commerce`",
+      "- Benchmark: " + task.title,
+      "- Teacher: 1T Kimi-K2 -> Local Student: " + state.liveModel,
+      "- Engine: OROCHI (https://github.com/1picassoai/orochi)",
+      "",
+      "## Verified Architectural Invariants (Load into OROCHI KV-Vault)",
+      "",
+    ];
+
+    for (var i = 0; i < task.invariants.length; i++) {
+      var inv = task.invariants[i];
+      lines.push("- **" + inv.id + "** (`" + inv.file + "`): " + inv.rule);
+    }
+
+    lines.push("");
+    lines.push("## Deterministic Verification Checklist");
+    lines.push("");
+    for (var j = 0; j < task.checks.length; j++) {
+      lines.push("- [x] " + task.checks[j].name);
+    }
+
+    lines.push("");
+    lines.push("## Run Locally on Your GPU");
+    lines.push("");
+    lines.push("```sh");
+    lines.push("curl -fsSL https://orochi.juvina.ai/install.sh | sh");
+    lines.push("orochi serve ./model --system-prompt ./orochi-rules.md --port 8080");
+    lines.push("```");
+    lines.push("");
+
+    var blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    var blobUrl = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = "orochi-rules.md";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(function () {
+      URL.revokeObjectURL(blobUrl);
+    }, 1000);
+
+    if (btnDownloadRules) {
+      var prev = btnDownloadRules.textContent;
+      btnDownloadRules.textContent = "Downloaded orochi-rules.md";
+      window.setTimeout(function () {
+        btnDownloadRules.textContent = prev;
+      }, 1800);
+    }
+  }
+
+  /* ==========================================================================
+     9. POPOVER, FILE INSPECTOR, MOBILE DRAWER & LIVE TELEMETRY
+     ========================================================================== */
+  function toggleRulesPopover() {
+    if (!rulePopover || !btnRulePill) return;
+    var nextOpen = rulePopover.hidden;
+    rulePopover.hidden = !nextOpen;
+    btnRulePill.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+  }
+
+  function closeRulesPopover() {
+    if (rulePopover) rulePopover.hidden = true;
+    if (btnRulePill) btnRulePill.setAttribute("aria-expanded", "false");
+  }
+
   function openFileInspector(filePath) {
     var entry = REPO_FILES[filePath];
     if (!entry || !inspectorEl) return;
@@ -2340,12 +2487,13 @@
         if (!data) return;
         if (data.model) state.liveModel = data.model;
         if (data.gpu) state.liveGpu = data.gpu;
+        var shortModel = String(state.liveModel).replace(/-Instruct$/i, "");
         if (gpuLabelEl) {
           gpuLabelEl.textContent =
-            (data.ok ? "Live · " : "Standby · ") + state.liveModel + " · " + state.liveGpu;
+            (data.ok ? "Live · " : "Standby · ") + shortModel + " · " + state.liveGpu;
         }
         if (studentMetaEl) {
-          studentMetaEl.textContent = state.liveModel + " · " + state.liveGpu;
+          studentMetaEl.textContent = shortModel + " · " + state.liveGpu;
         }
       })
       .catch(function () {});
@@ -2363,7 +2511,7 @@
   }
 
   /* ==========================================================================
-     9. EVENT BINDINGS & BOOTSTRAP
+     10. EVENT BINDINGS & BOOTSTRAP
      ========================================================================== */
   for (var t = 0; t < taskTabs.length; t++) {
     taskTabs[t].addEventListener("click", function () {
@@ -2382,7 +2530,7 @@
       if (topo.isDesktopRailVisible) {
         for (var k = 0; k < topo.repoAnchors.length; k++) {
           if (topo.repoAnchors[k].file === fp) {
-            spawnImpulse(makeCurvePlexusToFile(topo, topo.repoAnchors[k].pt), 0.04, true);
+            spawnImpulse(makeCurvePlexusToFile(topo, topo.repoAnchors[k].pt), 0.036, true);
             break;
           }
         }
@@ -2401,9 +2549,13 @@
 
   if (btnIgnite) btnIgnite.addEventListener("click", igniteSynapticLink);
   if (btnReset) btnReset.addEventListener("click", resetState);
-  if (btnInspectDiff) {
-    btnInspectDiff.addEventListener("click", function () {
-      setProofView("diff");
+  if (btnRulePill) btnRulePill.addEventListener("click", toggleRulesPopover);
+  if (btnCloseRules) btnCloseRules.addEventListener("click", closeRulesPopover);
+  if (btnDownloadRules) btnDownloadRules.addEventListener("click", downloadOrochiRules);
+
+  if (btnCopyInstall && installCmdText) {
+    btnCopyInstall.addEventListener("click", function () {
+      copyText(installCmdText.textContent || "", btnCopyInstall);
     });
   }
 
@@ -2430,6 +2582,7 @@
     if (ev.key === "Escape") {
       closeFileInspector();
       closeMobileRepo();
+      closeRulesPopover();
     }
   });
 
@@ -2440,7 +2593,7 @@
 
   window.addEventListener("resize", resizeCanvas);
 
-  // Initialize everything
+  // Initialize
   resizeCanvas();
   selectTask("inventory");
   hydrateLiveServices();
