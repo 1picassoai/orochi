@@ -15,12 +15,11 @@ const ALLOWED_INSTANCE_TYPES = new Set([
 const ALLOWED_REGIONS = new Set(["us-east-1", "eu-west-1"]);
 
 const MODEL_PRESETS = {
+  "deepseek-v41": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+  "deepseek-r1": "deepseek-ai/DeepSeek-R1-0528",
+  glm5: "zai-org/GLM-5",
   deepseek: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
   deepseek763b: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
-  devstral: "mistralai/Devstral-2-123B-Instruct-2512",
-  llama70b: "bartowski/Llama-3.3-70B-Instruct-GGUF",
-  qwen32b: "Qwen/Qwen2.5-32B-Instruct-GGUF",
-  qwen7b: "paultimothymooney/Qwen2.5-7B-Instruct-Q4_K_M-GGUF",
 };
 
 function jsonRes(status, payload) {

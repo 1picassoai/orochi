@@ -4,33 +4,33 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Console | OROCHI</title>
-  <meta name="description" content="Launch private Hugging Face GPU endpoints in one click, chat with DeepSeek-V4.1 (763B) live, and generate official UK VAT invoices." />
+  <meta name="description" content="Deploy 500B+ frontier models privately inside your Hugging Face account, manage billing, or launch from the CLI." />
   <meta name="color-scheme" content="light dark" />
-  <script>(function(){try{var t=localStorage.getItem("orochi_theme_v2");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(_){document.documentElement.setAttribute("data-theme","light");}})();</script>
-  <link rel="icon" type="image/png" href="./favicon.png" />
+  <script>(function(){try{var t=localStorage.getItem("orochi_theme_v3");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(_){document.documentElement.setAttribute("data-theme","light");}})();</script>
+  <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="site-header">
     <div class="wrap header-inner">
-      <a class="brand" href="./index.html" aria-label="OROCHI Home">
-        <img class="brand-mark" src="./assets/orochi-icon.png" alt="OROCHI" width="28" height="28" />
+      <a class="brand" href="/" aria-label="OROCHI Home">
+        <img class="brand-mark" src="/assets/orochi-icon.png" alt="OROCHI" width="24" height="24" />
         <span>OROCHI</span>
       </a>
 
       <nav class="nav" aria-label="Primary">
-        <a href="./index.html#models">Models</a>
-        <a href="./console.html" class="is-active">Console</a>
-        <a href="./pricing.html">Pricing</a>
+        <a href="/#models">Models</a>
+        <a href="/console" class="is-active">Console</a>
+        <a href="/pricing">Pricing</a>
       </nav>
 
       <div class="header-actions">
-        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode" title="Switch light or dark theme">
-          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode" title="Toggle theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
       </div>
     </div>
@@ -38,37 +38,34 @@
 
   <main class="console-main">
     <div class="wrap">
-      <div class="console-topbar">
+      <div class="console-header">
         <div>
-          <h1 class="console-title">OROCHI Console</h1>
-          <div class="console-meta-row">
-            <span>Zero login required</span>
-            <span>/</span>
-            <span class="tag tag-savings">Free Tier key ready: trial</span>
-            <span class="tag">HF token stays in memory only</span>
+          <h1 class="console-title">Console</h1>
+          <div class="console-meta">
+            <span class="tag">Direct Access</span>
+            <span class="tag">HF Token in Memory Only</span>
+            <span class="tag">Free Key: trial</span>
           </div>
         </div>
-        <div class="console-topbar-right">
-          <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy CLI Installer</button>
-        </div>
+        <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy CLI Command</button>
       </div>
 
-      <!-- 3 CLEAN TABS (ZERO LOGIN WALL) -->
       <div class="console-tabs" role="tablist" aria-label="Console Sections">
-        <button type="button" class="console-tab is-active" role="tab" aria-selected="true" data-console-tab="deploy">Launch on Hugging Face</button>
-        <button type="button" class="console-tab" role="tab" aria-selected="false" data-console-tab="playground">Live 763B Chat</button>
-        <button type="button" class="console-tab" role="tab" aria-selected="false" data-console-tab="invoice">UK VAT Invoice &amp; License</button>
+        <button type="button" class="console-tab is-active" role="tab" aria-selected="true" data-console-tab="deploy">Deploy on Hugging Face</button>
+        <button type="button" class="console-tab" role="tab" aria-selected="false" data-console-tab="billing">Billing &amp; Checkout</button>
+        <button type="button" class="console-tab" role="tab" aria-selected="false" data-console-tab="cli">CLI Launcher</button>
       </div>
 
-      <!-- ================================================================
-           TAB 1: LAUNCH ON HUGGING FACE (1-CLICK DEPLOY + LIVE LOGS + TEST)
-           ================================================================ -->
-      <div class="console-panel" data-console-panel="deploy">
-        <div class="console-stack">
-          <div class="hf-connect-card">
-            <div class="hf-connect-head">
-              <h2>1. Connect Hugging Face</h2>
-              <span class="hf-privacy-badge">Token stays in browser memory only, never stored</span>
+      <!-- TAB 1: DEPLOY ON HUGGING FACE -->
+      <section data-console-panel="deploy" aria-label="Deploy on Hugging Face">
+        <div class="stack-20">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">1. Connect Hugging Face</h2>
+                <p class="card-desc">Your write token stays strictly in browser memory and is never persisted.</p>
+              </div>
+              <span class="tag">Zero Storage</span>
             </div>
 
             <div id="hf-connect-disconnected">
@@ -76,8 +73,8 @@
                 <input
                   id="hf-token-input"
                   type="password"
-                  class="form-input hf-token-input"
-                  placeholder="Paste your Hugging Face write token (hf_...)"
+                  class="form-input mono"
+                  placeholder="Paste Hugging Face write token (hf_...)"
                   autocomplete="off"
                   spellcheck="false"
                   aria-label="Hugging Face API Token"
@@ -85,15 +82,15 @@
                 />
                 <button type="submit" class="btn btn-primary" id="hf-connect-btn">Connect</button>
               </form>
-              <div class="hf-connect-foot">
-                <span>Create a token with Inference Endpoints write permission at <a class="text-link" href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">huggingface.co/settings/tokens</a>.</span>
-              </div>
+              <p class="hf-connect-note">
+                Create an Inference Endpoints write token at <a class="text-link" href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">huggingface.co/settings/tokens</a>.
+              </p>
               <div id="hf-connect-error" class="launch-alert is-error" style="margin-top: 12px;" hidden></div>
             </div>
 
             <div id="hf-connect-connected" class="hf-connected-bar" hidden>
               <div class="hf-connected-id">
-                <span class="tag tag-savings" id="hf-connected-user">Connected</span>
+                <span class="tag tag-strong" id="hf-connected-user">Connected</span>
                 <span class="tag" id="hf-billing-badge">Billing checked</span>
               </div>
               <div class="hf-connected-controls">
@@ -106,66 +103,82 @@
           </div>
 
           <div class="card">
-            <div class="hf-connect-head" style="margin-bottom: 16px;">
+            <div class="card-head">
               <div>
-                <h3 style="margin-bottom: 4px;">2. Launch Private Endpoint in One Click</h3>
-                <p style="margin: 0; font-size: 0.9rem; color: var(--ink-secondary);">
-                  Pick a model, single GPU, and region. Launches directly inside your Hugging Face account.
-                </p>
+                <h2 class="card-title">2. Launch Private Frontier Endpoint</h2>
+                <p class="card-desc">Choose a 500B+ frontier model, GPU, and region inside your Hugging Face account.</p>
               </div>
             </div>
 
-            <form id="hf-launch-form" class="launch-grid">
-              <div>
-                <div class="form-field" style="margin-bottom: 14px;">
-                  <label>Model</label>
-                  <div class="model-grid" id="model-preset-grid">
-                    <button type="button" class="model-option is-selected" data-preset-id="deepseek" data-rec-gpu="nvidia-l40s">
-                      <span class="model-option-name">DeepSeek-V4.1 (763B)</span>
-                      <span class="model-option-repo">Frontier flagship</span>
-                      <span class="model-option-gpu">L40S recommended</span>
+            <form id="hf-launch-form" class="launch-layout">
+              <div class="stack-20">
+                <div class="form-field">
+                  <label>Frontier Model</label>
+                  <div class="preset-grid" id="model-preset-grid">
+                    <button type="button" class="preset-option is-selected" data-preset-id="deepseek-v41">
+                      <span class="preset-option-top">
+                        <span class="preset-option-name">DeepSeek-V4.1</span>
+                        <span class="badge badge-ready">Ready</span>
+                      </span>
+                      <span class="preset-option-meta mono">763B · L40S / H100</span>
                     </button>
-                    <button type="button" class="model-option" data-preset-id="devstral" data-rec-gpu="nvidia-l40s">
-                      <span class="model-option-name">Devstral-2 (123B)</span>
-                      <span class="model-option-repo">Coding specialist</span>
-                      <span class="model-option-gpu">L40S recommended</span>
+
+                    <button type="button" class="preset-option" data-preset-id="deepseek-r1">
+                      <span class="preset-option-top">
+                        <span class="preset-option-name">DeepSeek-V3.2 / R1</span>
+                        <span class="badge badge-ready">Ready</span>
+                      </span>
+                      <span class="preset-option-meta mono">671B · L40S / H100</span>
                     </button>
-                    <button type="button" class="model-option" data-preset-id="llama70b" data-rec-gpu="nvidia-l40s">
-                      <span class="model-option-name">Llama 3.3 (70B)</span>
-                      <span class="model-option-repo">Ungated / Immediate start</span>
-                      <span class="model-option-gpu">L40S recommended</span>
+
+                    <button type="button" class="preset-option" data-preset-id="glm5">
+                      <span class="preset-option-top">
+                        <span class="preset-option-name">GLM-5</span>
+                        <span class="badge badge-ea">Early Access</span>
+                      </span>
+                      <span class="preset-option-meta mono">744B · zai-org/GLM-5</span>
                     </button>
-                    <button type="button" class="model-option" data-preset-id="qwen32b" data-rec-gpu="nvidia-l4">
-                      <span class="model-option-name">Qwen 2.5 (32B)</span>
-                      <span class="model-option-repo">Ungated / Immediate start</span>
-                      <span class="model-option-gpu">L4 recommended</span>
+
+                    <button type="button" class="preset-option" data-preset-id="nemotron561">
+                      <span class="preset-option-top">
+                        <span class="preset-option-name">NVIDIA Nemotron 3 Ultra</span>
+                        <span class="badge badge-ea">Early Access</span>
+                      </span>
+                      <span class="preset-option-meta mono">561B · Custom HF repo</span>
                     </button>
-                    <button type="button" class="model-option" data-preset-id="qwen7b" data-rec-gpu="nvidia-l4">
-                      <span class="model-option-name">Qwen 2.5 (7B)</span>
-                      <span class="model-option-repo">Fastest cold start</span>
-                      <span class="model-option-gpu">L4 recommended</span>
+
+                    <button type="button" class="preset-option" data-preset-id="kimik3">
+                      <span class="preset-option-top">
+                        <span class="preset-option-name">Kimi K3</span>
+                        <span class="badge badge-ea">Early Access</span>
+                      </span>
+                      <span class="preset-option-meta mono">1T+ · Custom HF repo</span>
                     </button>
                   </div>
+                  <p id="preset-status-note" class="hf-connect-note" style="margin-top: 8px;">
+                    Ready for 1-click deployment on Hugging Face.
+                  </p>
                 </div>
 
-                <div class="form-field" style="margin-bottom: 14px;">
-                  <label for="launch-model-repo">Custom Hugging Face Model Repository (optional override)</label>
+                <div class="form-field">
+                  <label for="launch-model-repo">Hugging Face Model Repository (optional override)</label>
                   <input
                     id="launch-model-repo"
                     type="text"
                     class="form-input mono"
                     value=""
-                    placeholder="Leave blank to use selected preset, or paste org/model"
+                    placeholder="Leave blank to use preset, or paste custom org/model"
                   />
                 </div>
 
-                <div class="form-row-2" style="margin-bottom: 14px;">
+                <div class="form-row-2">
                   <div class="form-field">
-                    <label for="launch-gpu">Single GPU</label>
+                    <label for="launch-gpu">GPU Instance</label>
                     <select id="launch-gpu" class="form-select">
-                      <option value="nvidia-l4" selected>1x NVIDIA L4 (24 GB)</option>
-                      <option value="nvidia-l40s">1x NVIDIA L40S (48 GB)</option>
-                      <option value="nvidia-a10g">1x NVIDIA A10G (24 GB)</option>
+                      <option value="nvidia-l40s" selected>1x NVIDIA L40S (48 GB)</option>
+                      <option value="nvidia-h100">1x NVIDIA H100 (80 GB)</option>
+                      <option value="nvidia-a100">1x NVIDIA A100 (80 GB)</option>
+                      <option value="nvidia-l4">1x NVIDIA L4 (24 GB)</option>
                     </select>
                   </div>
 
@@ -181,8 +194,9 @@
                 <div class="form-row-2">
                   <div class="form-field">
                     <label for="launch-license-key">OROCHI License Key</label>
-                    <input id="launch-license-key" type="text" class="form-input mono" value="trial" placeholder="trial or Founding key" />
+                    <input id="launch-license-key" type="text" class="form-input mono" value="trial" placeholder="trial or paid license key" />
                   </div>
+
                   <div class="form-field">
                     <label for="launch-scale-zero">Idle Auto-Sleep</label>
                     <select id="launch-scale-zero" class="form-select">
@@ -194,47 +208,40 @@
                 </div>
               </div>
 
-              <div class="launch-summary-card">
-                <h3>Deployment Summary</h3>
-                <div class="spec-rows" style="padding: 0;">
+              <div class="summary-box">
+                <h3 class="card-title" style="margin-bottom: 0;">Summary</h3>
+                <div class="spec-rows">
                   <div class="spec-row">
-                    <span class="spec-key">Container</span>
-                    <span class="spec-val">orochi-serve-public</span>
+                    <span class="spec-key">Runtime</span>
+                    <span class="spec-val mono">orochi-serve-public</span>
                   </div>
                   <div class="spec-row">
-                    <span class="spec-key">API Format</span>
+                    <span class="spec-key">API</span>
                     <span class="spec-val">OpenAI Compatible</span>
                   </div>
                   <div class="spec-row">
-                    <span class="spec-key">Access</span>
+                    <span class="spec-key">Isolation</span>
                     <span class="spec-val">Private (HF Auth)</span>
                   </div>
                   <div class="spec-row">
-                    <span class="spec-key">Token Fees</span>
-                    <span class="spec-val is-good">£0 per million</span>
+                    <span class="spec-key">Token Fee</span>
+                    <span class="spec-val">£0 / million</span>
                   </div>
                 </div>
 
-                <button type="submit" class="btn btn-primary btn-full" id="launch-submit-btn">
-                  Launch Endpoint in 1 Click
-                </button>
-
+                <button type="submit" class="btn btn-primary btn-full" id="launch-submit-btn">Launch in 1 Click</button>
                 <div id="launch-feedback" class="launch-alert" hidden role="status" aria-live="polite"></div>
-
-                <div style="font-size: 0.79rem; color: var(--ink-muted); line-height: 1.5;">
-                  Terminal alternative: <code class="inline-code">curl -fsSL https://orochi.juvina.ai/install.sh | sh</code>
-                </div>
               </div>
             </form>
           </div>
 
-          <!-- Live Provisioning Console Drawer -->
+          <!-- Pitch-Black #000000 Live Provisioning Log Console -->
           <div id="provisioning-drawer" class="console-drawer" hidden aria-live="polite">
             <div class="console-drawer-head">
               <div class="console-drawer-title">
                 <span id="drawer-endpoint-name">endpoint</span>
                 <span class="state-pill" id="drawer-state-pill">pending</span>
-                <span style="color: #8C867C; font-size: 0.76rem;" id="drawer-meta-info"></span>
+                <span class="console-drawer-meta" id="drawer-meta-info"></span>
               </div>
               <div class="console-drawer-actions">
                 <button type="button" class="drawer-btn" id="drawer-refresh-btn">Refresh Logs</button>
@@ -245,19 +252,19 @@
             <div class="provision-steps" id="provision-steps">
               <div class="provision-step is-done" data-step="connect">
                 <strong>01</strong>
-                <span>Connecting to HF</span>
+                <span>Connect HF</span>
               </div>
               <div class="provision-step is-active" data-step="gpu">
                 <strong>02</strong>
-                <span>Provisioning GPU</span>
+                <span>Provision GPU</span>
               </div>
               <div class="provision-step" data-step="start">
                 <strong>03</strong>
-                <span>Starting Endpoint</span>
+                <span>Start Endpoint</span>
               </div>
               <div class="provision-step" data-step="live">
                 <strong>04</strong>
-                <span>Live &amp; Ready</span>
+                <span>Live</span>
               </div>
             </div>
 
@@ -280,7 +287,7 @@
                   value="Confirm in one concise sentence that this private OROCHI endpoint is online."
                   aria-label="Test prompt for live endpoint"
                 />
-                <button type="submit" class="drawer-btn" id="endpoint-test-btn" style="min-height: 42px; padding: 0 16px; background: #FAF9F5; color: #141413; border-color: #FAF9F5; font-weight: 600;">
+                <button type="submit" class="drawer-btn drawer-btn-light" id="endpoint-test-btn" style="height: 38px; padding: 0 16px;">
                   Test Live Endpoint
                 </button>
               </form>
@@ -289,82 +296,93 @@
             </div>
           </div>
 
-          <!-- Active Endpoints List -->
           <div class="card">
-            <div class="hf-connect-head">
+            <div class="card-head">
               <div>
-                <h3 style="margin-bottom: 4px;">3. Active Endpoints</h3>
-                <p style="margin: 0; font-size: 0.9rem; color: var(--ink-secondary);">
-                  Manage endpoints in your connected Hugging Face namespace.
-                </p>
+                <h2 class="card-title">3. Active Endpoints</h2>
+                <p class="card-desc">Inspect logs, test live responses, pause, or delete endpoints in your namespace.</p>
               </div>
               <span class="tag" id="endpoints-count-tag">Not connected</span>
             </div>
 
             <div id="endpoints-list" class="endpoint-list">
-              <div class="empty-state">
-                Connect your Hugging Face token above to list and manage live endpoints.
-              </div>
+              <div class="empty-state">Connect your Hugging Face token above to list and manage private endpoints.</div>
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
-      <!-- ================================================================
-           TAB 2: LIVE 763B CHAT
-           ================================================================ -->
-      <div class="console-panel" data-console-panel="playground" hidden>
-        <div class="live-chat-shell" data-live-chat aria-label="Live DeepSeek-V4.1 763B Chat">
-          <div class="chat-card">
-            <div class="chat-header">
-              <div class="chat-model-title">
-                <span data-chat-model>DeepSeek-V4.1 (763B)</span>
-                <span class="chat-model-tag" data-chat-gpu>1x NVIDIA A40 45 GB</span>
+      <!-- TAB 2: BILLING & CHECKOUT -->
+      <section data-console-panel="billing" aria-label="Billing and Checkout" hidden>
+        <div class="stack-20">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Select Plan</h2>
+                <p class="card-desc">Flat monthly license. £0 per million tokens.</p>
               </div>
-              <div class="chat-status-bar">
-                <span class="chat-status-pill" data-chat-status>Up to 16 concurrent users</span>
-              </div>
+              <span class="tag">GBP · UK VAT Registered</span>
             </div>
 
-            <div class="chat-messages" data-chat-messages style="min-height: 320px; max-height: 460px;">
-              <div class="chat-welcome" data-chat-welcome>
-                <p class="chat-welcome-title">DeepSeek-V4.1 (763B) live on one GPU.</p>
-                <p class="chat-welcome-sub">Free, zero signup, zero token fees.</p>
-                <div class="chat-chips">
-                  <button type="button" class="chat-chip" data-chat-prompt="Write a lock-free single-producer single-consumer ring buffer in C++20.">Write a lock-free ring buffer in C++</button>
-                  <button type="button" class="chat-chip" data-chat-prompt="Audit a PostgreSQL balance-transfer SQL query for race conditions and show the safe fix.">Audit a SQL query for race conditions</button>
+            <div class="billing-plan-grid" id="billing-plan-grid">
+              <button type="button" class="billing-plan-card" data-billing-plan="free">
+                <span class="plan-tile-name" style="margin-bottom: 8px;">Free</span>
+                <span class="plan-tile-price" style="font-size: 1.65rem;">£0</span>
+                <span class="card-desc">Key <code class="inline-code">trial</code> · 2 concurrent users</span>
+              </button>
+
+              <button type="button" class="billing-plan-card is-selected" data-billing-plan="starter">
+                <span class="plan-tile-name" style="margin-bottom: 8px;">Starter</span>
+                <span class="plan-tile-price" style="font-size: 1.65rem;">£29<span>/mo + VAT</span></span>
+                <span class="card-desc">1 production endpoint · unlimited tokens</span>
+              </button>
+
+              <button type="button" class="billing-plan-card" data-billing-plan="team">
+                <span class="plan-tile-name" style="margin-bottom: 8px;">Team</span>
+                <span class="plan-tile-price" style="font-size: 1.65rem;">£99<span>/mo + VAT</span></span>
+                <span class="card-desc">5 production endpoints · PO &amp; priority support</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Embedded Card &amp; Apple Pay</h2>
+                  <p class="card-desc">Native in-page Stripe Elements checkout slot. Zero external redirects.</p>
+                </div>
+                <span class="tag">Stripe Elements</span>
+              </div>
+
+              <div id="orochi-stripe-mount" class="stripe-mount-box" data-stripe-mount="true"></div>
+
+              <div class="spec-rows" style="margin-top: 18px;">
+                <div class="spec-row">
+                  <span class="spec-key">Supplier</span>
+                  <span class="spec-val">Dataverse Consulting Limited</span>
+                </div>
+                <div class="spec-row">
+                  <span class="spec-key">Company / ICO</span>
+                  <span class="spec-val mono">15742967 / C2123737</span>
+                </div>
+                <div class="spec-row">
+                  <span class="spec-key">Billing Desk</span>
+                  <span class="spec-val mono">vinn.joseph@Juvina.onmicrosoft.com</span>
                 </div>
               </div>
             </div>
 
-            <form class="chat-composer" data-chat-form>
-              <input
-                type="text"
-                class="chat-input"
-                data-chat-input
-                placeholder="Ask DeepSeek-V4.1 (763B) anything..."
-                aria-label="Prompt for live DeepSeek-V4.1 763B model"
-                autocomplete="off"
-              />
-              <button type="submit" class="chat-send-btn" data-chat-send>Send</button>
-            </form>
-          </div>
-        </div>
-      </div>
-
-      <!-- ================================================================
-           TAB 3: UK VAT INVOICE & LICENSE (SELF-SERVE, ZERO LOGIN)
-           ================================================================ -->
-      <div class="console-panel" data-console-panel="invoice" hidden>
-        <div class="console-stack">
-          <div class="split-2">
             <div class="card">
-              <h3>Instant UK Corporate VAT Invoice</h3>
-              <p>
-                Generate a print/PDF HMRC-compliant invoice for Dataverse Consulting Limited immediately. Zero account required.
-              </p>
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Official UK VAT Tax Invoice</h2>
+                  <p class="card-desc">Generate and print an HMRC-compliant invoice immediately.</p>
+                </div>
+                <span class="tag">20% UK VAT</span>
+              </div>
 
-              <form id="invoice-gen-form" class="lead-form">
+              <form id="invoice-gen-form" class="stack-20" style="gap: 14px;">
                 <div class="form-row-2">
                   <div class="form-field">
                     <label for="bill-company">Company Name</label>
@@ -378,7 +396,7 @@
 
                 <div class="form-row-2">
                   <div class="form-field">
-                    <label for="bill-country">Country (VAT Rate)</label>
+                    <label for="bill-country">Tax Country</label>
                     <select id="bill-country" class="form-select">
                       <option value="GB">United Kingdom (20% UK VAT)</option>
                       <option value="US">United States (0% Non-UK B2B)</option>
@@ -390,7 +408,6 @@
                       <option value="AU">Australia (0% Non-UK B2B)</option>
                       <option value="JP">Japan (0% Non-UK B2B)</option>
                       <option value="SG">Singapore (0% Non-UK B2B)</option>
-                      <option value="XX">Other Non-UK B2B (0%)</option>
                     </select>
                   </div>
                   <div class="form-field">
@@ -403,8 +420,8 @@
                   <div class="form-field">
                     <label for="bill-plan">Plan</label>
                     <select id="bill-plan" class="form-select">
-                      <option value="founding_starter">Starter: £29/mo + VAT (1 endpoint)</option>
-                      <option value="founding_team">Team: £99/mo + VAT (5 endpoints)</option>
+                      <option value="starter">Starter: £29/mo + VAT (1 endpoint)</option>
+                      <option value="team">Team: £99/mo + VAT (5 endpoints)</option>
                     </select>
                   </div>
                   <div class="form-field">
@@ -416,101 +433,102 @@
                 <div class="vat-preview-box">
                   <div class="vat-preview-row">
                     <span>Net Subtotal</span>
-                    <span id="vat-preview-net">£29.00</span>
+                    <span class="mono" id="vat-preview-net">£29.00</span>
                   </div>
                   <div class="vat-preview-row">
                     <span id="vat-preview-label">UK VAT (20%)</span>
-                    <span id="vat-preview-tax">£5.80</span>
+                    <span class="mono" id="vat-preview-tax">£5.80</span>
                   </div>
                   <div class="vat-preview-row is-total">
                     <span>Total Due (GBP)</span>
-                    <span id="vat-preview-total">£34.80</span>
+                    <span class="mono" id="vat-preview-total">£34.80</span>
                   </div>
                 </div>
 
-                <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                  <button type="submit" class="btn btn-primary" id="issue-invoice-btn">Preview &amp; Print UK Tax Invoice</button>
-                  <a class="btn btn-secondary" href="mailto:vinn.joseph@Juvina.onmicrosoft.com?subject=OROCHI%20Founding%20License%20Key">Email Billing Desk</a>
-                </div>
+                <button type="submit" class="btn btn-primary btn-full" id="issue-invoice-btn">
+                  Preview &amp; Print UK VAT Tax Invoice
+                </button>
               </form>
-            </div>
-
-            <div class="spec-card">
-              <div class="spec-head">
-                <span class="spec-head-title">License &amp; Billing Desk</span>
-                <span class="spec-head-meta">HMRC Compliant</span>
-              </div>
-              <div class="spec-uri-block">
-                <div class="spec-label">
-                  <span>Free Tier Key (Active Immediately)</span>
-                  <span>2 concurrent users</span>
-                </div>
-                <div class="spec-uri-row">
-                  <code>trial</code>
-                  <button type="button" class="copy-btn" data-copy="trial">Copy</button>
-                </div>
-              </div>
-              <div class="spec-rows">
-                <div class="spec-row">
-                  <span class="spec-key">Supplier</span>
-                  <span class="spec-val">Dataverse Consulting Ltd</span>
-                </div>
-                <div class="spec-row">
-                  <span class="spec-key">Company / ICO</span>
-                  <span class="spec-val">15742967 / C2123737</span>
-                </div>
-                <div class="spec-row">
-                  <span class="spec-key">Billing Email</span>
-                  <span class="spec-val">vinn.joseph@Juvina.onmicrosoft.com</span>
-                </div>
-                <div class="spec-row">
-                  <span class="spec-key">Terms</span>
-                  <span class="spec-val">Net 14 / BACS / PO</span>
-                </div>
-              </div>
             </div>
           </div>
 
           <div class="card" id="saved-invoices-card" hidden>
-            <div class="hf-connect-head">
-              <h3>Generated Invoices (This Browser)</h3>
+            <div class="card-head">
+              <h2 class="card-title">Generated Invoices</h2>
               <span class="tag" id="invoices-count-tag">0 invoices</span>
             </div>
             <div class="table-scroll" id="invoices-table-wrap"></div>
           </div>
         </div>
-      </div>
+      </section>
+
+      <!-- TAB 3: CLI LAUNCHER -->
+      <section data-console-panel="cli" aria-label="CLI Launcher" hidden>
+        <div class="stack-20">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">One-Line CLI Launcher</h2>
+                <p class="card-desc">Launch and inspect private Hugging Face endpoints directly from your terminal.</p>
+              </div>
+              <span class="tag">macOS · Linux</span>
+            </div>
+
+            <div class="cli-bar" style="margin-bottom: 18px;">
+              <code>curl -fsSL https://orochi.juvina.ai/install.sh | sh</code>
+              <button type="button" class="drawer-btn drawer-btn-light" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy</button>
+            </div>
+
+            <div class="code-block">
+              <div class="code-block-head">
+                <span>Call your private endpoint (OpenAI-compatible)</span>
+                <button
+                  type="button"
+                  class="drawer-btn"
+                  data-copy="curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions -H &quot;Authorization: Bearer $HF_TOKEN&quot; -H &quot;Content-Type: application/json&quot; -d '{&quot;model&quot;:&quot;default&quot;,&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello from OROCHI.&quot;}]}'"
+                >Copy</button>
+              </div>
+<pre>curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions \
+  -H "Authorization: Bearer $HF_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"default","messages":[{"role":"user","content":"Hello from OROCHI."}]}'</pre>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
 
-  <!-- PRINTABLE OFFICIAL UK TAX INVOICE MODAL -->
-  <div id="invoice-print-modal" class="contact-modal" hidden role="dialog" aria-modal="true" aria-labelledby="inv-modal-title">
-    <div class="contact-modal-backdrop" data-close-invoice></div>
+  <!-- PRINTABLE OFFICIAL UK VAT TAX INVOICE MODAL -->
+  <div id="invoice-print-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="inv-modal-title">
+    <div class="modal-backdrop" data-close-invoice></div>
     <div class="invoice-modal-card">
       <div class="invoice-modal-toolbar">
-        <strong id="inv-modal-title" style="font-size: 0.9rem; color: var(--ink);">Official UK Corporate Tax Invoice</strong>
+        <strong id="inv-modal-title" style="font-size: 0.88rem;">Official UK Corporate Tax Invoice</strong>
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
           <button type="button" class="btn btn-primary btn-sm" id="print-invoice-btn">Print / Save PDF</button>
-          <a class="btn btn-secondary btn-sm" id="email-invoice-btn" href="mailto:vinn.joseph@Juvina.onmicrosoft.com">Send to Billing Desk</a>
-          <button type="button" class="close-modal-btn" data-close-invoice aria-label="Close invoice">Esc</button>
+          <a class="btn btn-secondary btn-sm" id="email-invoice-btn" href="mailto:vinn.joseph@Juvina.onmicrosoft.com">Email Billing Desk</a>
+          <button type="button" class="copy-btn" data-close-invoice aria-label="Close">Close</button>
         </div>
       </div>
       <div id="invoice-sheet-container"></div>
     </div>
   </div>
 
-  <footer class="minimal-footer">
-    <div class="wrap wrap-narrow minimal-footer-inner">
-      <div class="minimal-footer-brand">
-        <img class="brand-mark-sm" src="./assets/orochi-icon.png" alt="OROCHI" width="20" height="20" />
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <img class="brand-mark-sm" src="/assets/orochi-icon.png" alt="OROCHI" width="18" height="18" />
         <span>Dataverse Consulting Limited · UK Co. 15742967 · ICO C2123737</span>
       </div>
-      <a class="text-link" href="./legal.html">Legal</a>
+      <div class="footer-links">
+        <a href="/legal">Legal</a>
+      </div>
     </div>
   </footer>
 
-  <script defer src="./site.js"></script>
-  <script defer src="./console.js"></script>
-  <script defer src="./orochi-telemetry.js" onerror="this.remove()"></script>
+  <script defer src="/site.js"></script>
+  <script defer src="/console.js"></script>
+  <script defer src="/orochi-telemetry.js" onerror="this.remove()"></script>
 </body>
 </html>

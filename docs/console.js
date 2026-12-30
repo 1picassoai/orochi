@@ -2,15 +2,58 @@
   "use strict";
 
   var SALES_EMAIL = "vinn.joseph@Juvina.onmicrosoft.com";
-  var INVOICE_STORAGE_KEY = "orochi_local_invoices_v1";
+  var INVOICE_STORAGE_KEY = "orochi_local_invoices_v2";
+
+  var FRONTIER_PRESETS = {
+    "deepseek-v41": {
+      label: "DeepSeek-V4.1 (763B)",
+      status: "Ready",
+      gpu: "nvidia-l40s",
+      needsCustomRepo: false,
+      note: "Ready for 1-click deployment on Hugging Face."
+    },
+    "deepseek-r1": {
+      label: "DeepSeek-V3.2 / R1 (671B)",
+      status: "Ready",
+      gpu: "nvidia-l40s",
+      needsCustomRepo: false,
+      note: "Ready for 1-click deployment on Hugging Face."
+    },
+    "glm5": {
+      label: "GLM-5 (744B)",
+      status: "Early Access",
+      gpu: "nvidia-l40s",
+      needsCustomRepo: false,
+      note: "Early Access. Uses zai-org/GLM-5 by default or paste your own HF repository below."
+    },
+    "nemotron561": {
+      label: "NVIDIA Nemotron 3 Ultra (561B)",
+      status: "Early Access",
+      gpu: "nvidia-h100",
+      needsCustomRepo: true,
+      note: "Early Access. Paste your NVIDIA Hugging Face repository ID (org/model) below to deploy."
+    },
+    "kimik3": {
+      label: "Kimi K3 (1T+)",
+      status: "Early Access",
+      gpu: "nvidia-h100",
+      needsCustomRepo: true,
+      note: "Early Access. Paste your Moonshot Hugging Face repository ID (org/model) below to deploy."
+    }
+  };
 
   var PLAN_META = {
-    founding_starter: {
+    free: {
+      name: "Free",
+      netGbp: 0,
+      description: "OROCHI Free Tier (Unlimited tokens, 2 concurrent users, key: trial)"
+    },
+    starter: {
       name: "Starter",
       netGbp: 29,
       description: "OROCHI Starter License (1 Endpoint / Month, unlimited tokens)"
     },
-    founding_team: {
+    team: {
       name: "Team",
       netGbp: 99,
       description: "OROCHI Team License (Up to 5 Endpoints / Month, unlimited tokens)"
@@ -21,7 +64,8 @@
     hfToken: "",
     hfUser: null,
     hfNamespace: "",
-    selectedPreset: "deepseek",
+    selectedPreset: "deepseek-v41",
+    selectedPlan: "starter",
     endpoints: [],
     activeEndpoint: null,
     consoleEvents: [],
@@ -75,7 +119,14 @@
   // Tab Switching
   // --------------------------------------------------------------------------
   function switchTab(tabName) {
-    var resolved = tabName === "billing" || tabName === "keys" ? "invoice" : tabName;
+    var map = {
+      deploy: "deploy",
+      billing: "billing",
+      invoice: "billing",
+      keys: "billing",
+      cli: "cli"
+    };
+    var resolved = map[String(tabName || "").toLowerCase()] || "deploy";
     var tabs = document.querySelectorAll("[data-console-tab]");
     var panels = document.querySelectorAll("[data-console-panel]");
     for (var i = 0; i < tabs.length; i++) {
@@ -90,15 +141,17 @@
 
   function syncTabFromHash() {
     var h = (window.location.hash || "").replace(/^#/, "").toLowerCase();
-    if (h === "deploy" || h === "playground" || h === "invoice" || h === "billing" || h === "keys") {
-      switchTab(h);
-    }
+    if (h) switchTab(h);
   }
 
   document.addEventListener("click", function (event) {
     var tabBtn = event.target.closest("[data-console-tab]");
     if (tabBtn) {
-      switchTab(tabBtn.getAttribute("data-console-tab"));
+      var target = tabBtn.getAttribute("data-console-tab");
+      switchTab(target);
+      try {
+        history.replaceState(null, "", "#" + target);
+      } catch (_) {}
     }
   });
 
@@ -155,7 +208,7 @@
       var list = state.hfUser.namespaces || [state.hfUser.username];
       nsSelect.innerHTML = list
         .map(function (ns) {
-          return '<option value="' + escapeHtml(ns) + '">' + escapeHtml(ns) + '</option>';
+          return '<option value="' + escapeHtml(ns) + '">' + escapeHtml(ns) + "</option>";
         })
         .join("");
       if (state.hfNamespace && list.indexOf(state.hfNamespace) !== -1) {
@@ -188,7 +241,7 @@
         var listEl = byId("endpoints-list");
         if (listEl) {
           listEl.innerHTML =
-            '<div class="launch-alert is-error">' + escapeHtml(err.message) + '</div>';
+            '<div class="launch-alert is-error">' + escapeHtml(err.message) + "</div>";
         }
       });
   }
@@ -201,7 +254,7 @@
     if (!state.hfUser) {
       if (countTag) countTag.textContent = "Not connected";
       listEl.innerHTML =
-        '<div class="empty-state">Connect your Hugging Face token above to list and manage live endpoints.</div>';
+        '<div class="empty-state">Connect your Hugging Face token above to list and manage private endpoints.</div>';
       return;
     }
 
@@ -213,7 +266,7 @@
       listEl.innerHTML =
         '<div class="empty-state">No endpoints found in namespace <strong>' +
         escapeHtml(state.hfNamespace) +
-        '</strong> yet. Launch one above in a single click.</div>';
+        "</strong> yet. Launch one above in a single click.</div>";
       return;
     }
 
@@ -225,32 +278,30 @@
         '<div class="endpoint-row">' +
           '<div class="endpoint-row-main">' +
             '<div class="endpoint-row-title">' +
-              '<span>' + escapeHtml(ep.name) + '</span>' +
-              '<span class="' + statePillClass(st) + '">' + escapeHtml(st) + '</span>' +
-              (ep.isOrochi ? '<span class="tag tag-savings">OROCHI</span>' : '') +
-            '</div>' +
+              "<span>" + escapeHtml(ep.name) + "</span>" +
+              '<span class="' + statePillClass(st) + '">' + escapeHtml(st) + "</span>" +
+              (ep.isOrochi ? '<span class="tag tag-strong">OROCHI</span>' : "") +
+            "</div>" +
             '<div class="endpoint-row-meta">' +
-              escapeHtml(ep.model || "custom") + ' / ' + escapeHtml(gpuLabel) + (ep.region ? ' / ' + escapeHtml(ep.region) : '') +
-            '</div>' +
-            (ep.url
-              ? '<div class="endpoint-row-meta" style="color:var(--savings);">' + escapeHtml(ep.url) + '</div>'
-              : '') +
-          '</div>' +
+              escapeHtml(ep.model || "custom") + " / " + escapeHtml(gpuLabel) + (ep.region ? " / " + escapeHtml(ep.region) : "") +
+            "</div>" +
+            (ep.url ? '<div class="endpoint-row-meta" style="color:var(--ink);">' + escapeHtml(ep.url) + "</div>" : "") +
+          "</div>" +
           '<div class="endpoint-row-actions">' +
             '<button type="button" class="copy-btn" data-ep-action="inspect" data-ep-name="' + escapeHtml(ep.name) + '">Logs &amp; Test</button>' +
-            (ep.url ? '<button type="button" class="copy-btn" data-copy="' + escapeHtml(ep.url) + '">Copy URL</button>' : '') +
+            (ep.url ? '<button type="button" class="copy-btn" data-copy="' + escapeHtml(ep.url) + '">Copy URL</button>' : "") +
             (isPaused
               ? '<button type="button" class="copy-btn" data-ep-action="resume" data-ep-name="' + escapeHtml(ep.name) + '">Resume</button>'
               : '<button type="button" class="copy-btn" data-ep-action="pause" data-ep-name="' + escapeHtml(ep.name) + '">Pause</button>') +
             '<button type="button" class="copy-btn btn-danger-subtle" data-ep-action="delete" data-ep-name="' + escapeHtml(ep.name) + '">Delete</button>' +
-          '</div>' +
-        '</div>'
+          "</div>" +
+        "</div>"
       );
     }).join("");
   }
 
   // --------------------------------------------------------------------------
-  // Live Provisioning Console Drawer
+  // Pitch-Black Live Provisioning Console Drawer
   // --------------------------------------------------------------------------
   function stopPolling() {
     if (state.pollTimer) {
@@ -303,7 +354,7 @@
     }
     if (metaEl) {
       metaEl.textContent =
-        (ep.model || "") + "  |  1x " + (ep.instanceType || "gpu") + (ep.region ? " (" + ep.region + ")" : "");
+        (ep.model || "") + " | 1x " + (ep.instanceType || "gpu") + (ep.region ? " (" + ep.region + ")" : "");
     }
 
     updateProvisionSteps(ep.state);
@@ -314,7 +365,7 @@
         urlCode.textContent = ep.url;
         if (copyUrlBtn) copyUrlBtn.setAttribute("data-copy", ep.url);
         var curlCmd =
-          'curl -sS ' + ep.url + '/v1/chat/completions \\\n' +
+          "curl -sS " + ep.url + "/v1/chat/completions \\\n" +
           '  -H "Authorization: Bearer $HF_TOKEN" \\\n' +
           '  -H "Content-Type: application/json" \\\n' +
           '  -d \'{"model":"default","messages":[{"role":"user","content":"Hello from OROCHI."}]}\'';
@@ -327,13 +378,13 @@
     if (logOut) {
       var html = state.consoleEvents.map(function (ev) {
         var cls = ev.tone === "ok" ? "log-line-ok" : ev.tone === "err" ? "log-line-err" : "";
-        return '<div><span class="log-line-time">[' + escapeHtml(ev.time) + ']</span><span class="' + cls + '">' + escapeHtml(ev.msg) + '</span></div>';
+        return '<div><span class="log-line-time">[' + escapeHtml(ev.time) + ']</span><span class="' + cls + '">' + escapeHtml(ev.msg) + "</span></div>";
       }).join("");
 
       if (containerLogs && containerLogs.length) {
-        html += '<div style="margin-top:10px;padding-top:10px;border-top:1px solid #2A2723;color:#8C867C;">--- Hugging Face Container Logs ---</div>';
+        html += '<div style="margin-top:10px;padding-top:10px;border-top:1px solid #262626;color:#71717A;">--- Hugging Face Container Logs ---</div>';
         html += containerLogs.map(function (line) {
-          return '<div>' + escapeHtml(line) + '</div>';
+          return "<div>" + escapeHtml(line) + "</div>";
         }).join("");
       }
       logOut.innerHTML = html;
@@ -400,8 +451,66 @@
   }
 
   // --------------------------------------------------------------------------
-  // Self-Serve Client-Side UK VAT Invoice Generator (Zero Login)
+  // Billing Selection + Native Stripe Elements Mount + UK VAT Invoice
   // --------------------------------------------------------------------------
+  function selectBillingPlan(planKey) {
+    var key = PLAN_META[planKey] ? planKey : "starter";
+    state.selectedPlan = key;
+    var cards = document.querySelectorAll("[data-billing-plan]");
+    for (var i = 0; i < cards.length; i++) {
+      cards[i].classList.toggle("is-selected", cards[i].getAttribute("data-billing-plan") === key);
+    }
+    var planSelect = byId("bill-plan");
+    if (planSelect && (key === "starter" || key === "team")) {
+      planSelect.value = key;
+    }
+    updateStripeMount();
+    updateVatPreview();
+  }
+
+  function updateStripeMount() {
+    var mount = byId("orochi-stripe-mount");
+    if (!mount) return;
+    var meta = PLAN_META[state.selectedPlan] || PLAN_META.starter;
+    var priceLine = meta.netGbp === 0 ? "£0 / forever" : "£" + meta.netGbp + "/mo + VAT";
+    var hasLiveKey = Boolean(window.OROCHI_STRIPE_PK && window.Stripe);
+
+    if (meta.netGbp === 0) {
+      mount.innerHTML =
+        '<div class="stripe-mount-header">' +
+          '<strong>Free Tier Active Immediately</strong>' +
+          '<span class="badge badge-ready">No Card Required</span>' +
+        "</div>" +
+        '<p class="card-desc">Use license key <code class="inline-code">trial</code> in the Deploy tab to run privately in your Hugging Face account.</p>' +
+        '<div><button type="button" class="btn btn-primary btn-sm" data-console-tab="deploy">Go to Deploy</button></div>';
+      return;
+    }
+
+    if (hasLiveKey) {
+      mount.innerHTML =
+        '<div class="stripe-mount-header">' +
+          '<strong>Embedded Checkout: ' + escapeHtml(meta.name) + " (" + escapeHtml(priceLine) + ")</strong>" +
+          '<span class="badge badge-ready">Stripe Live</span>' +
+        "</div>" +
+        '<div id="stripe-payment-element"></div>';
+      return;
+    }
+
+    mount.innerHTML =
+      '<div class="stripe-mount-header">' +
+        '<strong>' + escapeHtml(meta.name) + " Plan · " + escapeHtml(priceLine) + "</strong>" +
+        '<div class="stripe-method-pills">' +
+          '<span class="tag">Card</span>' +
+          '<span class="tag">Apple Pay</span>' +
+          '<span class="tag">UK BACS / PO</span>' +
+        "</div>" +
+      "</div>" +
+      '<p class="card-desc">' +
+        'Native embedded card and Apple Pay checkout activates automatically in this slot once Stripe keys are connected. ' +
+        'Generate an immediate HMRC-compliant UK VAT Tax Invoice below to start today via BACS or corporate PO.' +
+      "</p>";
+  }
+
   function loadLocalInvoices() {
     try {
       var raw = localStorage.getItem(INVOICE_STORAGE_KEY);
@@ -421,9 +530,9 @@
   function updateVatPreview() {
     var planEl = byId("bill-plan");
     var countryEl = byId("bill-country");
-    var planId = (planEl && planEl.value) || "founding_starter";
+    var planId = (planEl && planEl.value) || "starter";
     var country = (countryEl && countryEl.value) || "GB";
-    var net = planId === "founding_team" ? 99 : 29;
+    var net = planId === "team" ? 99 : 29;
     var isUk = country === "GB";
     var vat = isUk ? net * 0.2 : 0;
     var total = net + vat;
@@ -450,22 +559,22 @@
     if (countTag) countTag.textContent = list.length + (list.length === 1 ? " invoice" : " invoices");
     var rows = list.map(function (inv, idx) {
       return (
-        '<tr>' +
-          '<td class="mono" style="color:var(--ink);font-weight:500;">' + escapeHtml(inv.invoiceNo) + '</td>' +
-          '<td>' + escapeHtml(fmtDate(inv.issuedAt)) + '</td>' +
-          '<td>' + escapeHtml(inv.planName) + '</td>' +
-          '<td class="num">' + escapeHtml(fmtGbp(inv.netGbp)) + '</td>' +
-          '<td class="num">' + escapeHtml(fmtGbp(inv.vatGbp)) + '</td>' +
-          '<td class="num val-savings">' + escapeHtml(fmtGbp(inv.totalGbp)) + '</td>' +
+        "<tr>" +
+          '<td class="mono" style="color:var(--ink);font-weight:500;">' + escapeHtml(inv.invoiceNo) + "</td>" +
+          "<td>" + escapeHtml(fmtDate(inv.issuedAt)) + "</td>" +
+          "<td>" + escapeHtml(inv.planName) + "</td>" +
+          '<td class="num">' + escapeHtml(fmtGbp(inv.netGbp)) + "</td>" +
+          '<td class="num">' + escapeHtml(fmtGbp(inv.vatGbp)) + "</td>" +
+          '<td class="num" style="color:var(--ink);font-weight:600;">' + escapeHtml(fmtGbp(inv.totalGbp)) + "</td>" +
           '<td class="num"><button type="button" class="copy-btn" data-view-invoice="' + idx + '">Print / PDF</button></td>' +
-        '</tr>'
+        "</tr>"
       );
     }).join("");
     wrap.innerHTML =
       '<table class="data-table">' +
-        '<thead><tr>' +
+        "<thead><tr>" +
           '<th>Invoice No.</th><th>Issued</th><th>Plan</th><th class="num">Net</th><th class="num">VAT</th><th class="num">Total</th><th class="num">Document</th>' +
-        '</tr></thead><tbody>' + rows + '</tbody></table>';
+        "</tr></thead><tbody>" + rows + "</tbody></table>";
   }
 
   function openInvoiceModal(inv) {
@@ -475,7 +584,7 @@
     if (!modal || !container || !inv) return;
 
     var isUk = inv.country === "GB";
-    var vatBadge = isUk ? "UK VAT Registered (20% VAT shown separately)" : "0% Non-UK B2B Reverse Charge";
+    var vatBadge = isUk ? "UK VAT Registered (20% VAT)" : "0% Non-UK B2B Reverse Charge";
 
     if (emailBtn) {
       var body =
@@ -484,76 +593,74 @@
         "Billing Email: " + inv.billingEmail + "\n" +
         "Plan: " + inv.planName + " (" + fmtGbp(inv.totalGbp) + " total)\n" +
         (inv.poReference ? "PO Ref: " + inv.poReference + "\n" : "") +
-        "\nPlease issue our Founding license key for this invoice.";
+        "\nPlease issue our OROCHI license key for this invoice.";
       emailBtn.href =
         "mailto:" + SALES_EMAIL +
-        "?subject=" + encodeURIComponent("OROCHI Invoice " + inv.invoiceNo + " - " + inv.companyName) +
+        "?subject=" + encodeURIComponent("OROCHI Tax Invoice " + inv.invoiceNo + " - " + inv.companyName) +
         "&body=" + encodeURIComponent(body);
     }
 
     container.innerHTML =
-      '<div class="invoice-sheet" style="border:none;border-radius:0;box-shadow:none;">' +
+      '<div class="invoice-sheet">' +
         '<div class="invoice-topbar">' +
-          '<span><strong>TAX INVOICE</strong> / Official Corporate Document</span>' +
-          '<span class="tag tag-savings">' + escapeHtml(vatBadge) + '</span>' +
-        '</div>' +
-        '<div class="invoice-body">' +
-          '<div class="invoice-header">' +
-            '<div>' +
-              '<div class="invoice-issuer">Dataverse Consulting Limited</div>' +
-              '<div class="invoice-address">' +
-                '26 Platters Close, Ipswich, IP3 0SG, United Kingdom<br />' +
-                'Company No. <code class="inline-code">15742967</code> / UK ICO Ref <code class="inline-code">C2123737</code><br />' +
-                'Registered in England &amp; Wales / UK VAT Registered<br />' +
-                'Billing Desk: <code class="inline-code">' + SALES_EMAIL + '</code>' +
-              '</div>' +
-            '</div>' +
-            '<div class="invoice-meta">' +
-              '<div class="invoice-meta-row"><span>Invoice No.</span><strong>' + escapeHtml(inv.invoiceNo) + '</strong></div>' +
-              '<div class="invoice-meta-row"><span>Issue Date</span><strong>' + escapeHtml(fmtDate(inv.issuedAt)) + '</strong></div>' +
-              '<div class="invoice-meta-row"><span>Payment Due</span><strong class="nowrap">' + escapeHtml(fmtDate(inv.dueAt)) + '</strong></div>' +
-              '<div class="invoice-meta-row"><span>Terms</span><strong>Net 14 Days</strong></div>' +
-              (inv.poReference ? '<div class="invoice-meta-row"><span>PO Reference</span><strong>' + escapeHtml(inv.poReference) + '</strong></div>' : '') +
-            '</div>' +
-          '</div>' +
-          '<div style="margin-bottom:22px;padding:16px 18px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-size:0.88rem;">' +
-            '<div>' +
-              '<div class="kv-label" style="margin-bottom:4px;">Bill To</div>' +
-              '<strong style="color:var(--ink);font-size:0.98rem;">' + escapeHtml(inv.companyName) + '</strong><br />' +
-              '<span style="color:var(--ink-secondary);">' + escapeHtml(inv.billingEmail) + '</span>' +
-              (inv.vatNumber ? '<br /><span style="color:var(--ink-muted);">VAT / Tax ID: ' + escapeHtml(inv.vatNumber) + '</span>' : '') +
-            '</div>' +
-            '<div style="text-align:right;">' +
-              '<div class="kv-label" style="margin-bottom:4px;">Tax Jurisdiction</div>' +
-              '<strong class="mono" style="color:var(--ink);">' + escapeHtml(inv.country) + '</strong><br />' +
-              '<span style="color:var(--ink-muted);font-size:0.8rem;">Currency: GBP (£)</span>' +
-            '</div>' +
-          '</div>' +
-          '<div class="table-scroll">' +
-            '<table class="data-table">' +
-              '<thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Net</th><th class="num">VAT</th><th class="num">Total</th></tr></thead>' +
-              '<tbody><tr class="is-highlight">' +
-                '<td>' + escapeHtml(inv.planName) + '<span class="invoice-item-sub">' + escapeHtml(inv.description) + '</span></td>' +
-                '<td class="num">1</td>' +
-                '<td class="num">' + escapeHtml(fmtGbp(inv.netGbp)) + '</td>' +
-                '<td class="num">' + escapeHtml(fmtGbp(inv.vatGbp)) + '</td>' +
-                '<td class="num val-savings">' + escapeHtml(fmtGbp(inv.totalGbp)) + '</td>' +
-              '</tr></tbody>' +
-            '</table>' +
-          '</div>' +
-          '<div class="invoice-footer-grid">' +
-            '<div class="invoice-notes">' +
-              '<div class="invoice-reverse"><strong>Tax Note:</strong> ' + escapeHtml(inv.vatNote) + '</div>' +
-              '<div>Payment accepted via UK BACS / Faster Payments, International SWIFT/IBAN, or corporate PO. Reference <strong>' + escapeHtml(inv.invoiceNo) + '</strong>.</div>' +
-            '</div>' +
-            '<div class="invoice-totals">' +
-              '<div class="invoice-total-row"><span>Net Subtotal</span><span>' + escapeHtml(fmtGbp(inv.netGbp)) + '</span></div>' +
-              '<div class="invoice-total-row"><span>' + (isUk ? 'UK VAT (20%)' : 'VAT (0%)') + '</span><span>' + escapeHtml(fmtGbp(inv.vatGbp)) + '</span></div>' +
-              '<div class="invoice-total-row is-total"><span>Total Due</span><span>' + escapeHtml(fmtGbp(inv.totalGbp)) + '</span></div>' +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-      '</div>';
+          "<span><strong>TAX INVOICE</strong> · Official Corporate Document</span>" +
+          '<span class="tag" style="background:#09090B;color:#FFFFFF;border-color:#09090B;">' + escapeHtml(vatBadge) + "</span>" +
+        "</div>" +
+        '<div class="invoice-header">' +
+          "<div>" +
+            '<div class="invoice-issuer">Dataverse Consulting Limited</div>' +
+            '<div class="invoice-address">' +
+              "26 Platters Close, Ipswich, IP3 0SG, United Kingdom<br />" +
+              "Company No. 15742967 · UK ICO Ref C2123737<br />" +
+              "Registered in England &amp; Wales · UK VAT Registered<br />" +
+              "Billing Desk: " + SALES_EMAIL +
+            "</div>" +
+          "</div>" +
+          '<div class="invoice-meta">' +
+            '<div class="invoice-meta-row"><span>Invoice No.</span><strong class="mono">' + escapeHtml(inv.invoiceNo) + "</strong></div>" +
+            '<div class="invoice-meta-row"><span>Issue Date</span><strong>' + escapeHtml(fmtDate(inv.issuedAt)) + "</strong></div>" +
+            '<div class="invoice-meta-row"><span>Payment Due</span><strong>' + escapeHtml(fmtDate(inv.dueAt)) + "</strong></div>" +
+            '<div class="invoice-meta-row"><span>Terms</span><strong>Net 14 Days</strong></div>' +
+            (inv.poReference ? '<div class="invoice-meta-row"><span>PO Reference</span><strong class="mono">' + escapeHtml(inv.poReference) + "</strong></div>" : "") +
+          "</div>" +
+        "</div>" +
+        '<div class="invoice-billto">' +
+          "<div>" +
+            '<div style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.06em;color:#71717A;margin-bottom:4px;">Bill To</div>' +
+            '<strong style="font-size:0.95rem;color:#09090B;">' + escapeHtml(inv.companyName) + "</strong><br />" +
+            '<span style="color:#52525B;">' + escapeHtml(inv.billingEmail) + "</span>" +
+            (inv.vatNumber ? '<br /><span style="color:#71717A;">VAT / Tax ID: ' + escapeHtml(inv.vatNumber) + "</span>" : "") +
+          "</div>" +
+          '<div style="text-align:right;">' +
+            '<div style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.06em;color:#71717A;margin-bottom:4px;">Tax Jurisdiction</div>' +
+            '<strong class="mono">' + escapeHtml(inv.country) + "</strong><br />" +
+            '<span style="color:#71717A;font-size:0.8rem;">Currency: GBP (£)</span>' +
+          "</div>" +
+        "</div>" +
+        '<div class="table-scroll">' +
+          '<table class="data-table">' +
+            '<thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Net</th><th class="num">VAT</th><th class="num">Total</th></tr></thead>' +
+            "<tbody><tr>" +
+              "<td><strong>" + escapeHtml(inv.planName) + '</strong><span class="invoice-item-sub">' + escapeHtml(inv.description) + "</span></td>" +
+              '<td class="num">1</td>' +
+              '<td class="num">' + escapeHtml(fmtGbp(inv.netGbp)) + "</td>" +
+              '<td class="num">' + escapeHtml(fmtGbp(inv.vatGbp)) + "</td>" +
+              '<td class="num"><strong>' + escapeHtml(fmtGbp(inv.totalGbp)) + "</strong></td>" +
+            "</tr></tbody>" +
+          "</table>" +
+        "</div>" +
+        '<div class="invoice-footer-grid">' +
+          '<div class="invoice-notes">' +
+            "<div><strong>Tax Note:</strong> " + escapeHtml(inv.vatNote) + "</div>" +
+            "<div>Payment accepted via UK BACS / Faster Payments, International SWIFT/IBAN, or corporate PO. Quote reference <strong>" + escapeHtml(inv.invoiceNo) + "</strong>.</div>" +
+          "</div>" +
+          '<div class="invoice-totals">' +
+            '<div class="invoice-total-row"><span>Net Subtotal</span><span class="mono">' + escapeHtml(fmtGbp(inv.netGbp)) + "</span></div>" +
+            '<div class="invoice-total-row"><span>' + (isUk ? "UK VAT (20%)" : "VAT (0%)") + '</span><span class="mono">' + escapeHtml(fmtGbp(inv.vatGbp)) + "</span></div>" +
+            '<div class="invoice-total-row is-total"><span>Total Due</span><span class="mono">' + escapeHtml(fmtGbp(inv.totalGbp)) + "</span></div>" +
+          "</div>" +
+        "</div>" +
+      "</div>";
 
     modal.hidden = false;
     document.body.classList.add("is-modal-open");
@@ -567,43 +674,69 @@
   }
 
   // --------------------------------------------------------------------------
-  // Bind Events
+  // Boot
   // --------------------------------------------------------------------------
   function boot() {
     loadLocalInvoices();
-    updateVatPreview();
     renderSavedInvoices();
+    selectBillingPlan("starter");
     syncTabFromHash();
     window.addEventListener("hashchange", syncTabFromHash);
 
     var presetGrid = byId("model-preset-grid");
     var repoInput = byId("launch-model-repo");
     var gpuSelect = byId("launch-gpu");
-    function selectPresetById(id) {
-      if (!presetGrid || !id) return;
-      var opt = presetGrid.querySelector('[data-preset-id="' + id + '"]');
-      if (!opt) return;
-      var all = presetGrid.querySelectorAll("[data-preset-id]");
-      for (var i = 0; i < all.length; i++) all[i].classList.remove("is-selected");
-      opt.classList.add("is-selected");
+    var presetNote = byId("preset-status-note");
+
+    function selectPresetById(rawId) {
+      var id = String(rawId || "deepseek-v41").toLowerCase();
+      if (id === "deepseek" || id === "deepseek763b") id = "deepseek-v41";
+      if (!FRONTIER_PRESETS[id]) id = "deepseek-v41";
       state.selectedPreset = id;
-      var recGpu = opt.getAttribute("data-rec-gpu");
-      if (repoInput) repoInput.value = "";
-      if (gpuSelect && recGpu) gpuSelect.value = recGpu;
+
+      if (presetGrid) {
+        var all = presetGrid.querySelectorAll("[data-preset-id]");
+        for (var i = 0; i < all.length; i++) {
+          all[i].classList.toggle("is-selected", all[i].getAttribute("data-preset-id") === id);
+        }
+      }
+
+      var meta = FRONTIER_PRESETS[id];
+      if (gpuSelect && meta.gpu) gpuSelect.value = meta.gpu;
+      if (repoInput) {
+        repoInput.value = "";
+        repoInput.placeholder = meta.needsCustomRepo
+          ? "Enter Hugging Face repository ID (org/model)"
+          : "Leave blank to use preset, or paste custom org/model";
+      }
+      if (presetNote) {
+        presetNote.textContent = meta.note;
+      }
     }
 
-    var queryModel = new URLSearchParams(window.location.search).get("model");
-    if (queryModel) {
-      selectPresetById(queryModel.toLowerCase());
-    } else {
-      selectPresetById("deepseek");
+    var params = new URLSearchParams(window.location.search);
+    var queryModel = params.get("model");
+    var queryPlan = params.get("plan");
+    selectPresetById(queryModel || "deepseek-v41");
+    if (queryPlan && PLAN_META[queryPlan.toLowerCase()]) {
+      selectBillingPlan(queryPlan.toLowerCase());
+      switchTab("billing");
     }
 
     if (presetGrid) {
       presetGrid.addEventListener("click", function (event) {
         var opt = event.target.closest("[data-preset-id]");
         if (!opt) return;
-        selectPresetById(opt.getAttribute("data-preset-id") || "deepseek");
+        selectPresetById(opt.getAttribute("data-preset-id"));
+      });
+    }
+
+    var billingGrid = byId("billing-plan-grid");
+    if (billingGrid) {
+      billingGrid.addEventListener("click", function (event) {
+        var card = event.target.closest("[data-billing-plan]");
+        if (!card) return;
+        selectBillingPlan(card.getAttribute("data-billing-plan"));
       });
     }
 
@@ -654,9 +787,7 @@
       });
     }
 
-    if (byId("hf-refresh-btn")) {
-      byId("hf-refresh-btn").addEventListener("click", refreshEndpoints);
-    }
+    if (byId("hf-refresh-btn")) byId("hf-refresh-btn").addEventListener("click", refreshEndpoints);
 
     if (byId("hf-disconnect-btn")) {
       byId("hf-disconnect-btn").addEventListener("click", function () {
@@ -685,7 +816,14 @@
           return;
         }
 
+        var presetMeta = FRONTIER_PRESETS[state.selectedPreset] || FRONTIER_PRESETS["deepseek-v41"];
         var model = (byId("launch-model-repo").value || "").trim();
+        if (presetMeta.needsCustomRepo && !model) {
+          showAlert(fb, "Enter the Hugging Face repository ID (org/model) for " + presetMeta.label + " to deploy.", true);
+          if (repoInput) repoInput.focus();
+          return;
+        }
+
         var instanceType = byId("launch-gpu").value;
         var region = byId("launch-region").value;
         var licenseKey = (byId("launch-license-key").value || "trial").trim() || "trial";
@@ -699,7 +837,7 @@
         hfCall({
           action: "deploy",
           namespace: state.hfNamespace,
-          preset: state.selectedPreset || "qwen32b",
+          preset: state.selectedPreset,
           model: model,
           instanceType: instanceType,
           region: region,
@@ -717,7 +855,7 @@
           .finally(function () {
             if (btn) {
               btn.disabled = false;
-              btn.textContent = "Launch Endpoint in 1 Click";
+              btn.textContent = "Launch in 1 Click";
             }
           });
       });
@@ -761,13 +899,13 @@
                 escapeHtml(data.reply || "(Empty reply)") +
                 '<div class="endpoint-test-meta">Verified live response in ' +
                 escapeHtml(String(data.latencyMs || 0)) +
-                ' ms</div>';
+                " ms</div>";
             }
           })
           .catch(function (err) {
             if (resBox) {
               resBox.hidden = false;
-              resBox.innerHTML = '<span class="log-line-err">' + escapeHtml(err.message) + '</span>';
+              resBox.innerHTML = '<span class="log-line-err">' + escapeHtml(err.message) + "</span>";
             }
           })
           .finally(function () {
@@ -821,8 +959,11 @@
       });
     }
 
-    // Invoice form
-    if (byId("bill-plan")) byId("bill-plan").addEventListener("change", updateVatPreview);
+    if (byId("bill-plan")) {
+      byId("bill-plan").addEventListener("change", function () {
+        selectBillingPlan(byId("bill-plan").value);
+      });
+    }
     if (byId("bill-country")) byId("bill-country").addEventListener("change", updateVatPreview);
 
     var invForm = byId("invoice-gen-form");
@@ -833,7 +974,7 @@
         var billingEmail = (byId("bill-email").value || "").trim();
         if (!companyName || !billingEmail) return;
 
-        var planId = byId("bill-plan").value === "founding_team" ? "founding_team" : "founding_starter";
+        var planId = byId("bill-plan").value === "team" ? "team" : "starter";
         var meta = PLAN_META[planId];
         var country = byId("bill-country").value || "GB";
         var vatNumber = (byId("bill-vat").value || "").trim();

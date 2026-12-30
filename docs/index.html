@@ -3,178 +3,166 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>OROCHI | Run open AI for £29/mo</title>
-  <meta name="description" content="Try DeepSeek-V4.1 (763B) live, or run top open models privately in your Hugging Face account with zero per-token fees from £29/mo." />
-  <meta property="og:title" content="OROCHI | Run open AI for £29/mo" />
-  <meta property="og:description" content="Try DeepSeek-V4.1 (763B) live, or run any supported open model privately in your Hugging Face account with zero per-token fees." />
+  <title>OROCHI | Frontier models. Flat pricing.</title>
+  <meta name="description" content="Run 500B+ open models privately inside your own Hugging Face account. £0 per million tokens." />
+  <meta property="og:title" content="OROCHI | Frontier models. Flat pricing." />
+  <meta property="og:description" content="Run 500B+ open models privately inside your own Hugging Face account. £0 per million tokens." />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="color-scheme" content="light dark" />
-  <script>(function(){try{var t=localStorage.getItem("orochi_theme_v2");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(_){document.documentElement.setAttribute("data-theme","light");}})();</script>
-  <link rel="icon" type="image/png" href="./favicon.png" />
+  <script>(function(){try{var t=localStorage.getItem("orochi_theme_v3");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(_){document.documentElement.setAttribute("data-theme","light");}})();</script>
+  <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="site-header">
     <div class="wrap header-inner">
-      <a class="brand" href="./index.html" aria-label="OROCHI Home">
-        <img class="brand-mark" src="./assets/orochi-icon.png" alt="OROCHI" width="28" height="28" />
+      <a class="brand" href="/" aria-label="OROCHI Home">
+        <img class="brand-mark" src="/assets/orochi-icon.png" alt="OROCHI" width="24" height="24" />
         <span>OROCHI</span>
       </a>
 
       <nav class="nav" aria-label="Primary">
         <a href="#models">Models</a>
-        <a href="./console.html">Console</a>
-        <a href="./pricing.html">Pricing</a>
+        <a href="/console">Console</a>
+        <a href="/pricing">Pricing</a>
       </nav>
 
       <div class="header-actions">
-        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode" title="Switch light or dark theme">
-          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode" title="Toggle theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main>
-    <!-- CENTER HERO + LIVE CHAT (CLAUDE.AI / DEEPSEEK.COM CRAFT) -->
-    <section class="minimal-hero" aria-labelledby="hero-title">
+    <section class="hero" aria-labelledby="hero-title">
       <div class="wrap wrap-narrow">
-        <div class="minimal-hero-head">
-          <h1 id="hero-title" class="minimal-title">Run open AI for £29/mo.</h1>
-          <p class="minimal-sub">
-            Try DeepSeek-V4.1 (763B) live below, or run any supported model privately in your Hugging Face account with zero per-token fees.
-          </p>
-        </div>
-
-        <div class="live-chat-shell" data-live-chat aria-label="Live DeepSeek-V4.1 763B chat">
-          <div class="chat-card">
-            <div class="chat-header">
-              <div class="chat-model-title">
-                <span data-chat-model>DeepSeek-V4.1 (763B)</span>
-              </div>
-              <div class="chat-status-bar">
-                <span class="chat-status-pill" data-chat-status>Live demo</span>
-              </div>
-            </div>
-
-            <div class="chat-messages minimal-chat-messages" data-chat-messages>
-              <div class="chat-welcome" data-chat-welcome>
-                <div class="chat-chips">
-                  <button type="button" class="chat-chip" data-chat-prompt="Write a lock-free ring buffer in C++20.">Write a C++20 ring buffer</button>
-                  <button type="button" class="chat-chip" data-chat-prompt="Find the race condition in a SQL balance transfer and fix it.">Audit a SQL transaction</button>
-                  <button type="button" class="chat-chip" data-chat-prompt="Draft a concise Python FastAPI middleware for bearer auth.">Draft a FastAPI auth middleware</button>
-                </div>
-              </div>
-            </div>
-
-            <form class="chat-composer" data-chat-form>
-              <input
-                type="text"
-                class="chat-input"
-                data-chat-input
-                placeholder="Ask DeepSeek-V4.1 (763B) anything..."
-                aria-label="Prompt for live DeepSeek-V4.1 763B model"
-                autocomplete="off"
-              />
-              <button type="submit" class="chat-send-btn" data-chat-send>Send</button>
-            </form>
-          </div>
+        <h1 id="hero-title" class="hero-title">Frontier models. Flat pricing.</h1>
+        <p class="hero-sub">
+          Run 500B+ open models privately inside your own Hugging Face account. £0 per million tokens.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="/console">Open Console</a>
+          <a class="btn btn-secondary" href="/pricing">View Pricing</a>
         </div>
       </div>
     </section>
 
-    <!-- SUPPORTED MODELS (5 CLEAN ROWS) -->
-    <section id="models" class="minimal-section" aria-labelledby="models-title">
+    <section id="models" class="section" aria-labelledby="models-title">
       <div class="wrap wrap-narrow">
-        <div class="minimal-section-head">
-          <h2 id="models-title">Supported Models</h2>
-          <a class="text-link" href="./console.html" style="font-size: 0.86rem;">Open Console -&gt;</a>
+        <div class="section-head">
+          <h2 id="models-title" class="section-title">Frontier Models</h2>
+          <a class="text-link" href="/console">Open Console &rarr;</a>
         </div>
 
-        <div class="model-ledger">
-          <div class="model-ledger-row">
-            <span class="model-ledger-name">DeepSeek-V4.1 (763B)</span>
-            <div class="model-ledger-actions">
-              <a class="text-link model-card-link" href="https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF" target="_blank" rel="noopener noreferrer">Model Card</a>
-              <a class="btn btn-primary btn-xs" href="./console.html?model=deepseek">Run</a>
+        <div class="model-ledger" role="list">
+          <div class="model-row" role="listitem">
+            <span class="model-name">DeepSeek-V4.1</span>
+            <span class="model-size">763B</span>
+            <div class="model-status"><span class="badge badge-ready">Ready</span></div>
+            <div class="model-actions">
+              <a class="model-card-link" href="https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF" target="_blank" rel="noopener noreferrer">Model Card</a>
+              <a class="btn btn-primary btn-xs" href="/console?model=deepseek-v41">Launch</a>
             </div>
           </div>
-          <div class="model-ledger-row">
-            <span class="model-ledger-name">Devstral-2 (123B)</span>
-            <div class="model-ledger-actions">
-              <a class="text-link model-card-link" href="https://huggingface.co/mistralai/Devstral-2-123B-Instruct-2512" target="_blank" rel="noopener noreferrer">Model Card</a>
-              <a class="btn btn-primary btn-xs" href="./console.html?model=devstral">Run</a>
+
+          <div class="model-row" role="listitem">
+            <span class="model-name">DeepSeek-V3.2 / R1</span>
+            <span class="model-size">671B</span>
+            <div class="model-status"><span class="badge badge-ready">Ready</span></div>
+            <div class="model-actions">
+              <a class="model-card-link" href="https://huggingface.co/deepseek-ai/DeepSeek-R1-0528" target="_blank" rel="noopener noreferrer">Model Card</a>
+              <a class="btn btn-primary btn-xs" href="/console?model=deepseek-r1">Launch</a>
             </div>
           </div>
-          <div class="model-ledger-row">
-            <span class="model-ledger-name">Llama 3.3 (70B)</span>
-            <div class="model-ledger-actions">
-              <a class="text-link model-card-link" href="https://huggingface.co/meta-llama/Llama-3.3-70B-Instruct" target="_blank" rel="noopener noreferrer">Model Card</a>
-              <a class="btn btn-primary btn-xs" href="./console.html?model=llama70b">Run</a>
+
+          <div class="model-row" role="listitem">
+            <span class="model-name">GLM-5</span>
+            <span class="model-size">744B</span>
+            <div class="model-status"><span class="badge badge-ea">Early Access</span></div>
+            <div class="model-actions">
+              <a class="model-card-link" href="https://huggingface.co/zai-org/GLM-5" target="_blank" rel="noopener noreferrer">Model Card</a>
+              <a class="btn btn-secondary btn-xs" href="/console?model=glm5">Configure</a>
             </div>
           </div>
-          <div class="model-ledger-row">
-            <span class="model-ledger-name">Qwen 2.5 (32B)</span>
-            <div class="model-ledger-actions">
-              <a class="text-link model-card-link" href="https://huggingface.co/Qwen/Qwen2.5-32B-Instruct" target="_blank" rel="noopener noreferrer">Model Card</a>
-              <a class="btn btn-primary btn-xs" href="./console.html?model=qwen32b">Run</a>
+
+          <div class="model-row" role="listitem">
+            <span class="model-name">NVIDIA Nemotron 3 Ultra</span>
+            <span class="model-size">561B</span>
+            <div class="model-status"><span class="badge badge-ea">Early Access</span></div>
+            <div class="model-actions">
+              <a class="model-card-link" href="https://huggingface.co/nvidia" target="_blank" rel="noopener noreferrer">Model Card</a>
+              <a class="btn btn-secondary btn-xs" href="/console?model=nemotron561">Configure</a>
             </div>
           </div>
-          <div class="model-ledger-row">
-            <span class="model-ledger-name">Qwen 2.5 (7B)</span>
-            <div class="model-ledger-actions">
-              <a class="text-link model-card-link" href="https://huggingface.co/Qwen/Qwen2.5-7B-Instruct" target="_blank" rel="noopener noreferrer">Model Card</a>
-              <a class="btn btn-primary btn-xs" href="./console.html?model=qwen7b">Run</a>
+
+          <div class="model-row" role="listitem">
+            <span class="model-name">Kimi K3</span>
+            <span class="model-size">1T+</span>
+            <div class="model-status"><span class="badge badge-ea">Early Access</span></div>
+            <div class="model-actions">
+              <a class="model-card-link" href="https://huggingface.co/moonshotai" target="_blank" rel="noopener noreferrer">Model Card</a>
+              <a class="btn btn-secondary btn-xs" href="/console?model=kimik3">Configure</a>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- COMPACT 3-NUMBER PRICING ROW -->
-    <section class="minimal-section" aria-label="Pricing">
+    <section class="section" aria-label="Pricing">
       <div class="wrap wrap-narrow">
-        <div class="mini-pricing-grid">
-          <article class="mini-plan">
-            <div class="mini-plan-name">Free</div>
-            <div class="mini-plan-price">£0</div>
-            <p class="mini-plan-note">Try free on your HF account</p>
-            <a class="btn btn-secondary btn-sm btn-full" href="./console.html">Run</a>
+        <div class="pricing-strip">
+          <article class="plan-tile">
+            <div class="plan-tile-top">
+              <h3 class="plan-tile-name">Free</h3>
+            </div>
+            <div class="plan-tile-price">£0</div>
+            <p class="plan-tile-note">Private trial inside your HF account.</p>
+            <a class="btn btn-secondary btn-sm btn-full" href="/console">Open Console</a>
           </article>
 
-          <article class="mini-plan is-featured">
-            <div class="mini-plan-name">Starter</div>
-            <div class="mini-plan-price">£29<span>/mo + VAT</span></div>
-            <p class="mini-plan-note">Unlimited tokens, 1 endpoint</p>
-            <a class="btn btn-primary btn-sm btn-full" href="./console.html">Launch</a>
+          <article class="plan-tile is-featured">
+            <div class="plan-tile-top">
+              <h3 class="plan-tile-name">Starter</h3>
+              <span class="tag">1 endpoint</span>
+            </div>
+            <div class="plan-tile-price">£29<span>/mo + VAT</span></div>
+            <p class="plan-tile-note">£0 per million tokens. Private deployment.</p>
+            <a class="btn btn-primary btn-sm btn-full" href="/console?plan=starter#billing">Launch</a>
           </article>
 
-          <article class="mini-plan">
-            <div class="mini-plan-name">Team</div>
-            <div class="mini-plan-price">£99<span>/mo + VAT</span></div>
-            <p class="mini-plan-note">Unlimited tokens, 5 endpoints</p>
-            <a class="btn btn-secondary btn-sm btn-full" href="./console.html">Launch</a>
+          <article class="plan-tile">
+            <div class="plan-tile-top">
+              <h3 class="plan-tile-name">Team</h3>
+              <span class="tag">5 endpoints</span>
+            </div>
+            <div class="plan-tile-price">£99<span>/mo + VAT</span></div>
+            <p class="plan-tile-note">£0 per million tokens. Corporate PO &amp; VAT invoice.</p>
+            <a class="btn btn-secondary btn-sm btn-full" href="/console?plan=team#billing">Launch</a>
           </article>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="minimal-footer">
-    <div class="wrap wrap-narrow minimal-footer-inner">
-      <div class="minimal-footer-brand">
-        <img class="brand-mark-sm" src="./assets/orochi-icon.png" alt="OROCHI" width="20" height="20" />
+  <footer class="site-footer">
+    <div class="wrap wrap-narrow footer-inner">
+      <div class="footer-brand">
+        <img class="brand-mark-sm" src="/assets/orochi-icon.png" alt="OROCHI" width="18" height="18" />
         <span>Dataverse Consulting Limited · UK Co. 15742967 · ICO C2123737</span>
       </div>
-      <a class="text-link" href="./legal.html">Legal</a>
+      <div class="footer-links">
+        <a href="/legal">Legal</a>
+      </div>
     </div>
   </footer>
 
-  <script defer src="./site.js"></script>
-  <script defer src="./orochi-telemetry.js" onerror="this.remove()"></script>
+  <script defer src="/site.js"></script>
+  <script defer src="/orochi-telemetry.js" onerror="this.remove()"></script>
 </body>
 </html>
