@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pricing | OROCHI</title>
-  <meta name="description" content="Flat monthly pricing: Free £0, Starter £29/mo + VAT, Team £99/mo + VAT. Run 671B to 1T frontier models privately at £0 per million tokens." />
+  <title>£0 Forever — Currency: 1 GitHub Star | OROCHI</title>
+  <meta name="description" content="OROCHI is £0 forever. No credit cards, no subscriptions, no token fees. Star 1picassoai/orochi on GitHub to unlock the full 32-user production key free." />
   <meta name="color-scheme" content="dark light" />
   <script src="/theme-init.js"></script>
   <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
@@ -24,15 +24,18 @@
       <nav class="nav" aria-label="Primary">
         <a href="/#models">Models</a>
         <a href="/deploy">Deploy</a>
-        <a href="/pricing" class="is-active">Pricing</a>
+        <a href="/console">Unlock Free</a>
       </nav>
 
       <div class="header-actions">
+        <a class="star-pill" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener noreferrer" aria-label="Star OROCHI on GitHub">
+          <span class="star-pill-icon" aria-hidden="true">★</span>
+          <span data-live-stars>46</span>
+        </a>
         <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light mode" title="Toggle theme">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <a class="btn btn-primary btn-pill" href="/deploy">Get Started</a>
       </div>
     </div>
   </header>
@@ -42,69 +45,70 @@
       <section class="page-head">
         <div class="section-kicker">
           <span class="crimson-dot" aria-hidden="true"></span>
-          <span>Flat Monthly Licensing</span>
+          <span>100% Free · Zero Credit Cards</span>
         </div>
-        <h1 class="page-title">Flat Pricing. Zero Token Fees.</h1>
+        <h1 class="page-title">£0 Forever. Currency: 1 GitHub Star.</h1>
         <p class="page-sub">
-          Run Kimi-K2 (1T), DeepSeek-V4.1 (763B), GLM-5 (744B), and DeepSeek-R1 (671B) privately inside your own Hugging Face account. £0 per million tokens.
+          We removed all paid subscriptions. Run Kimi-K2 (1T), DeepSeek-V4.1 (763B), GLM-5 (744B), DeepSeek-R1 (671B), and Qwen3.8 Flash Next privately inside your own Hugging Face account free.
         </p>
       </section>
 
-      <section class="section section-tight" aria-label="Plans">
-        <div class="pricing-grid">
+      <section class="section section-tight section-pt-0" aria-label="Community Licensing">
+        <div class="unlock-grid">
           <article class="plan-card">
             <div class="plan-top">
-              <h2 class="plan-name">Free</h2>
-              <span class="tag">No Expiry</span>
+              <h2 class="plan-name">Try Immediately</h2>
+              <span class="tag">Zero Signup</span>
             </div>
-            <div class="plan-price">£0</div>
-            <p class="plan-note">Try free inside your own Hugging Face account.</p>
+            <div class="plan-price">0 ★</div>
+            <p class="plan-note">Try immediately inside your own Hugging Face account.</p>
             <ul class="plan-list">
-              <li>Private HF deployment</li>
-              <li>Unlimited tokens</li>
+              <li>2 concurrent users</li>
+              <li>Private HF deployment · Unlimited tokens</li>
               <li>License key <code class="inline-code">trial</code></li>
             </ul>
-            <a class="btn btn-secondary btn-sm btn-full" href="/deploy">Start Free</a>
+            <a class="btn btn-secondary btn-sm btn-full" href="/deploy">Launch Free Trial</a>
           </article>
 
           <article class="plan-card is-featured">
             <div class="plan-top">
-              <h2 class="plan-name">Starter</h2>
-              <span class="tag tag-crimson">1 Production Endpoint</span>
+              <h2 class="plan-name">Full Production Unlock</h2>
+              <span class="tag tag-crimson">1 ★ on GitHub</span>
             </div>
-            <div class="plan-price">£29<span>/mo + VAT</span></div>
-            <p class="plan-note">Dedicated production capacity with zero token metering.</p>
+            <div class="plan-price">1 ★<span>forever · £0</span></div>
+            <p class="plan-note">Star 1picassoai/orochi on GitHub to unlock the full 32-user production container.</p>
             <ul class="plan-list">
-              <li>£0 per million tokens</li>
-              <li>1 production endpoint</li>
-              <li>Instant UK VAT invoice</li>
+              <li>Full <strong>32 concurrent users</strong></li>
+              <li>Unlimited tokens · Zero credit cards</li>
+              <li>Hugging Face custom container + Claude Code API ready</li>
             </ul>
-            <a class="btn btn-primary btn-sm btn-full" href="/console?plan=starter#billing">Choose Starter</a>
-          </article>
-
-          <article class="plan-card">
-            <div class="plan-top">
-              <h2 class="plan-name">Team</h2>
-              <span class="tag">5 Endpoints</span>
-            </div>
-            <div class="plan-price">£99<span>/mo + VAT</span></div>
-            <p class="plan-note">Scale across teams with corporate PO &amp; VAT invoicing.</p>
-            <ul class="plan-list">
-              <li>£0 per million tokens</li>
-              <li>Up to 5 production endpoints</li>
-              <li>UK VAT invoice &amp; priority support</li>
-            </ul>
-            <a class="btn btn-secondary btn-sm btn-full" href="/console?plan=team#billing">Choose Team</a>
+            <a class="btn btn-primary btn-sm btn-full" href="/console">Star &amp; Unlock Free Key &rarr;</a>
           </article>
         </div>
-      </section>
 
-      <section class="section section-tight">
-        <div class="action-band">
-          <div class="action-band-copy">
-            <span>Automatic UK VAT PDF invoices issued by Dataverse Consulting Limited (UK Co. 15742967, ICO C2123737) on every payment.</span>
+        <div class="glass-card milestone-card" aria-label="Community Star Milestones">
+          <div class="milestone-head">
+            <div>
+              <h2 class="card-title">Community Star Milestones</h2>
+              <p class="card-desc">Every star helps unlock free public hosted frontier endpoints.</p>
+            </div>
+            <span class="milestone-live" data-next-milestone>Loading live stars...</span>
           </div>
-          <a class="btn btn-secondary btn-sm" href="/console#billing">Billing &amp; Invoices</a>
+          <progress class="milestone-progress" data-star-progress max="1000" value="46" aria-label="GitHub Star Milestone Progress"></progress>
+          <div class="milestone-steps">
+            <div class="milestone-step" data-milestone-stars="100">
+              <span class="milestone-step-count">100 ★</span>
+              <span class="milestone-step-label">Live Hosted 70B Endpoint</span>
+            </div>
+            <div class="milestone-step" data-milestone-stars="500">
+              <span class="milestone-step-count">500 ★</span>
+              <span class="milestone-step-label">Live Hosted 671B DeepSeek-R1</span>
+            </div>
+            <div class="milestone-step" data-milestone-stars="1000">
+              <span class="milestone-step-count">1,000 ★</span>
+              <span class="milestone-step-label">Live Hosted 1T Kimi-K2</span>
+            </div>
+          </div>
         </div>
       </section>
     </div>
@@ -117,6 +121,7 @@
         <span>Dataverse Consulting Limited · UK Co. 15742967 · UK ICO Ref C2123737</span>
       </div>
       <div class="footer-links">
+        <a href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="/legal">Legal</a>
         <a href="mailto:vinn.joseph@Juvina.onmicrosoft.com">Contact</a>
       </div>

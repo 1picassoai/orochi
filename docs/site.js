@@ -108,6 +108,14 @@
       cardUrl: "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528",
       gpu: "1x NVIDIA L40S / H100",
       deployHref: "/deploy?model=deepseek-r1"
+    },
+    "qwen38-flash": {
+      name: "Qwen3.8 Flash Next",
+      scale: "180B · 1M Context",
+      repo: "Qwen/Qwen3.8-Flash-Next",
+      cardUrl: "https://huggingface.co/Qwen/Qwen3.8-Flash-Next",
+      gpu: "1x NVIDIA L4 (24 GB) / RTX 5080",
+      deployHref: "/deploy?model=qwen38-flash"
     }
   };
 
@@ -153,4 +161,72 @@
     event.preventDefault();
     selectFrontierCard(card.getAttribute("data-frontier-card"));
   });
+
+  // Live GitHub Star Count & Community Milestones Hydration
+  function applyStarStats(stars, nextMilestone) {
+    var count = typeof stars === "number" && isFinite(stars) && stars >= 0 ? Math.floor(stars) : null;
+    if (count === null) return;
+
+    var formatted = count.toLocaleString("en-GB");
+    var badges = document.querySelectorAll("[data-live-stars]");
+    for (var i = 0; i < badges.length; i++) {
+      badges[i].textContent = formatted;
+    }
+
+    var progressBars = document.querySelectorAll("[data-star-progress]");
+    for (var p = 0; p < progressBars.length; p++) {
+      var maxVal = Number(progressBars[p].getAttribute("max")) || 1000;
+      progressBars[p].value = Math.min(maxVal, Math.max(0, count));
+    }
+
+    var nextTarget = nextMilestone && nextMilestone.stars ? nextMilestone.stars : 100;
+    var nextLabel = nextMilestone && nextMilestone.label ? nextMilestone.label : "Live Hosted 70B Endpoint";
+    var remaining = Math.max(0, nextTarget - count);
+    var nextNodes = document.querySelectorAll("[data-next-milestone]");
+    for (var n = 0; n < nextNodes.length; n++) {
+      if (remaining === 0) {
+        nextNodes[n].textContent = "All community milestones unlocked (" + formatted + " ★)";
+      } else {
+        nextNodes[n].textContent =
+          formatted + " ★ live · " + remaining.toLocaleString("en-GB") + " ★ to " + nextLabel;
+      }
+    }
+
+    var steps = document.querySelectorAll("[data-milestone-stars]");
+    for (var s = 0; s < steps.length; s++) {
+      var threshold = Number(steps[s].getAttribute("data-milestone-stars")) || 0;
+      steps[s].classList.toggle("is-reached", count >= threshold);
+    }
+  }
+
+  function hydrateLiveStars() {
+    var hasTargets =
+      document.querySelector("[data-live-stars]") || document.querySelector("[data-star-progress]");
+    if (!hasTargets) return;
+
+    fetch("/api/star-unlock", {
+      method: "GET",
+      headers: { Accept: "application/json" }
+    })
+      .then(function (res) {
+        if (!res.ok) return null;
+        return res.json().catch(function () {
+          return null;
+        });
+      })
+      .then(function (data) {
+        if (data && data.ok && typeof data.stars === "number") {
+          applyStarStats(data.stars, data.nextMilestone);
+        }
+      })
+      .catch(function () {});
+  }
+
+  window.OROCHI_APPLY_STAR_STATS = applyStarStats;
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", hydrateLiveStars);
+  } else {
+    hydrateLiveStars();
+  }
 })();

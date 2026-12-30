@@ -3,6 +3,7 @@
 
   var CONTAINER_IMAGE = "ghcr.io/1picassoai/orochi-serve-public:latest";
   var HF_ENDPOINTS_BASE = "https://ui.endpoints.huggingface.co/new?repository=";
+  var USERNAME_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
 
   var FRONTIER_PRESETS = {
     "kimi-k2": {
@@ -32,67 +33,31 @@
       repo: "deepseek-ai/DeepSeek-R1-0528",
       cardUrl: "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528",
       gpu: "1x NVIDIA L40S (48 GB)"
+    },
+    "qwen38-flash": {
+      name: "Qwen3.8 Flash Next",
+      scale: "180B · 1M Context",
+      repo: "Qwen/Qwen3.8-Flash-Next",
+      cardUrl: "https://huggingface.co/Qwen/Qwen3.8-Flash-Next",
+      gpu: "1x NVIDIA L4 (24 GB) / RTX 5080 (16 GB)"
     }
-  };
-
-  var PLAN_META = {
-    free: { name: "Free", netGbp: 0 },
-    starter: { name: "Starter", netGbp: 29 },
-    team: { name: "Team", netGbp: 99 }
   };
 
   var state = {
     selectedPreset: "kimi-k2",
-    selectedPlan: "starter"
+    unlockedKey: "",
+    unlockedUser: ""
   };
 
   function byId(id) {
     return document.getElementById(id);
   }
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined && text !== null) node.textContent = String(text);
-    return node;
-  }
-
-  function clearNode(node) {
-    while (node.firstChild) {
-      node.removeChild(node.firstChild);
-    }
-  }
-
-  function switchTab(tabName) {
-    var map = {
-      deploy: "deploy",
-      launch: "deploy",
-      billing: "billing",
-      invoices: "billing"
-    };
-    var resolved = map[String(tabName || "").toLowerCase()] || "deploy";
-    var tabs = document.querySelectorAll("[data-console-tab]");
-    var panels = document.querySelectorAll("[data-console-panel]");
-    if (!tabs.length) return;
-    for (var i = 0; i < tabs.length; i++) {
-      var active = tabs[i].getAttribute("data-console-tab") === resolved;
-      tabs[i].classList.toggle("is-active", active);
-      tabs[i].setAttribute("aria-selected", active ? "true" : "false");
-    }
-    for (var j = 0; j < panels.length; j++) {
-      panels[j].hidden = panels[j].getAttribute("data-console-panel") !== resolved;
-    }
-  }
-
-  function syncTabFromHash() {
-    var h = (window.location.hash || "").replace(/^#/, "").toLowerCase();
-    if (h) switchTab(h);
-  }
-
   function selectPreset(rawId) {
     var key = String(rawId || "kimi-k2").toLowerCase();
     if (key === "glm5") key = "glm-5";
     if (key === "kimi" || key === "kimik2") key = "kimi-k2";
+    if (key === "qwen" || key === "qwen3.8" || key === "qwen38") key = "qwen38-flash";
     if (!FRONTIER_PRESETS[key]) key = "kimi-k2";
     state.selectedPreset = key;
 
@@ -116,112 +81,139 @@
     }
   }
 
-  function selectBillingPlan(planKey) {
-    var key = PLAN_META[planKey] ? planKey : "starter";
-    state.selectedPlan = key;
-    var cards = document.querySelectorAll("[data-billing-plan]");
-    for (var i = 0; i < cards.length; i++) {
-      cards[i].classList.toggle("is-selected", cards[i].getAttribute("data-billing-plan") === key);
+  function setStarStatus(text, tone) {
+    var box = byId("star-verify-status");
+    if (!box) return;
+    if (!text) {
+      box.textContent = "";
+      box.hidden = true;
+      box.classList.remove("is-error", "is-success");
+      return;
     }
-    updateStripeMount();
+    box.textContent = text;
+    box.hidden = false;
+    box.classList.toggle("is-error", tone === "error");
+    box.classList.toggle("is-success", tone === "success");
   }
 
-  function updateStripeMount() {
-    var mount = byId("orochi-stripe-mount");
-    if (!mount) return;
-    clearNode(mount);
+  function revealUnlockedKey(data) {
+    var key = String(data.licenseKey || "");
+    var username = String(data.username || "");
+    var plan = String(data.plan || "Community Unlimited (32 concurrent users)");
+    state.unlockedKey = key;
+    state.unlockedUser = username;
 
-    var meta = PLAN_META[state.selectedPlan] || PLAN_META.starter;
-    var priceLine = meta.netGbp === 0 ? "£0 / forever" : "£" + meta.netGbp + "/mo + VAT";
-    var hasLiveKey = Boolean(window.OROCHI_STRIPE_PK && window.Stripe);
+    var panel = byId("star-unlocked-panel");
+    var badge = byId("star-unlocked-badge");
+    var keyNode = byId("unlocked-license-key");
+    var copyBtn = byId("unlocked-license-copy");
+    if (badge) badge.textContent = "★ @" + username + " · " + plan;
+    if (keyNode) keyNode.textContent = key;
+    if (copyBtn) copyBtn.setAttribute("data-copy", key);
+    if (panel) panel.hidden = false;
 
-    var header = el("div", "stripe-mount-header");
+    // Also update the Hugging Face Launch Card license row below
+    var cfgKey = byId("cfg-license-key");
+    var cfgHint = byId("cfg-license-hint");
+    var cfgCopy = byId("cfg-license-copy");
+    if (cfgKey) cfgKey.textContent = key;
+    if (cfgHint) cfgHint.textContent = "(Unlocked 32-user community key)";
+    if (cfgCopy) cfgCopy.setAttribute("data-copy", key);
 
-    if (meta.netGbp === 0) {
-      header.appendChild(el("strong", "", "Free Tier Active Immediately"));
-      header.appendChild(el("span", "tag tag-crimson", "No Card Required"));
+    if (typeof window.OROCHI_APPLY_STAR_STATS === "function" && typeof data.stars === "number") {
+      window.OROCHI_APPLY_STAR_STATS(data.stars, null);
+    }
+  }
 
-      var desc = el("p", "card-desc");
-      desc.appendChild(document.createTextNode("Use license key "));
-      desc.appendChild(el("code", "inline-code", "trial"));
-      desc.appendChild(
-        document.createTextNode(" inside Hugging Face Endpoints to run privately with unlimited tokens.")
+  function handleStarVerifySubmit(event) {
+    event.preventDefault();
+    var input = byId("star-username-input");
+    var btn = byId("star-verify-btn");
+    if (!input) return;
+
+    var clean = String(input.value || "").trim().replace(/^@/, "");
+    if (!clean || !USERNAME_RE.test(clean)) {
+      setStarStatus(
+        "Enter a valid public GitHub username (letters, numbers, and hyphens only — no spaces or URLs).",
+        "error"
       );
-
-      var actionWrap = el("div");
-      var launchBtn = el("button", "btn btn-primary btn-sm", "Launch Model");
-      launchBtn.type = "button";
-      launchBtn.setAttribute("data-console-tab", "deploy");
-      actionWrap.appendChild(launchBtn);
-
-      mount.appendChild(header);
-      mount.appendChild(desc);
-      mount.appendChild(actionWrap);
+      input.focus();
       return;
     }
 
-    if (hasLiveKey) {
-      header.appendChild(el("strong", "", meta.name + " · " + priceLine));
-      header.appendChild(el("span", "tag tag-crimson", "Stripe Live"));
-
-      var paymentSlot = el("div");
-      paymentSlot.id = "stripe-payment-element";
-
-      mount.appendChild(header);
-      mount.appendChild(paymentSlot);
-      return;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Verifying Star...";
     }
+    setStarStatus("Checking live GitHub star for @" + clean + " on 1picassoai/orochi...", "info");
 
-    header.appendChild(el("strong", "", meta.name + " Plan · " + priceLine));
-    header.appendChild(el("span", "tag", "Stripe Checkout Slot"));
-
-    var info = el(
-      "p",
-      "card-desc",
-      "Native embedded card and Apple Pay checkout activates automatically here once Stripe keys are connected. " +
-        "Every completed payment automatically issues a Dataverse Consulting Limited UK VAT PDF receipt below."
-    );
-
-    mount.appendChild(header);
-    mount.appendChild(info);
+    fetch("/api/star-unlock", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json"
+      },
+      body: JSON.stringify({ username: clean })
+    })
+      .then(function (res) {
+        return res
+          .json()
+          .catch(function () {
+            return { ok: false, error: "Unexpected response from verifier." };
+          })
+          .then(function (data) {
+            return { status: res.status, data: data };
+          });
+      })
+      .then(function (result) {
+        var data = result.data || {};
+        if (result.status === 200 && data.ok && data.starred && data.licenseKey) {
+          setStarStatus(
+            "Star verified for @" + data.username + ". Your 32-user production key is unlocked below.",
+            "success"
+          );
+          revealUnlockedKey(data);
+        } else if (result.status === 200 && data.ok && data.starred === false) {
+          setStarStatus(
+            data.message ||
+              "No star found yet for @" + clean + " on 1picassoai/orochi. Star the repo and click Verify again.",
+            "error"
+          );
+        } else {
+          setStarStatus(
+            data.error || "Could not verify right now. Please wait a few seconds and try again.",
+            "error"
+          );
+        }
+      })
+      .catch(function () {
+        setStarStatus("Unable to reach the GitHub Star verifier. Please try again.", "error");
+      })
+      .then(function () {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Verify Star & Unlock 32-User Key";
+        }
+      });
   }
 
   function boot() {
-    selectBillingPlan("starter");
-    syncTabFromHash();
-    window.addEventListener("hashchange", syncTabFromHash);
-
     var params = new URLSearchParams(window.location.search);
     var queryModel = params.get("model");
-    var queryPlan = params.get("plan");
     selectPreset(queryModel || "kimi-k2");
-
-    if (queryPlan && PLAN_META[queryPlan.toLowerCase()]) {
-      selectBillingPlan(queryPlan.toLowerCase());
-      switchTab("billing");
-    }
 
     var imgCode = byId("cfg-container-image");
     if (imgCode) imgCode.textContent = CONTAINER_IMAGE;
 
+    var form = byId("star-unlock-form");
+    if (form) {
+      form.addEventListener("submit", handleStarVerifySubmit);
+    }
+
     document.addEventListener("click", function (event) {
-      var tabBtn = event.target.closest("[data-console-tab]");
-      if (tabBtn) {
-        var target = tabBtn.getAttribute("data-console-tab");
-        switchTab(target);
-        try {
-          history.replaceState(null, "", "#" + target);
-        } catch (_) {}
-        return;
-      }
       var presetBtn = event.target.closest("[data-preset-id]");
       if (presetBtn) {
         selectPreset(presetBtn.getAttribute("data-preset-id"));
-        return;
-      }
-      var planCard = event.target.closest("[data-billing-plan]");
-      if (planCard) {
-        selectBillingPlan(planCard.getAttribute("data-billing-plan"));
       }
     });
   }

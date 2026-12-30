@@ -1378,12 +1378,273 @@ button, input, select {
   gap: 12px;
 }
 
-.stripe-mount-header {
+.panel-row-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+/* --------------------------------------------------------------------------
+   Star-As-Currency Components (Navbar Star Pill, 2-Card Unlock, Milestones)
+   -------------------------------------------------------------------------- */
+.star-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--btn-sec-bg);
+  border: 1px solid var(--btn-sec-border);
+  color: var(--ink);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  transition: background-color 150ms ease, border-color 150ms ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.star-pill:hover {
+  background: var(--btn-sec-hover);
+  border-color: var(--crimson-border);
+}
+
+.star-pill-icon {
+  color: var(--crimson);
+  font-size: 0.84rem;
+  line-height: 1;
+}
+
+.model-card-wide {
+  grid-column: 1 / -1;
+}
+
+.preset-grid-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.unlock-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.milestone-card {
+  margin-top: 20px;
+  padding: 24px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.milestone-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.milestone-live {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.milestone-progress {
+  width: 100%;
+  height: 10px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  background: var(--input-bg);
+  overflow: hidden;
+}
+
+.milestone-progress::-webkit-progress-bar {
+  background: var(--input-bg);
+  border-radius: 999px;
+}
+
+.milestone-progress::-webkit-progress-value {
+  background: linear-gradient(90deg, var(--crimson) 0%, #E54850 65%, #F5F6F8 100%);
+  border-radius: 999px;
+  transition: width 320ms ease;
+}
+
+.milestone-progress::-moz-progress-bar {
+  background: linear-gradient(90deg, var(--crimson) 0%, #E54850 65%, #F5F6F8 100%);
+  border-radius: 999px;
+}
+
+.milestone-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.milestone-step {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.milestone-step.is-reached {
+  border-color: var(--crimson-border);
+  background: var(--crimson-soft);
+}
+
+.milestone-step-count {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.milestone-step-label {
+  font-size: 0.82rem;
+  color: var(--ink-2);
+}
+
+/* Star-to-Unlock Interactive Card on /console */
+.star-unlock-card {
+  position: relative;
+  overflow: hidden;
+  border-color: var(--glass-border-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 28px 64px -26px rgba(0, 0, 0, 0.9);
+}
+
+[data-theme="light"] .star-unlock-card {
+  box-shadow: inset 0 1px 0 #FFFFFF, 0 20px 44px -22px rgba(10, 11, 13, 0.18);
+}
+
+.star-unlock-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 0%, rgba(245, 246, 248, 0.5) 26%, var(--crimson) 50%, rgba(245, 246, 248, 0.5) 74%, transparent 100%);
+}
+
+.star-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.star-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+}
+
+.star-step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--crimson-soft);
+  border: 1px solid var(--crimson-border);
+  color: var(--ink);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.star-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.star-step-title {
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.star-unlock-form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.star-unlock-form .form-input {
+  flex: 1 1 220px;
+  height: 44px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.86rem;
+}
+
+.star-verify-status {
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  background: var(--tag-bg);
+  border: 1px solid var(--glass-border);
+  color: var(--ink-2);
+}
+
+.star-verify-status.is-error {
+  border-color: var(--crimson-border);
+  background: var(--crimson-soft);
+  color: var(--ink);
+}
+
+.star-verify-status.is-success {
+  border-color: var(--glass-border-strong);
+  background: var(--btn-sec-hover);
+  color: var(--ink);
+}
+
+.star-unlocked-panel {
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--crimson-soft);
+  border: 1px solid var(--crimson-border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.star-unlocked-panel .copy-rows {
+  background: var(--bg-elevated);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .stripe-method-pills {
@@ -1722,11 +1983,14 @@ button, input, select {
 @media (max-width: 900px) {
   .pricing-grid,
   .billing-plan-grid,
+  .unlock-grid,
+  .milestone-steps,
   .grid-2 {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .preset-grid {
+  .preset-grid,
+  .preset-grid-5 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -1751,15 +2015,35 @@ button, input, select {
   }
 
   .nav {
-    gap: 14px;
+    gap: 10px;
   }
 
   .nav a {
-    font-size: 0.8rem;
+    font-size: 0.77rem;
+  }
+
+  .star-pill {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 0.74rem;
+    gap: 4px;
+  }
+
+  .header-actions {
+    gap: 6px;
   }
 
   .header-actions .btn-pill {
     display: none;
+  }
+
+  .star-step {
+    padding: 15px 14px;
+    gap: 11px;
+  }
+
+  .star-unlock-form .btn {
+    width: 100%;
   }
 
   /* Mobile Studio Hero: Clean top-down framing showing titanium fins cleanly */

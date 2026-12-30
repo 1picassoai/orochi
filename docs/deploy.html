@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Deploy | OROCHI</title>
-  <meta name="description" content="Deploy Kimi-K2 (1T), DeepSeek-V4.1 (763B), GLM-5 (744B), and DeepSeek-R1 (671B) privately inside your own Hugging Face account with zero terminal setup." />
+  <meta name="description" content="Deploy Kimi-K2 (1T), DeepSeek-V4.1 (763B), GLM-5 (744B), DeepSeek-R1 (671B), and Qwen3.8 Flash Next privately inside your own Hugging Face account. £0 forever." />
   <meta name="color-scheme" content="dark light" />
   <script src="/theme-init.js"></script>
   <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
@@ -24,15 +24,18 @@
       <nav class="nav" aria-label="Primary">
         <a href="/#models">Models</a>
         <a href="/deploy" class="is-active">Deploy</a>
-        <a href="/pricing">Pricing</a>
+        <a href="/console">Unlock Free</a>
       </nav>
 
       <div class="header-actions">
+        <a class="star-pill" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener noreferrer" aria-label="Star OROCHI on GitHub">
+          <span class="star-pill-icon" aria-hidden="true">★</span>
+          <span data-live-stars>46</span>
+        </a>
         <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light mode" title="Toggle theme">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <a class="btn btn-primary btn-pill" href="/console#billing">Billing</a>
       </div>
     </div>
   </header>
@@ -63,7 +66,7 @@
                 <a class="text-link" id="cfg-model-card" href="https://huggingface.co/moonshotai/Kimi-K2-Instruct" target="_blank" rel="noopener noreferrer">Model Card &rarr;</a>
               </div>
 
-              <div class="preset-grid" role="group" aria-label="Frontier Model Presets">
+              <div class="preset-grid preset-grid-5" role="group" aria-label="Frontier Model Presets">
                 <button type="button" class="preset-option is-selected" data-preset-id="kimi-k2" aria-pressed="true">
                   <span class="preset-option-name">Kimi-K2</span>
                   <span class="preset-option-meta">1T</span>
@@ -79,6 +82,10 @@
                 <button type="button" class="preset-option" data-preset-id="deepseek-r1" aria-pressed="false">
                   <span class="preset-option-name">DeepSeek-R1</span>
                   <span class="preset-option-meta">671B</span>
+                </button>
+                <button type="button" class="preset-option" data-preset-id="qwen38-flash" aria-pressed="false">
+                  <span class="preset-option-name">Qwen3.8 Flash</span>
+                  <span class="preset-option-meta">180B · 1M</span>
                 </button>
               </div>
             </div>
@@ -104,8 +111,8 @@
 
                 <div class="copy-row">
                   <div class="copy-row-main">
-                    <span class="copy-row-label">License Key</span>
-                    <span class="copy-row-value mono">trial<span class="copy-row-hint">(or your Starter/Team key)</span></span>
+                    <span class="copy-row-label">OROCHI_LICENSE_KEY</span>
+                    <span class="copy-row-value mono">trial<span class="copy-row-hint">(2-user trial · unlock 32 users free with 1 ★)</span></span>
                   </div>
                   <button type="button" class="copy-btn" data-copy="trial">Copy</button>
                 </div>
@@ -115,7 +122,7 @@
             <!-- Step 3: Primary CTA -->
             <div class="launch-cta-row">
               <a class="btn btn-primary" id="cfg-hf-launch" href="https://ui.endpoints.huggingface.co/new?repository=moonshotai%2FKimi-K2-Instruct" target="_blank" rel="noopener noreferrer">Open Hugging Face Endpoints &rarr;</a>
-              <a class="btn btn-secondary" href="/console#billing">Billing &amp; Invoices</a>
+              <a class="btn btn-secondary" href="/console">Unlock 32-User Key (1 ★)</a>
             </div>
 
             <!-- Collapsed CLI Disclosure (Hidden by default) -->
@@ -141,6 +148,7 @@
         <span>Dataverse Consulting Limited · UK Co. 15742967 · UK ICO Ref C2123737</span>
       </div>
       <div class="footer-links">
+        <a href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="/legal">Legal</a>
         <a href="mailto:vinn.joseph@Juvina.onmicrosoft.com">Contact</a>
       </div>
