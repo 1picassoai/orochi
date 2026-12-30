@@ -1,19 +1,19 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>OROCHI | Cut your Hugging Face GPU bill by 75%</title>
-  <meta name="description" content="Same Qwen, Gemma, and Llama models. Full quality. A quarter of the monthly GPU cost inside your own Hugging Face account. 0 CVEs, offline Ed25519 key, zero data custody." />
-  <meta property="og:title" content="OROCHI | Cut your Hugging Face GPU bill by 75%" />
-  <meta property="og:description" content="Same Qwen, Gemma, and Llama models. Full quality. A quarter of the monthly GPU cost inside your own Hugging Face account." />
+  <title>OROCHI | Cut your Hugging Face GPU bill by 65%</title>
+  <meta name="description" content="Run Qwen, Gemma, and Llama models on a single NVIDIA L4 24 GB GPU inside your own Hugging Face account. £49/mo Starter license, 0 CVEs, offline Ed25519 key, zero data custody." />
+  <meta property="og:title" content="OROCHI | Cut your Hugging Face GPU bill by 65%" />
+  <meta property="og:description" content="Run 32B-class models on a single NVIDIA L4 24 GB GPU inside your own Hugging Face account. £49/mo Starter license via formal UK VAT invoice." />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="color-scheme" content="dark light" />
-  <script>(function(){try{var t=localStorage.getItem("orochi_theme");document.documentElement.setAttribute("data-theme",t==="light"?"light":"dark");}catch(_){document.documentElement.setAttribute("data-theme","dark");}})();</script>
+  <meta name="color-scheme" content="light dark" />
+  <script>(function(){try{var t=localStorage.getItem("orochi_theme_pref");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(_){document.documentElement.setAttribute("data-theme","light");}})();</script>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -21,9 +21,9 @@
     <div class="wrap header-inner">
       <a class="brand" href="./index.html" aria-label="OROCHI Home">
         <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-          <rect width="32" height="32" rx="7" fill="#111315"/>
-          <rect x="6.5" y="6.5" width="19" height="19" rx="9.5" stroke="#FBFBF9" stroke-width="2.5"/>
-          <circle cx="16" cy="16" r="3.5" fill="#E04328"/>
+          <rect width="32" height="32" rx="6" fill="#141619"/>
+          <rect x="6.5" y="6.5" width="19" height="19" rx="9.5" stroke="#FAF9F5" stroke-width="2.5"/>
+          <circle cx="16" cy="16" r="3.2" fill="#6BA38A"/>
         </svg>
         <span>OROCHI</span>
         <span class="brand-tag">orochi-serve</span>
@@ -37,88 +37,84 @@
       </nav>
 
       <div class="header-actions">
-        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light mode" title="Toggle dark / light theme">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode" title="Toggle light or dark theme">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <a class="btn btn-primary btn-sm header-cta" href="./deploy.html">Start Free Trial</a>
+        <a class="btn btn-primary btn-sm header-cta" href="./deploy.html">Start free trial</a>
       </div>
     </div>
   </header>
 
   <main>
-    <!-- SCREEN 1: Asymmetric Hero + Live Hugging Face Custom Container Proof -->
     <section class="hero-section" aria-labelledby="hero-title">
       <div class="wrap">
         <div class="hero-grid">
           <div class="hero-copy">
             <a
-              class="status-pill"
+              class="eyebrow-note"
               href="https://github.com/1picassoai/orochi-serve-public/actions"
               target="_blank"
               rel="noopener noreferrer"
             >
-              <span class="pulse-dot" aria-hidden="true"></span>
-              <span>Verified · 0 CVEs · Public GHCR Image</span>
+              Hugging Face custom container · Public GHCR image · 0 CVEs ↗
             </a>
 
             <h1 id="hero-title" class="hero-title">
-              Cut your Hugging Face GPU bill by <span class="accent-num">75%.</span>
+              Cut your Hugging Face GPU bill by <span class="accent-num">65%.</span>
             </h1>
 
             <p class="hero-sub">
-              Same Qwen, Gemma, and Llama models. Full quality. A quarter of the monthly GPU cost inside your own Hugging Face account.
+              Run your existing Qwen, Gemma, and Llama models on a single NVIDIA L4 24 GB GPU inside your own Hugging Face account, without changing your OpenAI client code or sending data to a third party.
             </p>
 
             <div class="cost-anchor" aria-label="Monthly endpoint cost comparison">
-              <span class="cost-old">$2,500+/mo</span>
-              <span class="cost-arrow" aria-hidden="true">→</span>
-              <span class="cost-new">$584/mo</span>
-              <span class="cost-license">+ £199/mo flat license</span>
+              <div class="cost-anchor-prices">
+                <span class="cost-old">$1,296-$1,825/mo</span>
+                <span class="cost-arrow" aria-hidden="true">→</span>
+                <span class="cost-new">$576/mo</span>
+                <span class="cost-license">+ £49/mo Starter</span>
+              </div>
+              <div class="cost-nim-note">6x cheaper than NVIDIA NIM ($375/mo). Formal UK VAT invoice or PO.</div>
             </div>
 
             <div class="hero-actions">
               <a class="btn btn-primary" href="./deploy.html">
-                <span>Start Free Trial on HF</span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                <span>Start free trial on HF</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
               </a>
-              <a class="btn btn-secondary" href="./pricing.html">Pricing &amp; UK Invoice</a>
+              <a class="btn btn-secondary" href="./pricing.html">Pricing &amp; UK VAT invoice</a>
             </div>
 
             <div class="hero-micro-note">
               <span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-                1× NVIDIA L4 24 GB
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                1x NVIDIA L4 24 GB
               </span>
               <span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-                OpenAI API drop-in
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                OpenAI API compatible
               </span>
               <span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-                0 bytes leave your VPC
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                Zero outbound telemetry
               </span>
             </div>
           </div>
 
-          <!-- THE TRUST & MOAT VISUAL: Realistic Dark HF Inference Endpoint UI -->
-          <div class="hf-stage" aria-label="Hugging Face Inference Endpoint live configuration preview">
+          <div class="hf-stage" aria-label="Hugging Face Inference Endpoint configuration preview">
             <div class="hf-window">
               <div class="hf-topbar">
                 <div class="hf-topbar-left">
-                  <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                  <span class="hf-breadcrumb"><strong>Hugging Face</strong> · Inference Endpoint · Custom Container</span>
+                  <span class="hf-breadcrumb"><strong>Hugging Face</strong> / Inference Endpoint / Custom Container</span>
                 </div>
-                <span class="hf-running-pill">
-                  <span class="hf-running-dot" aria-hidden="true"></span>
-                  Running
-                </span>
+                <span class="hf-status-text">Running</span>
               </div>
 
               <div class="hf-body">
                 <div class="hf-image-row">
                   <div class="hf-field-label">
-                    <span>Container Image · Public GHCR</span>
+                    <span>Container image (public GHCR)</span>
                     <span class="hf-field-tag">Port 8000 · UID 10001</span>
                   </div>
                   <div class="hf-uri-line">
@@ -133,9 +129,9 @@
 
                 <div class="hf-metrics-grid">
                   <div class="hf-metric-box">
-                    <span class="hf-metric-label">Deployed Model</span>
+                    <span class="hf-metric-label">Deployed model</span>
                     <span class="hf-metric-val">Qwen2.5-32B-Instruct</span>
-                    <span class="hf-metric-sub">1× NVIDIA L4 24 GB · $584/mo</span>
+                    <span class="hf-metric-sub">1x NVIDIA L4 24 GB · $576/mo</span>
                   </div>
 
                   <div class="hf-metric-box">
@@ -148,20 +144,20 @@
 
                   <div class="hf-metric-box">
                     <span class="hf-metric-label">Concurrency</span>
-                    <span class="hf-metric-val">16 Concurrent Slots</span>
-                    <span class="hf-metric-sub">Up to 32 slots on Pro key</span>
+                    <span class="hf-metric-val">16 concurrent users</span>
+                    <span class="hf-metric-sub">Starter £49/mo · 32/GPU on Team £149/mo</span>
                   </div>
 
                   <div class="hf-metric-box">
-                    <span class="hf-metric-label">External Egress</span>
-                    <span class="hf-metric-val is-green">Egress: 0 B</span>
-                    <span class="hf-metric-sub">Offline Ed25519 · 0 telemetry</span>
+                    <span class="hf-metric-label">External egress</span>
+                    <span class="hf-metric-val is-accent">0 B outbound</span>
+                    <span class="hf-metric-sub">Offline Ed25519 key verification</span>
                   </div>
                 </div>
 
-                <div class="hf-terminal" aria-label="Live endpoint output">
+                <div class="hf-terminal" aria-label="Example endpoint log">
                   <div class="hf-term-head">
-                    <span>Live Endpoint Telemetry</span>
+                    <span>Endpoint log</span>
                     <span>Private HF VPC</span>
                   </div>
                   <div class="hf-term-line">
@@ -169,14 +165,14 @@
                     <span class="t-path">/health</span>
                     <span class="t-arrow">-&gt;</span>
                     <span class="t-ok">200 OK</span>
-                    <span class="t-dim">· ed25519 ok · 0 CVEs</span>
+                    <span class="t-dim">ed25519 verified · 0 CVEs</span>
                   </div>
                   <div class="hf-term-line">
                     <span class="t-method">POST</span>
                     <span class="t-path">/v1/chat/completions</span>
                     <span class="t-arrow">-&gt;</span>
-                    <span class="t-ok">streaming</span>
-                    <span class="t-dim">· OpenAI SSE</span>
+                    <span class="t-ok">200 OK</span>
+                    <span class="t-dim">OpenAI SSE stream</span>
                   </div>
                 </div>
               </div>
@@ -186,8 +182,7 @@
       </div>
     </section>
 
-    <!-- VERIFIABLE ENTERPRISE TRUST & SECURITY BAR -->
-    <section class="trust-section" aria-label="Verifiable Security and Corporate Proof">
+    <section class="trust-section" aria-label="Security and corporate verification">
       <div class="wrap">
         <div class="trust-bar">
           <a
@@ -199,34 +194,34 @@
             <div class="trust-head">
               <span class="trust-label">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
-                Trivy Scan
+                Trivy audit
               </span>
               <span class="trust-ext" aria-hidden="true">↗</span>
             </div>
-            <div class="trust-title">0 CRITICAL / 0 HIGH CVEs</div>
-            <div class="trust-detail">Verified publicly on every release in GitHub Actions.</div>
+            <div class="trust-title">0 Critical / 0 High CVEs</div>
+            <div class="trust-detail">Scanned publicly on every release in GitHub Actions.</div>
           </a>
 
           <div class="trust-card">
             <div class="trust-head">
               <span class="trust-label">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                Supply Chain
+                Supply chain
               </span>
             </div>
-            <div class="trust-title">Signed SPDX SBOM + SLSA Provenance</div>
-            <div class="trust-detail">Non-Root UID 10001 · Full RELRO + PIE hardened runtime.</div>
+            <div class="trust-title">Signed SPDX SBOM + SLSA</div>
+            <div class="trust-detail">Non-root UID 10001 with Full RELRO and PIE binaries.</div>
           </div>
 
           <div class="trust-card">
             <div class="trust-head">
               <span class="trust-label">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 8v4l2.5 2.5"/><path d="m16 4 4 4m0-4-4 4"/></svg>
-                Zero Data Custody
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                Data custody
               </span>
             </div>
-            <div class="trust-title">Offline Ed25519 Key</div>
-            <div class="trust-detail">0 bytes leave your HF VPC. No phone-home, no proxy servers.</div>
+            <div class="trust-title">Offline Ed25519 license key</div>
+            <div class="trust-detail">Runs inside your HF VPC. No phone-home, no proxy servers.</div>
           </div>
 
           <a
@@ -238,7 +233,7 @@
             <div class="trust-head">
               <span class="trust-label">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 9h1"/><path d="M14 9h1"/><path d="M9 13h1"/><path d="M14 13h1"/></svg>
-                UK Regulated Entity
+                UK company
               </span>
               <span class="trust-ext" aria-hidden="true">↗</span>
             </div>
@@ -249,97 +244,94 @@
       </div>
     </section>
 
-    <!-- SCREEN 2: COST MATH + ARCHITECTURE PILLARS -->
     <section id="architecture" class="bento-section" aria-labelledby="arch-title">
       <div class="wrap">
         <div class="section-header">
           <div>
-            <div class="section-kicker">Production Economics &amp; Isolation</div>
-            <h2 id="arch-title" class="section-title">Run 32B models on a single L4 GPU.</h2>
+            <div class="section-kicker">Monthly cost breakdown</div>
+            <h2 id="arch-title" class="section-title">Same model weights, smaller GPU.</h2>
           </div>
           <p class="section-sub">
-            Swap one container URL inside Hugging Face Inference Endpoints. Keep full quality, multi-user streaming, and every dollar you save.
+            Point your Hugging Face Inference Endpoint at our container image. Keep your existing OpenAI client code and your own Hugging Face billing.
           </p>
         </div>
 
         <div class="compare-panel">
-          <div class="bento-card">
-            <h3>Monthly Dedicated Endpoint Cost (32B Class)</h3>
+          <div class="card-panel">
+            <h3>Monthly dedicated endpoint cost (32B-class models)</h3>
             <p>
-              Standard deployments force an A100 80 GB or multi-GPU tier. <code class="inline-code">orochi-serve</code> fits the same production workload into a single NVIDIA L4 24 GB instance.
+              Standard deployments typically require an L40S 48 GB ($1,296/mo), an A100 80 GB ($1,825/mo), or 4x L4 ($2,774/mo). <code class="inline-code">orochi-serve</code> runs the same production workload on a single NVIDIA L4 24 GB ($576/mo).
             </p>
 
             <div class="cost-bars">
               <div class="cost-bar-item">
                 <div class="cost-bar-meta">
-                  <span class="cost-bar-name">Standard HF Endpoint (A100 80 GB / 4× L4)</span>
-                  <span class="cost-bar-price">$2,500+ / mo</span>
+                  <span class="cost-bar-name">Standard HF Endpoint (1x L40S 48 GB / 1x A100 80 GB)</span>
+                  <span class="cost-bar-price">$1,296-$1,825/mo</span>
                 </div>
                 <div class="cost-track"><div class="cost-fill-old"></div></div>
               </div>
 
               <div class="cost-bar-item">
                 <div class="cost-bar-meta">
-                  <span class="cost-bar-name">OROCHI on 1× NVIDIA L4 24 GB (+ £199/mo flat license)</span>
-                  <span class="cost-bar-price is-win">$584 / mo + £199 / mo</span>
+                  <span class="cost-bar-name">OROCHI Starter on 1x NVIDIA L4 24 GB (+ £49/mo + VAT)</span>
+                  <span class="cost-bar-price is-win">$576/mo + £49/mo</span>
                 </div>
                 <div class="cost-track"><div class="cost-fill-new"></div></div>
               </div>
             </div>
+
+            <div class="nim-compare-note">
+              <strong>6x cheaper than NVIDIA NIM ($375/mo):</strong> Starter is £49/mo (£58.80 inc. 20% UK VAT). Team covers up to 5 endpoints at £149/mo (£29.80/endpoint).
+            </div>
           </div>
 
-          <div class="bento-card savings-summary">
+          <div class="card-panel savings-summary">
             <div>
-              <span class="pill-verified">Verified on 1× L4 24 GB</span>
-              <div class="savings-big">~75% lower</div>
+              <div class="savings-label">Published 2026 HF pricing</div>
+              <div class="savings-big">$720-$1,249/mo</div>
               <p>
-                Save $1,200 to $2,600 per endpoint every month while running inside your own Hugging Face account with zero code rewrites.
+                Direct monthly GPU savings when moving from L40S ($1,296/mo) or A100 ($1,825/mo) to 1x L4 ($576/mo), with flat per-endpoint licensing and no per-token margin.
               </p>
             </div>
             <div class="hero-actions">
-              <a class="btn btn-primary btn-sm" href="./deploy.html">4-Step HF Setup</a>
-              <a class="btn btn-secondary btn-sm" href="./pricing.html">UK Invoice Details</a>
+              <a class="btn btn-primary btn-sm" href="./deploy.html">4-step HF setup</a>
+              <a class="btn btn-secondary btn-sm" href="./pricing.html">Pricing &amp; UK VAT invoice</a>
             </div>
           </div>
         </div>
 
         <div class="pillars-grid">
-          <article class="bento-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-            </div>
-            <h3>Drop-In OpenAI API</h3>
+          <article class="card-panel">
+            <div class="pillar-num">01</div>
+            <h3>Standard OpenAI endpoints</h3>
             <p>
-              Exposes <code class="inline-code">/v1/chat/completions</code> and <code class="inline-code">/health</code> out of the box with fast multi-user SSE streaming. Swap the container image without touching client SDKs.
+              Exposes <code class="inline-code">/v1/chat/completions</code> and <code class="inline-code">/health</code> with multi-user SSE streaming. Swap the container image URI without modifying downstream services.
             </p>
           </article>
 
-          <article class="bento-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            </div>
-            <h3>100% Inside Your HF VPC</h3>
+          <article class="card-panel">
+            <div class="pillar-num">02</div>
+            <h3>Stays inside your HF account</h3>
             <p>
-              Zero prompts, model weights, or HF tokens ever leave your infrastructure. License validation uses offline Ed25519 signatures with zero outbound network calls.
+              Prompts, completions, weights, and HF tokens never leave your infrastructure. License validation uses offline Ed25519 signatures with zero outbound network calls.
             </p>
           </article>
 
-          <article class="bento-card">
-            <div class="pillar-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
-            </div>
-            <h3>Test Free Before Any Invoice</h3>
+          <article class="card-panel">
+            <div class="pillar-num">03</div>
+            <h3>Benchmark before you pay</h3>
             <p>
-              Boot with <code class="inline-code">OROCHI_LICENSE_KEY=trial</code> for a free 2-slot evaluation on your own Hugging Face account. Upgrade to Pro via standard UK VAT invoice or PO only once savings are proven.
+              Boot with <code class="inline-code">OROCHI_LICENSE_KEY=trial</code> for a free 2-user evaluation on your own Hugging Face account. Request a Starter (£49/mo + VAT) or Team (£149/mo + VAT) invoice only after verifying output quality and cost.
             </p>
           </article>
         </div>
 
         <div class="deploy-banner">
           <div>
-            <strong>Ready to benchmark on your own Hugging Face account?</strong>
-            <div style="font-size:0.86rem;color:var(--ink-secondary);margin-top:3px;">
-              Paste the public GHCR image into HF Inference Endpoints and verify in under 3 minutes.
+            <strong>Test it on your own Hugging Face account</strong>
+            <div class="deploy-banner-sub">
+              Paste the public GHCR image into HF Inference Endpoints and run a live check in under 3 minutes.
             </div>
           </div>
           <div class="deploy-banner-code">
@@ -352,14 +344,40 @@
   </main>
 
   <footer class="site-footer">
-    <div class="wrap footer-inner">
-      <div>© 2026 Dataverse Consulting Limited · Company No. 15742967 · UK ICO Ref C2123737 · Ipswich, UK</div>
-      <div class="footer-links">
-        <a href="./deploy.html">Deploy</a>
-        <a href="./pricing.html">Pricing</a>
-        <a href="./legal.html">Legal</a>
-        <a href="https://github.com/1picassoai/orochi-serve-public/actions" target="_blank" rel="noopener noreferrer">Security Audits</a>
-        <a href="./legal.html#contact" data-open-contact>Contact</a>
+    <div class="wrap">
+      <div class="footer-seal" aria-label="UK Corporate Registration Details">
+        <div class="footer-seal-left">
+          <svg class="seal-emblem" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <circle cx="24" cy="24" r="20" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M24 13l8 3.5v6.8c0 5.3-3.4 9.6-8 11.7-4.6-2.1-8-6.4-8-11.7v-6.8L24 13z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M20.5 23.8l2.4 2.4 4.8-4.9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div>
+            <div class="footer-seal-title">Dataverse Consulting Limited · Registered in England &amp; Wales</div>
+            <div class="footer-seal-meta">Company No. 15742967 · UK ICO Ref C2123737 · Insured UK Limited Company · UK VAT Registered</div>
+          </div>
+        </div>
+        <div class="footer-seal-badges">
+          <span class="tag-accent">UK Co. 15742967</span>
+          <span class="tag-quiet">ICO C2123737</span>
+          <a
+            class="uk-entity-link"
+            href="https://find-and-update.company-information.service.gov.uk/company/15742967"
+            target="_blank"
+            rel="noopener noreferrer"
+          >Companies House ↗</a>
+        </div>
+      </div>
+
+      <div class="footer-inner">
+        <div>© 2026 Dataverse Consulting Limited · 26 Platters Close, Ipswich, IP3 0SG, United Kingdom</div>
+        <div class="footer-links">
+          <a href="./deploy.html">Deploy</a>
+          <a href="./pricing.html">Pricing</a>
+          <a href="./legal.html">Legal</a>
+          <a href="https://github.com/1picassoai/orochi-serve-public/actions" target="_blank" rel="noopener noreferrer">Security Audits</a>
+          <a href="./legal.html#contact" data-open-contact>Contact</a>
+        </div>
       </div>
     </div>
   </footer>

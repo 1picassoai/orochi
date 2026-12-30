@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Deploy on Hugging Face | OROCHI</title>
-  <meta name="description" content="4-step Hugging Face Inference Endpoints setup for ghcr.io/1picassoai/orochi-serve-public:latest on 1x NVIDIA L4 24 GB." />
-  <meta name="color-scheme" content="dark light" />
-  <script>(function(){try{var t=localStorage.getItem("orochi_theme");document.documentElement.setAttribute("data-theme",t==="light"?"light":"dark");}catch(_){document.documentElement.setAttribute("data-theme","dark");}})();</script>
+  <meta name="description" content="4-step Hugging Face Inference Endpoints setup for ghcr.io/1picassoai/orochi-serve-public:latest on 1x NVIDIA L4 24 GB ($576/mo)." />
+  <meta name="color-scheme" content="light dark" />
+  <script>(function(){try{var t=localStorage.getItem("orochi_theme_pref");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(_){document.documentElement.setAttribute("data-theme","light");}})();</script>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -18,9 +18,9 @@
     <div class="wrap header-inner">
       <a class="brand" href="./index.html" aria-label="OROCHI Home">
         <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-          <rect width="32" height="32" rx="7" fill="#111315"/>
-          <rect x="6.5" y="6.5" width="19" height="19" rx="9.5" stroke="#FBFBF9" stroke-width="2.5"/>
-          <circle cx="16" cy="16" r="3.5" fill="#E04328"/>
+          <rect width="32" height="32" rx="6" fill="#141619"/>
+          <rect x="6.5" y="6.5" width="19" height="19" rx="9.5" stroke="#FAF9F5" stroke-width="2.5"/>
+          <circle cx="16" cy="16" r="3.2" fill="#6BA38A"/>
         </svg>
         <span>OROCHI</span>
         <span class="brand-tag">orochi-serve</span>
@@ -34,11 +34,11 @@
       </nav>
 
       <div class="header-actions">
-        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light mode" title="Toggle dark / light theme">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode" title="Toggle light or dark theme">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <a class="btn btn-primary btn-sm header-cta" href="./pricing.html#pro">UK Invoice · £199/mo</a>
+        <a class="btn btn-primary btn-sm header-cta" href="./pricing.html#starter">Starter · £49/mo</a>
       </div>
     </div>
   </header>
@@ -46,13 +46,10 @@
   <main class="sub-main">
     <div class="wrap">
       <div class="page-intro">
-        <div class="status-pill">
-          <span class="pulse-dot" aria-hidden="true"></span>
-          <span>4-Step Hugging Face Inference Endpoints Setup</span>
-        </div>
+        <div class="eyebrow-note">Hugging Face Inference Endpoints setup</div>
         <h1>Deploy <code class="inline-code">orochi-serve</code> in 4 steps.</h1>
         <p>
-          Runs inside your own Hugging Face account on a single NVIDIA L4 24 GB GPU. Copy each field directly into Hugging Face Inference Endpoints and verify live in under 3 minutes.
+          Runs inside your own Hugging Face account on a single NVIDIA L4 24 GB GPU ($576/mo). Paste the container fields below into Hugging Face Inference Endpoints and verify live in under 3 minutes.
         </p>
       </div>
 
@@ -60,20 +57,20 @@
         <section class="step-card" aria-labelledby="step-1">
           <div class="step-num">01</div>
           <div class="step-body">
-            <h2 id="step-1">Pick your model &amp; select 1× NVIDIA L4 24 GB</h2>
+            <h2 id="step-1">Pick your model and select 1x NVIDIA L4 24 GB</h2>
             <p>
-              Open <strong>Hugging Face Inference Endpoints</strong>, click <strong>New Endpoint</strong>, and select any supported Qwen, Gemma, or Llama repository. Under Hardware, pick <strong>1× NVIDIA L4 (24 GB)</strong> instead of an A100 80 GB or 4× L4 instance.
+              Open <strong>Hugging Face Inference Endpoints</strong>, click <strong>New Endpoint</strong>, and select any supported Qwen, Gemma, or Llama repository. Under Hardware, pick <strong>1x NVIDIA L4 (24 GB)</strong> instead of an L40S 48 GB, A100 80 GB, or 4x L4 instance.
             </p>
             <div class="kv-grid">
               <div class="kv-item">
                 <span class="kv-label">Recommended GPU</span>
                 <div class="kv-value-row">
-                  <code>1× NVIDIA L4 24 GB</code>
-                  <span class="pill-verified">$584/mo</span>
+                  <code>1x NVIDIA L4 24 GB</code>
+                  <span class="tag-accent">$576/mo</span>
                 </div>
               </div>
               <div class="kv-item">
-                <span class="kv-label">Model Formats</span>
+                <span class="kv-label">Model formats</span>
                 <div class="kv-value-row">
                   <code>safetensors · GGUF (auto-detected)</code>
                 </div>
@@ -91,23 +88,23 @@
             </p>
             <div class="kv-grid kv-grid-3">
               <div class="kv-item">
-                <span class="kv-label">Custom Container Image</span>
+                <span class="kv-label">Custom container image</span>
                 <div class="kv-value-row">
                   <code>ghcr.io/1picassoai/orochi-serve-public:latest</code>
                   <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
                 </div>
-                <span class="kv-note">Public GHCR · 0 CRITICAL/HIGH CVEs · Non-root UID 10001</span>
+                <span class="kv-note">Public GHCR · 0 Critical/High CVEs · Non-root UID 10001</span>
               </div>
               <div class="kv-item">
-                <span class="kv-label">Container Port</span>
+                <span class="kv-label">Container port</span>
                 <div class="kv-value-row">
                   <code>8000</code>
                   <button type="button" class="copy-btn" data-copy="8000">Copy</button>
                 </div>
-                <span class="kv-note">Clean non-root default (port 80 also works)</span>
+                <span class="kv-note">Non-root default (port 80 also works)</span>
               </div>
               <div class="kv-item">
-                <span class="kv-label">Health Route</span>
+                <span class="kv-label">Health route</span>
                 <div class="kv-value-row">
                   <code>/health</code>
                   <button type="button" class="copy-btn" data-copy="/health">Copy</button>
@@ -123,28 +120,28 @@
           <div class="step-body">
             <h2 id="step-3">Add your license environment variable</h2>
             <p>
-              Under <strong>Environment Variables</strong>, set <code class="inline-code">OROCHI_LICENSE_KEY</code>. Start with <code class="inline-code">trial</code> for a free 2-slot evaluation, or paste your signed offline Ed25519 Pro key (<code class="inline-code">oro_lic_...</code>) for up to 32 concurrent slots.
+              Under <strong>Environment Variables</strong>, set <code class="inline-code">OROCHI_LICENSE_KEY</code>. Start with <code class="inline-code">trial</code> for a free 2-user evaluation, or paste your signed offline Ed25519 key (<code class="inline-code">oro_lic_...</code>) for Starter (16 concurrent users, £49/mo) or Team (32 concurrent users/GPU across 5 endpoints, £149/mo).
             </p>
             <div class="kv-grid kv-grid-env">
               <div class="kv-item">
-                <span class="kv-label">Env Variable Name</span>
+                <span class="kv-label">Environment variable</span>
                 <div class="kv-value-row">
                   <code>OROCHI_LICENSE_KEY</code>
                   <button type="button" class="copy-btn" data-copy="OROCHI_LICENSE_KEY">Copy</button>
                 </div>
               </div>
               <div class="kv-item">
-                <span class="kv-label">Free Trial Value (2 Slots)</span>
+                <span class="kv-label">Free trial value (2 users)</span>
                 <div class="kv-value-row">
                   <code>trial</code>
                   <button type="button" class="copy-btn" data-copy="trial">Copy</button>
                 </div>
               </div>
               <div class="kv-item">
-                <span class="kv-label">Production Value (32 Slots)</span>
+                <span class="kv-label">Production key (Starter / Team)</span>
                 <div class="kv-value-row">
                   <code>oro_lic_...</code>
-                  <a class="copy-btn" href="./pricing.html#pro">Get Key</a>
+                  <a class="copy-btn" href="./pricing.html#starter">Get key</a>
                 </div>
               </div>
             </div>
@@ -154,7 +151,7 @@
         <section class="step-card" aria-labelledby="step-4">
           <div class="step-num">04</div>
           <div class="step-body">
-            <h2 id="step-4">Verify health &amp; live completion with curl</h2>
+            <h2 id="step-4">Verify health and live completion with curl</h2>
             <p>
               Once Hugging Face shows status <strong>Running</strong>, confirm <code class="inline-code">/health</code> returns <code class="inline-code">200 OK</code> and send an OpenAI-compatible streaming request.
             </p>
@@ -162,7 +159,7 @@
             <div class="code-stack">
               <div class="code-block">
                 <div class="code-block-head">
-                  <span>1 · Check endpoint health</span>
+                  <span>1. Check endpoint health</span>
                   <button
                     type="button"
                     class="copy-btn"
@@ -175,7 +172,7 @@
 
               <div class="code-block">
                 <div class="code-block-head">
-                  <span>2 · Run OpenAI-compatible completion</span>
+                  <span>2. Run OpenAI-compatible completion</span>
                   <button
                     type="button"
                     class="copy-btn"
@@ -196,21 +193,47 @@
       </div>
 
       <div class="cta-strip">
-        <p><strong>Verified savings on your own HF account?</strong> Move to 32 concurrent slots with a signed offline Pro key and normal UK company invoice.</p>
-        <a class="btn btn-primary btn-sm" href="./pricing.html#pro">Pricing &amp; UK Invoice</a>
+        <p><strong>Verified savings on your own HF account?</strong> Move to Starter (£49/mo + VAT) or Team (£149/mo + VAT for 5 endpoints) via formal UK VAT invoice.</p>
+        <a class="btn btn-primary btn-sm" href="./pricing.html#starter">Pricing &amp; UK VAT invoice</a>
       </div>
     </div>
   </main>
 
   <footer class="site-footer">
-    <div class="wrap footer-inner">
-      <div>© 2026 Dataverse Consulting Limited · Company No. 15742967 · UK ICO Ref C2123737 · Ipswich, UK</div>
-      <div class="footer-links">
-        <a href="./deploy.html">Deploy</a>
-        <a href="./pricing.html">Pricing</a>
-        <a href="./legal.html">Legal</a>
-        <a href="https://github.com/1picassoai/orochi-serve-public/actions" target="_blank" rel="noopener noreferrer">Security Audits</a>
-        <a href="./legal.html#contact" data-open-contact>Contact</a>
+    <div class="wrap">
+      <div class="footer-seal" aria-label="UK Corporate Registration Details">
+        <div class="footer-seal-left">
+          <svg class="seal-emblem" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <circle cx="24" cy="24" r="20" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M24 13l8 3.5v6.8c0 5.3-3.4 9.6-8 11.7-4.6-2.1-8-6.4-8-11.7v-6.8L24 13z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M20.5 23.8l2.4 2.4 4.8-4.9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div>
+            <div class="footer-seal-title">Dataverse Consulting Limited · Registered in England &amp; Wales</div>
+            <div class="footer-seal-meta">Company No. 15742967 · UK ICO Ref C2123737 · Insured UK Limited Company · UK VAT Registered</div>
+          </div>
+        </div>
+        <div class="footer-seal-badges">
+          <span class="tag-accent">UK Co. 15742967</span>
+          <span class="tag-quiet">ICO C2123737</span>
+          <a
+            class="uk-entity-link"
+            href="https://find-and-update.company-information.service.gov.uk/company/15742967"
+            target="_blank"
+            rel="noopener noreferrer"
+          >Companies House ↗</a>
+        </div>
+      </div>
+
+      <div class="footer-inner">
+        <div>© 2026 Dataverse Consulting Limited · 26 Platters Close, Ipswich, IP3 0SG, United Kingdom</div>
+        <div class="footer-links">
+          <a href="./deploy.html">Deploy</a>
+          <a href="./pricing.html">Pricing</a>
+          <a href="./legal.html">Legal</a>
+          <a href="https://github.com/1picassoai/orochi-serve-public/actions" target="_blank" rel="noopener noreferrer">Security Audits</a>
+          <a href="./legal.html#contact" data-open-contact>Contact</a>
+        </div>
       </div>
     </div>
   </footer>

@@ -2,16 +2,15 @@
   "use strict";
 
   var SALES_EMAIL = "vinn.joseph@Juvina.onmicrosoft.com";
-  var THEME_KEY = "orochi_theme";
+  var THEME_KEY = "orochi_theme_pref";
   var COMPANIES_HOUSE_URL = "https://find-and-update.company-information.service.gov.uk/company/15742967";
 
-  // Dark default (persisted in localStorage, synced with inline <head> script)
   function currentTheme() {
-    return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+    return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
   }
 
   function applyTheme(theme, persist) {
-    var next = theme === "light" ? "light" : "dark";
+    var next = theme === "dark" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", next);
     if (persist) {
       try {
@@ -22,9 +21,9 @@
     for (var i = 0; i < toggles.length; i++) {
       toggles[i].setAttribute(
         "aria-label",
-        next === "dark" ? "Switch to light mode" : "Switch to dark mode"
+        next === "light" ? "Switch to dark mode" : "Switch to light mode"
       );
-      toggles[i].setAttribute("aria-pressed", next === "light" ? "true" : "false");
+      toggles[i].setAttribute("aria-pressed", next === "dark" ? "true" : "false");
     }
   }
 
@@ -33,10 +32,9 @@
   document.addEventListener("click", function (event) {
     var toggle = event.target.closest("[data-theme-toggle]");
     if (!toggle) return;
-    applyTheme(currentTheme() === "dark" ? "light" : "dark", true);
+    applyTheme(currentTheme() === "light" ? "dark" : "light", true);
   });
 
-  // 1-click Copy buttons for container URIs, env vars, curl commands, and email
   document.addEventListener("click", function (event) {
     var btn = event.target.closest("[data-copy]");
     if (!btn) return;
@@ -80,7 +78,6 @@
     } catch (_) {}
   }
 
-  // Direct Contact Modal (consistent across all pages)
   var contactModal = null;
   var lastFocused = null;
 
@@ -98,28 +95,28 @@
       '<div class="contact-modal-card">' +
         '<div class="contact-modal-head">' +
           '<div>' +
-            '<div class="contact-modal-eyebrow">Direct Engineering &amp; UK Billing</div>' +
-            '<h2 id="contact-modal-title">Contact OROCHI</h2>' +
+            '<div class="contact-modal-eyebrow">Direct engineering and UK billing</div>' +
+            '<h2 id="contact-modal-title">Contact Dataverse Consulting</h2>' +
           '</div>' +
-          '<button type="button" class="close-panel-btn" data-close-contact aria-label="Close contact dialog">Esc</button>' +
+          '<button type="button" class="close-panel-btn" data-close-contact aria-label="Close contact dialog">Close</button>' +
         '</div>' +
         '<p class="contact-modal-desc">' +
-          'Run a 15-minute live test on your own Hugging Face account first. Request a UK VAT invoice or PO only once it cuts your bill.' +
+          'Benchmark on your own Hugging Face account with the free trial first. Email us for a formal UK VAT invoice or PO once you have verified your savings.' +
         '</p>' +
         '<div class="contact-email-box">' +
           '<div class="contact-email-meta">' +
-            '<span class="kv-label">Direct Email</span>' +
+            '<span class="kv-label">Direct email</span>' +
             '<a class="contact-email-link" href="mailto:' + SALES_EMAIL + '?subject=' + encodeURIComponent("OROCHI-Serve Inquiry") + '">' + SALES_EMAIL + '</a>' +
           '</div>' +
-          '<button type="button" class="copy-btn" data-copy="' + SALES_EMAIL + '">Copy Email</button>' +
+          '<button type="button" class="copy-btn" data-copy="' + SALES_EMAIL + '">Copy</button>' +
         '</div>' +
         '<div class="contact-modal-actions">' +
-          '<a class="btn btn-primary btn-sm" href="mailto:' + SALES_EMAIL + '?subject=' + encodeURIComponent("OROCHI-Serve Pro License / UK Invoice") + '">Open Email Client</a>' +
-          '<a class="btn btn-secondary btn-sm" href="./legal.html#company" data-close-contact>Legal &amp; Company Details</a>' +
+          '<a class="btn btn-primary btn-sm" href="mailto:' + SALES_EMAIL + '?subject=' + encodeURIComponent("OROCHI-Serve Starter / Team License Inquiry") + '">Open email client</a>' +
+          '<a class="btn btn-secondary btn-sm" href="./legal.html#company" data-close-contact>Company details</a>' +
         '</div>' +
         '<div class="contact-company-card">' +
           '<strong>Dataverse Consulting Limited</strong>' +
-          '<span><a href="' + COMPANIES_HOUSE_URL + '" target="_blank" rel="noopener noreferrer" style="color:var(--emerald)">UK Company No. 15742967 ↗</a> · UK ICO Ref C2123737</span>' +
+          '<span><a href="' + COMPANIES_HOUSE_URL + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">UK Company No. 15742967 ↗</a> · UK ICO Ref C2123737</span>' +
           '<span>26 Platters Close, Ipswich, IP3 0SG, United Kingdom</span>' +
         '</div>' +
       '</div>';
