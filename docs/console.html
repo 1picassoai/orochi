@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Console | OROCHI</title>
-  <meta name="description" content="Launch 671B to 1T frontier models privately inside your Hugging Face account or generate an HMRC-compliant UK VAT Tax Invoice." />
+  <meta name="description" content="Launch 671B to 1T frontier models privately inside your Hugging Face account and manage your OROCHI subscription and UK VAT receipts." />
   <meta name="color-scheme" content="dark light" />
   <script>(function(){try{var t=localStorage.getItem("orochi_theme_v4");document.documentElement.setAttribute("data-theme",t==="light"?"light":"dark");}catch(_){document.documentElement.setAttribute("data-theme","dark");}})();</script>
   <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
@@ -39,25 +39,25 @@
 
   <main>
     <div class="wrap">
-      <section class="page-head">
-        <div class="section-kicker">
-          <span class="crimson-dot" aria-hidden="true"></span>
-          <span>Private Deployment &amp; Corporate Billing</span>
+      <div class="launch-shell">
+        <section class="page-head">
+          <div class="section-kicker">
+            <span class="crimson-dot" aria-hidden="true"></span>
+            <span>Private Deployment &amp; Billing</span>
+          </div>
+          <h1 class="page-title">OROCHI Console.</h1>
+          <p class="page-sub">
+            Launch a frontier model inside your Hugging Face account or manage your flat monthly subscription and UK VAT receipts.
+          </p>
+        </section>
+
+        <div class="console-tabs" role="tablist" aria-label="Console Sections">
+          <button type="button" class="console-tab is-active" role="tab" aria-selected="true" data-console-tab="deploy">Launch Model</button>
+          <button type="button" class="console-tab" role="tab" aria-selected="false" data-console-tab="billing">Billing &amp; Invoices</button>
         </div>
-        <h1 class="page-title">OROCHI Console.</h1>
-        <p class="page-sub">
-          Launch a frontier model inside your Hugging Face account or issue an official Dataverse Consulting Limited UK VAT Tax Invoice.
-        </p>
-      </section>
 
-      <div class="console-tabs" role="tablist" aria-label="Console Sections">
-        <button type="button" class="console-tab is-active" role="tab" aria-selected="true" data-console-tab="deploy">Launch Model</button>
-        <button type="button" class="console-tab" role="tab" aria-selected="false" data-console-tab="billing">Billing &amp; Invoices</button>
-      </div>
-
-      <!-- TAB 1: CALM ZERO-TERMINAL LAUNCH MODEL -->
-      <section data-console-panel="deploy" aria-label="Launch Model">
-        <div class="launch-shell" style="margin-left: 0; padding-bottom: 64px;">
+        <!-- TAB 1: CALM ZERO-TERMINAL LAUNCH MODEL -->
+        <section data-console-panel="deploy" aria-label="Launch Model" style="padding-bottom: 64px;">
           <div class="glass-card launch-card">
             <div>
               <div class="card-head" style="margin-bottom: 14px;">
@@ -118,7 +118,7 @@
 
             <div class="launch-cta-row">
               <a class="btn btn-primary" href="https://ui.endpoints.huggingface.co/new" target="_blank" rel="noopener noreferrer">Open Hugging Face Endpoints &rarr;</a>
-              <button type="button" class="btn btn-secondary" data-console-tab="billing">Billing &amp; UK VAT Invoice</button>
+              <button type="button" class="btn btn-secondary" data-console-tab="billing">Billing &amp; Invoices</button>
             </div>
 
             <details class="cli-disclosure">
@@ -131,180 +131,82 @@
               </div>
             </details>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- TAB 2: BILLING & INVOICES -->
-      <section data-console-panel="billing" aria-label="Billing and Invoices" hidden>
-        <div class="stack-20" style="padding-bottom: 64px;">
-          <div class="glass-card">
-            <div class="card-head">
+        <!-- TAB 2: SUBSCRIPTION & BILLING (AUTOMATIC STRIPE + RECEIPTS) -->
+        <section data-console-panel="billing" aria-label="Subscription and Billing" hidden style="padding-bottom: 64px;">
+          <div class="stack-20">
+            <div class="glass-card launch-card">
               <div>
-                <h2 class="card-title">Select License Plan</h2>
-                <p class="card-desc">Flat monthly pricing. £0 per million tokens.</p>
+                <div class="card-head" style="margin-bottom: 14px;">
+                  <div>
+                    <h2 class="card-title">Subscription &amp; Billing</h2>
+                    <p class="card-desc">Choose a flat monthly plan. £0 per million tokens.</p>
+                  </div>
+                  <span class="tag">GBP · Automatic UK VAT</span>
+                </div>
+
+                <div class="billing-plan-grid" id="billing-plan-grid">
+                  <button type="button" class="billing-plan-card" data-billing-plan="free">
+                    <span class="plan-name">Free</span>
+                    <span class="plan-price" style="font-size: 1.65rem; margin-bottom: 4px;">£0</span>
+                    <span class="card-desc">Key <code class="inline-code">trial</code> · Private HF trial</span>
+                  </button>
+
+                  <button type="button" class="billing-plan-card is-selected" data-billing-plan="starter">
+                    <span class="plan-name">Starter</span>
+                    <span class="plan-price" style="font-size: 1.65rem; margin-bottom: 4px;">£29<span>/mo + VAT</span></span>
+                    <span class="card-desc">1 production endpoint · Unlimited tokens</span>
+                  </button>
+
+                  <button type="button" class="billing-plan-card" data-billing-plan="team">
+                    <span class="plan-name">Team</span>
+                    <span class="plan-price" style="font-size: 1.65rem; margin-bottom: 4px;">£99<span>/mo + VAT</span></span>
+                    <span class="card-desc">5 production endpoints · Priority support</span>
+                  </button>
+                </div>
               </div>
-              <span class="tag">GBP · UK VAT Registered</span>
+
+              <!-- Native Embedded Stripe Subscribe & Pay Panel -->
+              <div>
+                <div class="card-head" style="margin-bottom: 12px;">
+                  <div>
+                    <h3 class="card-title" style="font-size: 1rem;">Subscribe &amp; Pay</h3>
+                    <p class="card-desc">Native embedded card and Apple Pay checkout via Stripe.</p>
+                  </div>
+                  <div class="stripe-method-pills">
+                    <span class="tag">Card</span>
+                    <span class="tag">Apple Pay</span>
+                  </div>
+                </div>
+
+                <div id="orochi-stripe-mount" class="stripe-mount-box" data-stripe-mount="true"></div>
+              </div>
             </div>
 
-            <div class="billing-plan-grid" id="billing-plan-grid">
-              <button type="button" class="billing-plan-card" data-billing-plan="free">
-                <span class="plan-name">Free</span>
-                <span class="plan-price" style="font-size: 1.65rem; margin-bottom: 4px;">£0</span>
-                <span class="card-desc">Key <code class="inline-code">trial</code> · Private HF trial</span>
-              </button>
-
-              <button type="button" class="billing-plan-card is-selected" data-billing-plan="starter">
-                <span class="plan-name">Starter</span>
-                <span class="plan-price" style="font-size: 1.65rem; margin-bottom: 4px;">£29<span>/mo + VAT</span></span>
-                <span class="card-desc">1 production endpoint · Unlimited tokens</span>
-              </button>
-
-              <button type="button" class="billing-plan-card" data-billing-plan="team">
-                <span class="plan-name">Team</span>
-                <span class="plan-price" style="font-size: 1.65rem; margin-bottom: 4px;">£99<span>/mo + VAT</span></span>
-                <span class="card-desc">5 endpoints · Corporate PO &amp; UK VAT invoice</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="grid-2">
+            <!-- Invoices & Receipts Empty-State List -->
             <div class="glass-card">
-              <div class="card-head">
+              <div class="card-head" style="margin-bottom: 12px;">
                 <div>
-                  <h2 class="card-title">Embedded Card &amp; Apple Pay</h2>
-                  <p class="card-desc">Ready for embedded Stripe Elements checkout directly inside this panel.</p>
+                  <h2 class="card-title">Invoices &amp; Receipts</h2>
+                  <p class="card-desc">Issued automatically by Dataverse Consulting Limited (UK Co. 15742967 · ICO C2123737).</p>
                 </div>
-                <span class="tag">Stripe Elements</span>
+                <span class="tag">UK VAT PDF</span>
               </div>
 
-              <div id="orochi-stripe-mount" class="stripe-mount-box" data-stripe-mount="true"></div>
-
-              <div class="spec-rows" style="margin-top: 20px;">
-                <div class="spec-row">
-                  <span class="spec-key">Supplier</span>
-                  <span class="spec-val">Dataverse Consulting Limited</span>
-                </div>
-                <div class="spec-row">
-                  <span class="spec-key">UK Company No.</span>
-                  <span class="spec-val mono">15742967</span>
-                </div>
-                <div class="spec-row">
-                  <span class="spec-key">UK ICO Ref</span>
-                  <span class="spec-val mono">C2123737</span>
-                </div>
-                <div class="spec-row">
-                  <span class="spec-key">Billing Desk</span>
-                  <span class="spec-val mono">vinn.joseph@Juvina.onmicrosoft.com</span>
+              <div class="copy-rows">
+                <div class="copy-row" style="padding: 20px 18px;">
+                  <div class="copy-row-main">
+                    <span class="card-desc">No invoices yet. Your UK VAT PDF receipts from Dataverse Consulting Limited appear here automatically after each payment.</span>
+                  </div>
                 </div>
               </div>
-            </div>
-
-            <div class="glass-card">
-              <div class="card-head">
-                <div>
-                  <h2 class="card-title">Official UK VAT Tax Invoice</h2>
-                  <p class="card-desc">Generate and print or save an HMRC-compliant PDF invoice immediately.</p>
-                </div>
-                <span class="tag tag-crimson">20% UK VAT</span>
-              </div>
-
-              <form id="invoice-gen-form" class="stack-20" style="gap: 14px;">
-                <div class="form-row-2">
-                  <div class="form-field">
-                    <label for="bill-company">Company Name</label>
-                    <input id="bill-company" type="text" class="form-input" placeholder="Acme AI Ltd" required />
-                  </div>
-                  <div class="form-field">
-                    <label for="bill-email">Billing Email</label>
-                    <input id="bill-email" type="email" class="form-input" placeholder="finance@company.com" required />
-                  </div>
-                </div>
-
-                <div class="form-row-2">
-                  <div class="form-field">
-                    <label for="bill-country">Tax Country</label>
-                    <select id="bill-country" class="form-select">
-                      <option value="GB">United Kingdom (20% UK VAT)</option>
-                      <option value="US">United States (0% Non-UK B2B)</option>
-                      <option value="DE">Germany (0% Non-UK B2B)</option>
-                      <option value="FR">France (0% Non-UK B2B)</option>
-                      <option value="NL">Netherlands (0% Non-UK B2B)</option>
-                      <option value="CH">Switzerland (0% Non-UK B2B)</option>
-                      <option value="CA">Canada (0% Non-UK B2B)</option>
-                      <option value="AU">Australia (0% Non-UK B2B)</option>
-                      <option value="JP">Japan (0% Non-UK B2B)</option>
-                      <option value="SG">Singapore (0% Non-UK B2B)</option>
-                    </select>
-                  </div>
-                  <div class="form-field">
-                    <label for="bill-vat">VAT / Tax ID (optional)</label>
-                    <input id="bill-vat" type="text" class="form-input mono" placeholder="GB123456789" />
-                  </div>
-                </div>
-
-                <div class="form-row-2">
-                  <div class="form-field">
-                    <label for="bill-plan">Plan</label>
-                    <select id="bill-plan" class="form-select">
-                      <option value="starter">Starter: £29/mo + VAT (1 endpoint)</option>
-                      <option value="team">Team: £99/mo + VAT (5 endpoints)</option>
-                    </select>
-                  </div>
-                  <div class="form-field">
-                    <label for="bill-po">PO Reference (optional)</label>
-                    <input id="bill-po" type="text" class="form-input mono" placeholder="PO-2026-041" />
-                  </div>
-                </div>
-
-                <div class="vat-preview-box">
-                  <div class="vat-preview-row">
-                    <span>Net Subtotal</span>
-                    <span class="mono" id="vat-preview-net">£29.00</span>
-                  </div>
-                  <div class="vat-preview-row">
-                    <span id="vat-preview-label">UK VAT (20%)</span>
-                    <span class="mono" id="vat-preview-tax">£5.80</span>
-                  </div>
-                  <div class="vat-preview-row is-total">
-                    <span>Total Due (GBP)</span>
-                    <span class="mono" id="vat-preview-total">£34.80</span>
-                  </div>
-                </div>
-
-                <button type="submit" class="btn btn-primary btn-full" id="issue-invoice-btn">
-                  Preview &amp; Print UK VAT Tax Invoice
-                </button>
-              </form>
             </div>
           </div>
-
-          <div class="glass-card" id="saved-invoices-card" hidden>
-            <div class="card-head">
-              <h2 class="card-title">Generated Invoices</h2>
-              <span class="tag" id="invoices-count-tag">0 invoices</span>
-            </div>
-            <div class="table-scroll" id="invoices-table-wrap"></div>
-          </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   </main>
-
-  <!-- PRINTABLE OFFICIAL UK VAT TAX INVOICE MODAL -->
-  <div id="invoice-print-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="inv-modal-title">
-    <div class="modal-backdrop" data-close-invoice></div>
-    <div class="invoice-modal-card">
-      <div class="invoice-modal-toolbar">
-        <strong id="inv-modal-title" style="font-size: 0.88rem;">Official UK Corporate Tax Invoice</strong>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <button type="button" class="btn btn-primary btn-sm" id="print-invoice-btn">Print / Save PDF</button>
-          <a class="btn btn-secondary btn-sm" id="email-invoice-btn" href="mailto:vinn.joseph@Juvina.onmicrosoft.com">Email Billing Desk</a>
-          <button type="button" class="copy-btn" data-close-invoice aria-label="Close">Close</button>
-        </div>
-      </div>
-      <div id="invoice-sheet-container"></div>
-    </div>
-  </div>
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
