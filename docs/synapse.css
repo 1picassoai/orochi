@@ -1486,13 +1486,23 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   padding: 7px 16px;
   border-top: 1px solid var(--hairline);
   font-size: 10px;
   color: var(--ink-3);
   background: rgba(6, 6, 9, 0.92);
   white-space: nowrap;
+}
+
+#proof-telemetry-left {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#proof-telemetry-right {
+  flex-shrink: 0;
 }
 
 /* ==========================================================================
@@ -1528,6 +1538,8 @@ a:focus-visible {
   color: #d1fae5;
   text-decoration: none;
   border-bottom: 1px solid rgba(52, 211, 153, 0.35);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color 140ms ease, border-color 140ms ease;
 }
 
