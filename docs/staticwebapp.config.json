@@ -1,6 +1,10 @@
 {
   "routes": [
     {
+      "route": "/synapse",
+      "rewrite": "/synapse.html"
+    },
+    {
       "route": "/console",
       "rewrite": "/console.html"
     },

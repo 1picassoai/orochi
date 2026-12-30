@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OROCHI / SYNAPSE · 1T Kimi-K2 to 7B Local Synaptic Distillation</title>
+  <meta name="description" content="Watch OROCHI Synapse extract full-stack repository invariants from a 1T Kimi-K2 teacher into a local 7B runtime KV-Vault, turning real failing code into verified 5/5 production code live on GPU." />
+  <meta property="og:title" content="OROCHI / SYNAPSE · Live 1T -> 7B Synaptic Memory Proof" />
+  <meta property="og:description" content="Full-viewport live neural showcase proving real before-vs-after code correctness on local 7B GPU inference with Kimi-K2 synaptic memory." />
+  <meta property="og:image" content="https://orochi.juvina.ai/assets/hero-studio.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="color-scheme" content="dark" />
+  <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/synapse.css" />
+</head>
+<body class="syn-body" data-phase="idle">
+  <!-- FULL-BLEED 60 FPS SCULPTED ARTERIAL NEURAL CANVAS -->
+  <canvas id="synapse-canvas" class="syn-canvas" aria-hidden="true"></canvas>
+
+  <!-- MOBILE REPO DRAWER BACKDROP -->
+  <div id="repo-backdrop" class="syn-backdrop" hidden></div>
+
+  <div class="syn-shell">
+    <!-- TOP MINIMAL CINEMA BAR -->
+    <header class="syn-topbar">
+      <div class="syn-topbar-left">
+        <a class="syn-brand" href="/" aria-label="OROCHI Home">
+          <img class="syn-brand-mark" src="/assets/orochi-icon.png" alt="OROCHI" width="22" height="22" />
+          <span class="syn-brand-name">OROCHI</span>
+          <span class="syn-brand-slash" aria-hidden="true">/</span>
+          <span class="syn-brand-sub">SYNAPSE</span>
+        </a>
+        <div class="syn-live-pill" id="syn-gpu-pill">
+          <span class="syn-live-dot" id="syn-gpu-dot" aria-hidden="true"></span>
+          <span class="mono" id="syn-gpu-label">Live Vulkan 1.2 · Qwen2.5-Coder-7B</span>
+        </div>
+      </div>
+
+      <!-- CRISP HAIRLINE 3-TASK SWITCHER -->
+      <nav class="syn-task-bar" role="tablist" aria-label="E-Commerce Engineering Benchmarks">
+        <button type="button" class="syn-task-tab is-active" role="tab" aria-selected="true" data-task="inventory">
+          <span class="syn-task-num">01</span>
+          <span class="syn-task-label">Inventory Race + Rollback</span>
+        </button>
+        <button type="button" class="syn-task-tab" role="tab" aria-selected="false" data-task="stripe">
+          <span class="syn-task-num">02</span>
+          <span class="syn-task-label">Stripe HMAC + Replay</span>
+        </button>
+        <button type="button" class="syn-task-tab" role="tab" aria-selected="false" data-task="checkout">
+          <span class="syn-task-num">03</span>
+          <span class="syn-task-label">Checkout N+1 + Optimistic UI</span>
+        </button>
+      </nav>
+
+      <div class="syn-topbar-right">
+        <button type="button" class="syn-hairline-btn syn-mobile-repo-btn" id="btn-toggle-repo" aria-expanded="false" aria-controls="repo-rail">
+          Repo (9)
+        </button>
+        <a class="syn-nav-link" href="/">Home</a>
+        <a class="syn-nav-link" href="/deploy">Deploy</a>
+        <a class="syn-nav-link syn-star-link" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener noreferrer" aria-label="OROCHI on GitHub">
+          <span aria-hidden="true">&#9733;</span>
+          <span id="syn-gh-stars">46</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- 3-ZONE LIVING NEURAL CINEMA -->
+    <div class="syn-workspace">
+      <!-- ZONE 1: LEFT RAIL (FULL-STACK E-COMMERCE REPO EXPLORER) -->
+      <aside id="repo-rail" class="syn-repo-rail" aria-label="shopforge-commerce repository explorer">
+        <div class="syn-rail-head">
+          <div class="syn-rail-head-top">
+            <span class="syn-rail-title mono">shopforge-commerce/</span>
+            <button type="button" class="syn-rail-close" id="btn-close-repo" aria-label="Close repository explorer">&times;</button>
+          </div>
+          <div class="syn-rail-meta mono">
+            <span>React · TS · Prisma</span>
+            <span id="repo-indexed-count">9 files</span>
+          </div>
+        </div>
+
+        <div class="syn-repo-tree" id="repo-tree" role="list">
+          <div class="syn-tree-group">
+            <div class="syn-tree-folder mono">frontend / src</div>
+
+            <button type="button" class="syn-file-row" role="listitem" data-file="frontend/src/components/CartDrawer.tsx">
+              <span class="syn-file-path">components/<strong>CartDrawer.tsx</strong></span>
+              <span class="syn-file-tag mono">TSX</span>
+              <span class="repo-node-dot" aria-hidden="true"></span>
+            </button>
+
+            <button type="button" class="syn-file-row" role="listitem" data-file="frontend/src/hooks/useCheckout.ts">
+              <span class="syn-file-path">hooks/<strong>useCheckout.ts</strong></span>
+              <span class="syn-file-tag mono">TS</span>
+              <span class="repo-node-dot" aria-hidden="true"></span>
+            </button>
+
+            <button type="button" class="syn-file-row" role="listitem" data-file="frontend/src/store/cartStore.ts">
+              <span class="syn-file-path">store/<strong>cartStore.ts</strong></span>
+              <span class="syn-file-tag mono">TS</span>
+              <span class="repo-node-dot" aria-hidden="true"></span>
+            </button>
+
+            <button type="button" class="syn-file-row" role="listitem" data-file="frontend/src/pages/ProductGrid.tsx">
+              <span class="syn-file-path">pages/<strong>ProductGrid.tsx</strong></span>
+              <span class="syn-file-tag mono">TSX</span>
+              <span class="repo-node-dot" aria-hidden="true"></span>
+            </button>
+          </div>
+
+          <div class="syn-tree-group">
+            <div class="syn-tree-folder mono">backend / src</div>
+
+            <button type="button" class="syn-file-row" role="listitem" data-file="backend/src/routes/stripeWebhook.ts">
+              <span class="syn-file-path">routes/<strong>stripeWebhook.ts</strong></span>
+              <span class="syn-file-tag mono">TS</span>
+              <span class="repo-node-dot" aria-hidden="true"></span>
+            </button>
+
+            <button type="button" class="syn-file-row" role="listitem" data-file="backend/src/services/inventoryLock.ts">
+              <span class="syn-file-path">services/<strong>inventoryLock.ts</strong></span>
+              <span class="syn-file-tag mono">TS</span>
+              <span class="repo-node-dot" aria-hidden="true"></span>
+            </button>
+
+            <button type="button" class="syn-file-row" role="listitem" data-file="backend/src/middleware/authGuard.ts">
+              <span class="syn-file-path">middleware/<strong>authGuard.ts</strong></span>
+              <span class="syn-file-tag mono">TS</span>
+              <span class="repo-node-dot" aria-hidden="true"></span>
+            </button>
+          </div>
+
+          <div class="syn-tree-group">
+            <div class="syn-tree-folder mono">schema &amp; config</div>
+
+            <button type="button" class="syn-file-row" role="listitem" data-file="prisma/schema.prisma">
+              <span class="syn-file-path">prisma/<strong>schema.prisma</strong></span>
+              <span class="syn-file-tag mono">ORM</span>
+              <span class="repo-node-dot" aria-hidden="true"></span>
+            </button>
+
+            <button type="button" class="syn-file-row" role="listitem" data-file="tailwind.config.ts">
+              <span class="syn-file-path"><strong>tailwind.config.ts</strong></span>
+              <span class="syn-file-tag mono">CFG</span>
+              <span class="repo-node-dot" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="syn-repo-foot mono">
+          <span>Click any file to inspect source</span>
+        </div>
+      </aside>
+
+      <!-- ZONE 2: CENTER STAGE (DUAL-HEMISPHERE NEURAL ARENA & LIVE INVARIANT STREAM) -->
+      <main class="syn-stage">
+        <div class="syn-stage-header">
+          <div class="syn-kicker mono">
+            <span class="syn-kicker-dot" aria-hidden="true"></span>
+            <span id="stage-kicker-text">SYNAPTIC MEMORY DISTILLATION · 1T KIMI-K2 -&gt; 7B LOCAL</span>
+          </div>
+          <h1 class="syn-stage-title">One trillion teacher. Seven billion runtime.</h1>
+          <p class="syn-stage-sub" id="stage-task-desc">
+            Watch a live local 7B model fail repo-specific concurrency invariants, ingest 6 Kimi-K2 rules into its KV-Vault, and pass 5/5 checks on the exact same GPU.
+          </p>
+        </div>
+
+        <!-- OPEN NEURAL ARENA (ARTERIES GLOW DIRECTLY THROUGH THIS SPACE) -->
+        <section class="syn-arena" id="syn-arena" aria-label="Live Dual-Hemisphere Neural Network">
+          <!-- RIGHT HEMISPHERE: 1T KIMI-K2 TEACHER -->
+          <div class="syn-node syn-node-teacher" id="node-teacher">
+            <div class="syn-node-reticle" id="anchor-teacher" aria-hidden="true">
+              <span class="syn-reticle-core"></span>
+            </div>
+            <div class="syn-node-body">
+              <div class="syn-node-eyebrow mono">TEACHER HEMISPHERE</div>
+              <div class="syn-node-title">1T KIMI-K2 TEACHER</div>
+              <div class="syn-node-status mono" id="teacher-status">Frontier Teacher · Standby</div>
+              <div class="syn-node-meta mono">1T MoE · Repo Invariant Extractor</div>
+            </div>
+          </div>
+
+          <!-- LEFT HEMISPHERE: LOCAL 7B STUDENT -->
+          <div class="syn-node syn-node-student" id="node-student">
+            <div class="syn-node-reticle" id="anchor-student" aria-hidden="true">
+              <span class="syn-reticle-core"></span>
+            </div>
+            <div class="syn-node-body">
+              <div class="syn-node-eyebrow mono">STUDENT HEMISPHERE</div>
+              <div class="syn-node-title">LOCAL 7B STUDENT</div>
+              <div class="syn-node-status mono" id="student-status">Unsynced · Ready for Baseline</div>
+              <div class="syn-node-meta mono" id="student-meta">Qwen2.5-Coder-7B · Vulkan 1.2</div>
+            </div>
+          </div>
+
+          <!-- LIVE SYNAPTIC INVARIANT STREAM (6 RULES PULSING INTO KV-VAULT) -->
+          <div class="syn-invariants-dock" aria-label="Extracted Repository Invariants">
+            <div class="syn-invariants-head mono">
+              <span>KV-VAULT INVARIANT STREAM</span>
+              <span id="invariants-counter">0 / 6 LOCKED</span>
+            </div>
+            <ol class="syn-invariants-list" id="invariants-list"></ol>
+          </div>
+        </section>
+
+        <!-- BOTTOM MINIMAL TELEMETRY TICKER & PRIMARY CINEMA CTA -->
+        <footer class="syn-telemetry-bar">
+          <div class="syn-telemetry-metrics mono">
+            <div class="syn-metric">
+              <span class="syn-metric-label">RULES LOCKED</span>
+              <span class="syn-metric-val" id="metric-rules">0 / 6</span>
+            </div>
+            <div class="syn-metric">
+              <span class="syn-metric-label">KV PREFIX</span>
+              <span class="syn-metric-val" id="metric-kv">--</span>
+            </div>
+            <div class="syn-metric">
+              <span class="syn-metric-label">7B PASS RATE</span>
+              <span class="syn-metric-val" id="metric-pass">--</span>
+            </div>
+            <div class="syn-metric syn-metric-hide-sm">
+              <span class="syn-metric-label">GPU SPEED</span>
+              <span class="syn-metric-val" id="metric-tps">Live</span>
+            </div>
+          </div>
+
+          <div class="syn-telemetry-actions">
+            <button type="button" class="syn-hairline-btn" id="btn-inspect-diff" disabled>Inspect Diff</button>
+            <button type="button" class="syn-hairline-btn" id="btn-reset">Reset</button>
+            <button type="button" class="syn-primary-btn" id="btn-ignite">
+              <span class="syn-primary-dot" aria-hidden="true"></span>
+              <span id="btn-ignite-label">Ignite Synaptic Link</span>
+            </button>
+          </div>
+        </footer>
+      </main>
+
+      <!-- ZONE 3: RIGHT RAIL (REAL LIVE BEFORE-VS-AFTER PROOF ENGINE) -->
+      <aside class="syn-proof-rail" aria-label="Live Before and After Proof Engine">
+        <div class="syn-proof-anchor" id="anchor-proof" aria-hidden="true"></div>
+
+        <div class="syn-proof-head">
+          <div class="syn-proof-title-row">
+            <span class="syn-phase-badge mono" id="proof-phase-badge">STANDBY</span>
+            <div class="syn-view-tabs" role="tablist" aria-label="Proof Output View">
+              <button type="button" class="syn-view-tab is-active" role="tab" aria-selected="true" data-proof-view="before" id="tab-view-before">Before</button>
+              <button type="button" class="syn-view-tab" role="tab" aria-selected="false" data-proof-view="after" id="tab-view-after">After</button>
+              <button type="button" class="syn-view-tab" role="tab" aria-selected="false" data-proof-view="diff" id="tab-view-diff">Diff</button>
+            </div>
+          </div>
+          <div class="syn-prompt-box">
+            <div class="syn-prompt-label mono">
+              <span>LIVE PROMPT -&gt; /api/live-chat</span>
+              <span id="proof-source-tag">READY</span>
+            </div>
+            <p class="syn-prompt-text mono" id="proof-prompt-text"></p>
+          </div>
+        </div>
+
+        <!-- 5 REAL DETERMINISTIC CHECKS -->
+        <section class="syn-checks-section" aria-label="Deterministic Code Verification Checks">
+          <div class="syn-checks-head mono">
+            <span>DETERMINISTIC CHECKS</span>
+            <span class="syn-score-pill" id="checks-score-pill">0 / 5 PENDING</span>
+          </div>
+          <div class="syn-score-meter" id="checks-meter" aria-hidden="true">
+            <span class="syn-meter-seg"></span>
+            <span class="syn-meter-seg"></span>
+            <span class="syn-meter-seg"></span>
+            <span class="syn-meter-seg"></span>
+            <span class="syn-meter-seg"></span>
+          </div>
+          <ul class="syn-checks-list" id="checks-list"></ul>
+        </section>
+
+        <!-- LIVE STREAMING CODE / DIFF VIEWER -->
+        <section class="syn-code-section" aria-label="Live Generated Code Output">
+          <div class="syn-code-bar mono">
+            <span id="proof-code-title">ACT I · 7B ALONE (ZERO INVARIANTS)</span>
+            <button type="button" class="syn-copy-btn" id="btn-copy-proof" disabled>Copy</button>
+          </div>
+          <div class="syn-code-scroll" id="proof-code-viewport" aria-live="polite">
+            <div class="syn-code-empty mono">
+              <div class="syn-empty-lead">Press Ignite Synaptic Link to run live proof.</div>
+              <div class="syn-empty-sub">Act I queries 7B alone -> Act II surges 6 Kimi-K2 invariants -> Act III re-runs the exact same prompt on 7B.</div>
+            </div>
+          </div>
+          <div class="syn-code-foot mono">
+            <span id="proof-telemetry-left">Endpoint: /api/live-chat</span>
+            <span id="proof-telemetry-right">Waiting</span>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- SLIDE-OVER FILE SOURCE INSPECTOR MODAL -->
+  <div id="file-inspector" class="syn-inspector" role="dialog" aria-modal="true" aria-labelledby="inspector-filename" hidden>
+    <div class="syn-inspector-scrim" id="inspector-scrim"></div>
+    <div class="syn-inspector-sheet">
+      <div class="syn-inspector-head">
+        <div>
+          <div class="syn-inspector-eyebrow mono">shopforge-commerce</div>
+          <h2 class="syn-inspector-title mono" id="inspector-filename">file.ts</h2>
+        </div>
+        <div class="syn-inspector-actions">
+          <button type="button" class="syn-hairline-btn" id="btn-copy-source">Copy</button>
+          <button type="button" class="syn-hairline-btn" id="btn-close-inspector" aria-label="Close file viewer">Close</button>
+        </div>
+      </div>
+      <div class="syn-inspector-note mono" id="inspector-note"></div>
+      <div class="syn-inspector-body">
+        <pre class="syn-inspector-pre"><code id="inspector-code"></code></pre>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="/synapse.js"></script>
+  <script defer src="/orochi-telemetry.js"></script>
+</body>
+</html>
