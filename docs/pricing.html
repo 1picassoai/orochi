@@ -28,13 +28,18 @@
         <a href="./index.html#containers">Containers</a>
         <a href="./deploy.html">Deploy on HF</a>
         <a href="./pricing.html" class="is-active">Pricing</a>
+        <a href="./legal.html#contact" data-open-contact>Contact</a>
       </nav>
       <div class="header-actions">
         <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch color theme" title="Toggle dark / light theme">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <button type="button" class="btn btn-accent btn-sm" data-open-license data-checkout-link>Get License · £199/mo</button>
+        <a
+          class="btn btn-accent btn-sm"
+          data-stripe-checkout
+          href="mailto:vinn.joseph@Juvina.onmicrosoft.com?subject=OROCHI-Serve%20Pro%20License%20(%C2%A3199%2Fmo)"
+        >Get License · £199/mo</a>
       </div>
     </div>
   </header>
@@ -88,71 +93,21 @@
             <li><strong>Offline signed key</strong> (<code class="inline-code">oro_lic_...</code>), zero phone-home</li>
             <li>Cancel anytime · UK VAT invoice &amp; direct support</li>
           </ul>
-          <button type="button" class="btn btn-accent" data-open-license data-checkout-link>Get Pro License</button>
+          <a
+            class="btn btn-accent btn-stripe"
+            data-stripe-checkout
+            href="mailto:vinn.joseph@Juvina.onmicrosoft.com?subject=OROCHI-Serve%20Pro%20License%20(%C2%A3199%2Fmo)"
+          >
+            <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span>Subscribe via Stripe · £199/mo</span>
+          </a>
+          <p class="plan-trust">
+            Secured by Stripe · UK VAT invoice included · Cancel anytime
+          </p>
           <p class="plan-footnote">
-            Issued by Dataverse Consulting Limited (UK Company No. 15742967).
+            Issued by Dataverse Consulting Limited (UK Company No. 15742967). Need volume packs or a PO? <a class="plan-contact-link" href="./legal.html#contact" data-open-contact>Contact sales</a>.
           </p>
         </article>
-      </section>
-
-      <section id="request-license" class="inline-license-panel" hidden aria-labelledby="request-heading">
-        <div class="inline-license-head">
-          <div>
-            <h2 id="request-heading">Request your Pro License key or UK VAT invoice</h2>
-            <p>We issue your signed offline key (<code class="inline-code">oro_lic_...</code>) and payment link or UK VAT invoice within 2 business hours.</p>
-          </div>
-          <button type="button" class="close-panel-btn" data-close-license aria-label="Close license request form">Close</button>
-        </div>
-
-        <form id="license-form" class="license-form" novalidate>
-          <input type="text" name="website" class="hp-field" tabindex="-1" autocomplete="off" aria-hidden="true" />
-
-          <div class="form-row">
-            <div class="field">
-              <label for="req-email">Work email *</label>
-              <input id="req-email" name="email" type="email" required placeholder="you@company.com" autocomplete="email" />
-            </div>
-            <div class="field">
-              <label for="req-company">Company name *</label>
-              <input id="req-company" name="company" type="text" required placeholder="Acme Labs Ltd" autocomplete="organization" />
-            </div>
-          </div>
-
-          <div class="form-row">
-            <div class="field">
-              <label for="req-endpoints">Endpoints</label>
-              <select id="req-endpoints" name="endpoints">
-                <option value="1">1 endpoint (£199/mo + VAT)</option>
-                <option value="2">2 endpoints (£398/mo + VAT)</option>
-                <option value="3">3 endpoints (£597/mo + VAT)</option>
-                <option value="5">5+ endpoints (Volume pack)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="req-billing">Billing method</label>
-              <select id="req-billing" name="billing">
-                <option value="Card / Payment Link">Card / Payment Link</option>
-                <option value="UK VAT Invoice / PO">UK VAT Invoice / PO</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="field">
-            <label for="req-model">Target Hugging Face model (optional)</label>
-            <input id="req-model" name="model" type="text" placeholder="e.g. Qwen/Qwen2.5-32B-Instruct or Llama / Gemma" />
-          </div>
-
-          <div class="form-actions">
-            <button type="submit" class="btn btn-accent" id="req-submit">Request Pro Key &amp; Invoice</button>
-            <a
-              class="btn btn-outline btn-sm"
-              id="req-mailto-direct"
-              href="mailto:vinn.joseph@Juvina.onmicrosoft.com?subject=OROCHI%20Pro%20License%20Request%20(%C2%A3199%2Fmo)"
-            >Or Email Sales Directly</a>
-          </div>
-
-          <div id="req-status" class="form-status" role="status" aria-live="polite" hidden></div>
-        </form>
       </section>
     </div>
   </main>
@@ -164,6 +119,7 @@
         <a href="./deploy.html">Deploy</a>
         <a href="./pricing.html">Pricing</a>
         <a href="./legal.html">Legal</a>
+        <a href="./legal.html#contact" data-open-contact>Contact</a>
       </div>
     </div>
   </footer>

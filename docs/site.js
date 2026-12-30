@@ -3,6 +3,9 @@
 
   var SALES_EMAIL = "vinn.joseph@Juvina.onmicrosoft.com";
   var THEME_KEY = "orochi_theme";
+  var STRIPE_FALLBACK_MAILTO =
+    "mailto:" + SALES_EMAIL +
+    "?subject=" + encodeURIComponent("OROCHI-Serve Pro License (£199/mo)");
 
   // Dark / Light theme toggle (persisted in localStorage, synced with inline head script)
   function currentTheme() {
@@ -42,7 +45,7 @@
     if (mq.addEventListener) mq.addEventListener("change", onSystemChange);
   }
 
-  // 1-click Copy buttons for container URIs, env vars, and curl commands
+  // 1-click Copy buttons for container URIs, env vars, curl commands, and contact email
   document.addEventListener("click", function (event) {
     var btn = event.target.closest("[data-copy]");
     if (!btn) return;
@@ -84,136 +87,125 @@
     } catch (_) {}
   }
 
-  // Inline Pro License Request panel (or hosted Stripe/Paddle checkout if window.OROCHI_CHECKOUT_URL is set)
-  var panel = document.getElementById("request-license");
-  var hasHostedCheckout = typeof window.OROCHI_CHECKOUT_URL === "string" && window.OROCHI_CHECKOUT_URL.length > 0;
+  // Clean Stripe Checkout Flow
+  // Set window.OROCHI_STRIPE_LINK = "https://buy.stripe.com/..." to route directly to Stripe Payment Link.
+  // Until set, checkout CTAs fall back cleanly to mailto: with prefilled Pro License subject.
+  function getStripeLink() {
+    var raw = typeof window.OROCHI_STRIPE_LINK === "string" ? window.OROCHI_STRIPE_LINK.trim() : "";
+    return /^https?:\/\//i.test(raw) ? raw : "";
+  }
 
-  function openLicensePanel() {
-    if (hasHostedCheckout) {
-      window.open(window.OROCHI_CHECKOUT_URL, "_blank", "noopener");
-      return;
+  function syncStripeLinks() {
+    var stripeUrl = getStripeLink();
+    var links = document.querySelectorAll("[data-stripe-checkout]");
+    for (var i = 0; i < links.length; i++) {
+      var el = links[i];
+      if (stripeUrl) {
+        el.setAttribute("href", stripeUrl);
+        el.setAttribute("target", "_blank");
+        el.setAttribute("rel", "noopener noreferrer");
+      } else {
+        el.setAttribute("href", STRIPE_FALLBACK_MAILTO);
+        el.removeAttribute("target");
+        el.removeAttribute("rel");
+      }
     }
-    if (!panel) return;
-    panel.hidden = false;
-    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    var emailInput = document.getElementById("req-email");
-    if (emailInput) {
-      window.setTimeout(function () { emailInput.focus(); }, 180);
+  }
+
+  syncStripeLinks();
+
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest("[data-stripe-checkout]");
+    if (!link) return;
+    var stripeUrl = getStripeLink();
+    if (stripeUrl) {
+      event.preventDefault();
+      window.open(stripeUrl, "_blank", "noopener,noreferrer");
+    }
+  });
+
+  // Contact Modal (works across all 4 pages with 1-click Copy email + UK company details)
+  var contactModal = null;
+  var lastFocused = null;
+
+  function ensureContactModal() {
+    if (contactModal) return contactModal;
+    var wrap = document.createElement("div");
+    wrap.id = "contact-modal";
+    wrap.className = "contact-modal";
+    wrap.hidden = true;
+    wrap.setAttribute("role", "dialog");
+    wrap.setAttribute("aria-modal", "true");
+    wrap.setAttribute("aria-labelledby", "contact-modal-title");
+    wrap.innerHTML =
+      '<div class="contact-modal-backdrop" data-close-contact></div>' +
+      '<div class="contact-modal-card">' +
+        '<div class="contact-modal-head">' +
+          '<div>' +
+            '<div class="contact-modal-eyebrow">Direct Sales &amp; Support</div>' +
+            '<h2 id="contact-modal-title">Contact OROCHI</h2>' +
+          '</div>' +
+          '<button type="button" class="close-panel-btn" data-close-contact aria-label="Close contact dialog">Close</button>' +
+        '</div>' +
+        '<p class="contact-modal-desc">' +
+          'Questions about Hugging Face deployments, multi-endpoint licensing, or UK VAT invoicing? Email our team directly.' +
+        '</p>' +
+        '<div class="contact-email-box">' +
+          '<div class="contact-email-meta">' +
+            '<span class="kv-label">Official Email</span>' +
+            '<a class="contact-email-link" href="mailto:' + SALES_EMAIL + '?subject=' + encodeURIComponent("OROCHI-Serve Inquiry") + '">' + SALES_EMAIL + '</a>' +
+          '</div>' +
+          '<button type="button" class="copy-btn" data-copy="' + SALES_EMAIL + '">Copy Email</button>' +
+        '</div>' +
+        '<div class="contact-modal-actions">' +
+          '<a class="btn btn-accent btn-sm" href="mailto:' + SALES_EMAIL + '?subject=' + encodeURIComponent("OROCHI-Serve Inquiry") + '">Open Email Client</a>' +
+          '<a class="btn btn-outline btn-sm" href="./legal.html#contact" data-close-contact>Terms &amp; Company Info</a>' +
+        '</div>' +
+        '<div class="contact-company-card">' +
+          '<strong>Dataverse Consulting Limited</strong>' +
+          '<span>Company No. 15742967 · ICO Ref C2123737</span>' +
+          '<span>26 Platters Close, Ipswich, IP3 0SG, United Kingdom</span>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(wrap);
+    contactModal = wrap;
+    return wrap;
+  }
+
+  function openContactModal() {
+    var modal = ensureContactModal();
+    lastFocused = document.activeElement;
+    modal.hidden = false;
+    document.body.classList.add("is-modal-open");
+    var closeBtn = modal.querySelector("[data-close-contact].close-panel-btn");
+    if (closeBtn) closeBtn.focus();
+  }
+
+  function closeContactModal() {
+    if (!contactModal || contactModal.hidden) return;
+    contactModal.hidden = true;
+    document.body.classList.remove("is-modal-open");
+    if (lastFocused && typeof lastFocused.focus === "function") {
+      lastFocused.focus();
     }
   }
 
   document.addEventListener("click", function (event) {
-    if (event.target.closest("[data-open-license]")) {
+    var openTrigger = event.target.closest("[data-open-contact]");
+    if (openTrigger) {
       event.preventDefault();
-      openLicensePanel();
+      openContactModal();
       return;
     }
-    if (event.target.closest("[data-close-license]") && panel) {
-      panel.hidden = true;
+    var closeTrigger = event.target.closest("[data-close-contact]");
+    if (closeTrigger) {
+      closeContactModal();
     }
   });
 
-  if (panel && window.location.hash === "#request-license") {
-    panel.hidden = false;
-  }
-
-  // Instant License / Invoice Request Form (POSTs to live /api/request Azure Function with mailto fallback)
-  var form = document.getElementById("license-form");
-  if (form) {
-    var statusEl = document.getElementById("req-status");
-    var submitBtn = document.getElementById("req-submit");
-
-    function normalizeHfUrl(raw) {
-      var s = (raw || "").trim();
-      if (!s) return "https://huggingface.co/inference-endpoints";
-      if (/^https?:\/\/([a-z0-9-]+\.)?huggingface\.co(\/|$)/i.test(s)) return s;
-      if (/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(s)) return "https://huggingface.co/" + s;
-      return "https://huggingface.co/models?search=" + encodeURIComponent(s);
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") {
+      closeContactModal();
     }
-
-    function showStatus(ok, html) {
-      if (!statusEl) return;
-      statusEl.hidden = false;
-      statusEl.className = "form-status " + (ok ? "is-ok" : "is-err");
-      statusEl.innerHTML = html;
-    }
-
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
-      var email = (form.elements.email.value || "").trim();
-      var company = (form.elements.company.value || "").trim();
-      var endpoints = (form.elements.endpoints && form.elements.endpoints.value) || "1";
-      var billing = (form.elements.billing && form.elements.billing.value) || "Card / Payment Link";
-      var model = (form.elements.model && form.elements.model.value || "").trim();
-      var website = form.elements.website ? form.elements.website.value : "";
-
-      if (!email || email.indexOf("@") === -1 || !company) {
-        showStatus(false, "Please enter your work email and company name so we can issue your key or invoice.");
-        return;
-      }
-
-      var payload = {
-        website: website,
-        model_name: "[PRO LICENSE] " + company + " (" + endpoints + "x endpoint)",
-        hf_url: normalizeHfUrl(model),
-        gpu_specs: "HF Inference Endpoints (" + endpoints + " endpoint)",
-        system_specs: "Plan: Pro (£199/mo + VAT) | Billing: " + billing,
-        contact: email,
-        use_case: "Pro license request" + (model ? " | Model: " + model : "")
-      };
-
-      var fallbackMailto = "mailto:" + SALES_EMAIL +
-        "?subject=" + encodeURIComponent("OROCHI Pro License Request: " + company + " (" + endpoints + "x)") +
-        "&body=" + encodeURIComponent(
-          "Company: " + company + "\n" +
-          "Work Email: " + email + "\n" +
-          "Endpoints: " + endpoints + "\n" +
-          "Billing: " + billing + "\n" +
-          "Model: " + (model || "TBD")
-        );
-
-      if (submitBtn) {
-        submitBtn.disabled = true;
-        submitBtn.textContent = "Submitting...";
-      }
-
-      fetch("/api/request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      })
-        .then(function (res) {
-          return res.json().then(function (data) {
-            return { status: res.status, data: data };
-          });
-        })
-        .then(function (result) {
-          if (result.status >= 200 && result.status < 300 && result.data && result.data.ok) {
-            var refId = result.data.id ? " (Ref: <code>" + String(result.data.id).slice(0, 18) + "</code>)" : "";
-            showStatus(
-              true,
-              "<strong>Request received" + refId + ".</strong> We will send your signed Pro key and " +
-              billing.toLowerCase() + " to <strong>" + email.replace(/</g, "&lt;") +
-              "</strong> within 2 business hours. Need it sooner? Email <a href=\"" + fallbackMailto + "\">" + SALES_EMAIL + "</a>."
-            );
-            form.reset();
-          } else {
-            throw new Error((result.data && result.data.error) || "Request endpoint unavailable");
-          }
-        })
-        .catch(function () {
-          showStatus(
-            false,
-            "Direct submission is offline in this environment. <a href=\"" + fallbackMailto +
-            "\">Click here to send your pre-filled license request via email</a> to <strong>" + SALES_EMAIL + "</strong>."
-          );
-        })
-        .finally(function () {
-          if (submitBtn) {
-            submitBtn.disabled = false;
-            submitBtn.textContent = "Request Pro Key & Invoice";
-          }
-        });
-    });
-  }
+  });
 })();
