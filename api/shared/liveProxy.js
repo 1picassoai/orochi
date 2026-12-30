@@ -10,7 +10,7 @@ const MAX_TOTAL_CHARS = 6000;
 const RATE_LIMIT_MAX = 12;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const CONNECT_TIMEOUT_MS = 12_000;
-const TOTAL_TIMEOUT_MS = 43_000;
+const TOTAL_TIMEOUT_MS = 43_500;
 
 // Live verified Vast.ai OROCHI GPU endpoint (env OROCHI_LIVE_UPSTREAM always wins)
 const DEFAULT_LIVE_CONFIG = {

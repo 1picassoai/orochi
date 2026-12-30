@@ -252,7 +252,7 @@
       {
         role: "system",
         content:
-          "You are OROCHI (GLM-5.3-Flash 321B). Output ONLY one clean, complete, bug-free production fenced code block. No intro, no explanation, no trailing notes.",
+          "You are OROCHI (GLM-5.3-Flash 321B). Output ONLY one clean, compact, bug-free production fenced code block (no prose, no ASCII divider banners, minimal comments).",
       },
     ];
     var recent = chatHistory.slice(-6);
