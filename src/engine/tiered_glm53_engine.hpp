@@ -1099,7 +1099,7 @@ public:
     // ---- Attention Sublayer (mHC-4 pre-attn -> KDA OR NoPE-MLA+KPool -> mHC-4 post-attn -> mHC-4 pre-ffn) ----
     // Precondition: X_INPL holds [B, 4*H].
     // Postcondition: X_INPL updated post-attn, Y_MHC_ST holds FFN [pre|post|comb], X_XN holds ffn_norm(pre_collapse(X_INPL))!
-    void run_attn_and_prep_ffn(int il, int pos0, int B) {
+    void run_attn_and_prep_ffn(int il, int pos0, int B, float* fused_rlog_out = nullptr) {
         const auto& L = layers[il];
         const int H   = gcfg.n_embd;
         const int nh  = gcfg.n_head;
@@ -1166,6 +1166,14 @@ public:
             vk.cmd_compute_barrier();
             record_mhc4_pre(L.w_hc_ffn_fn, L.aux_hc_ffn, L.aux_ffn_norm, B);
 
+            if (fused_rlog_out && B == 1 && !L.is_dense_ffn) {
+                vk.cmd_compute_barrier();
+                vk.record_gemv_op({L.w_router, X_XN, Y_ROUT, 0u, 1.0f});
+                vk.submit_chain(Y_ROUT, (size_t)gcfg.n_expert);
+                vk.wait_fence();
+                std::memcpy(fused_rlog_out, vk.b_io.mapped, (size_t)gcfg.n_expert * 4);
+                return;
+            }
             vk.submit_chain_no_readback();
             vk.wait_fence();
             return;
@@ -1267,6 +1275,23 @@ public:
             vk.cmd_compute_barrier();
             record_mhc4_pre(L.w_hc_ffn_fn, L.aux_hc_ffn, L.aux_ffn_norm, B);
 
+            if (fused_rlog_out && B == 1 && !L.is_dense_ffn) {
+                vk.cmd_compute_barrier();
+                vk.record_gemv_op({L.w_router, X_XN, Y_ROUT, 0u, 1.0f});
+                if (track_idx) {
+                    const size_t n_ik = (size_t)B * id_hd;
+                    vk.submit_chain_y_slices({{Y_IDX_K, n_ik}, {Y_IDX_G, n_ik}, {Y_ROUT, (size_t)gcfg.n_expert}});
+                    vk.wait_fence();
+                    const float* io = (const float*)vk.b_io.mapped;
+                    kpool_states[L.dsa_idx].append_tokens(io, io + n_ik, B, L.idx_ape.data(), id_hd, kpool);
+                    std::memcpy(fused_rlog_out, io + 2 * n_ik, (size_t)gcfg.n_expert * 4);
+                } else {
+                    vk.submit_chain(Y_ROUT, (size_t)gcfg.n_expert);
+                    vk.wait_fence();
+                    std::memcpy(fused_rlog_out, vk.b_io.mapped, (size_t)gcfg.n_expert * 4);
+                }
+                return;
+            }
             if (track_idx) {
                 const size_t n_ik = (size_t)B * id_hd;
                 vk.submit_chain_y_slices({{Y_IDX_K, n_ik}, {Y_IDX_G, n_ik}});
@@ -1552,8 +1577,10 @@ public:
             const float swi_sh_lim  = gcfg.shexp_swiglu_limit(il);
             const float swi_exp_lim = gcfg.exp_swiglu_limit(il);
 
-            // 1. Attention sublayer (mHC pre-attn -> KDA or NoPE-MLA -> mHC post-attn -> mHC pre-ffn)
-            run_attn_and_prep_ffn(il, pos, 1);
+            // 1. Attention sublayer (mHC pre-attn -> KDA or NoPE-MLA -> mHC post-attn -> mHC pre-ffn [+ fused router when 100% GPU-resident!])
+            const bool fuse_router = all_exps_resident && !L.is_dense_ffn &&
+                (L.is_kda || !L.has_indexer || (((pos + 1) / gcfg.indexer_kpool) <= gcfg.indexer_top_pools()));
+            run_attn_and_prep_ffn(il, pos, 1, fuse_router ? rlog.data() : nullptr);
 
             if (L.is_dense_ffn) {
                 vk.begin_chain_gpu();
@@ -1570,14 +1597,16 @@ public:
                 continue;
             }
 
-            // 2. MoE Layer: Run F32 router on GPU and read back router logits + X_XN
-            vk.begin_chain_gpu();
-            vk.record_gemv_op({L.w_router, X_XN, Y_ROUT, 0u, 1.0f});
-            vk.submit_chain_two_reads(Y_ROUT, (size_t)gcfg.n_expert, X_XN, (size_t)H);
-            vk.wait_fence();
-            const float* io = (const float*)vk.b_io.mapped;
-            std::memcpy(rlog.data(), io, (size_t)gcfg.n_expert * 4);
-            std::memcpy(xn_cpu.data(), io + gcfg.n_expert, (size_t)H * 4);
+            // 2. MoE Layer: Run F32 router on GPU (skipped when already fused into run_attn_and_prep_ffn!)
+            if (!fuse_router) {
+                vk.begin_chain_gpu();
+                vk.record_gemv_op({L.w_router, X_XN, Y_ROUT, 0u, 1.0f});
+                vk.submit_chain_two_reads(Y_ROUT, (size_t)gcfg.n_expert, X_XN, (size_t)H);
+                vk.wait_fence();
+                const float* io = (const float*)vk.b_io.mapped;
+                std::memcpy(rlog.data(), io, (size_t)gcfg.n_expert * 4);
+                std::memcpy(xn_cpu.data(), io + gcfg.n_expert, (size_t)H * 4);
+            }
 
             int n_sel = 0, sel_ids[16]; float sel_wts[16];
             route_glm53_noaux_tc(gcfg, rlog.data(), L.exp_probs_b.data(), n_sel, sel_ids, sel_wts);

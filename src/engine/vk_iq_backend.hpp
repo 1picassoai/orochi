@@ -467,11 +467,12 @@ public:
             if (slabs[i].buf == VK_NULL_HANDLE) { id = i; break; }
         }
         if (id < 0 || bytes > MAX_SLAB_BYTES) return -1;
+        // Prefer uncached write-combined HOST_COHERENT pinned sysmem (zero CPU cache snoop overhead on GPU PCIe reads!)
         if (!create_buf(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                         slabs[id], true)) {
             if (!create_buf(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
                             slabs[id], true)) return -1;
         }
         slab_used[id] = 0;

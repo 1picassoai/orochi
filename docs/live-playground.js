@@ -29,6 +29,7 @@
   var lastResponseText = "";
   var liveModelLabel = "GLM-5.3-Flash (321B-A18B)";
   var liveGpuLabel = "RTX PRO 6000 96GB";
+  var liveStreamUrl = "https://ceiling-shake-warner-engagement.trycloudflare.com/v1/chat/completions";
   var chatHistory = [];
 
   function stopReveal() {
@@ -261,16 +262,19 @@
     }
     reqMessages.push({ role: "user", content: clean });
 
-    fetch("/api/live-chat", {
+    var targetUrl = liveStreamUrl || "/api/live-chat";
+    fetch(targetUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "text/event-stream, application/json",
       },
       body: JSON.stringify({
+        model: liveModelLabel,
         messages: reqMessages,
         max_tokens: 1536,
         temperature: 0.2,
+        enable_thinking: false,
         stream: true,
       }),
       signal: controller ? controller.signal : undefined,
@@ -353,8 +357,11 @@
                 }
                 nl = sseBuf.indexOf("\n");
               }
-              if (added && readCalls > 1) {
+              if (added) {
                 renderChat(clean, streamed);
+                var liveSec = Math.max(0.05, (lastChunkAt - (firstChunkAt || t0)) / 1000);
+                var liveRate = liveChunks > 1 ? ((liveChunks - 1) / liveSec).toFixed(1) : "...";
+                setBadge("Streaming 321B · " + liveRate + " tok/s · Vulkan 1.2", false);
               }
               return pump();
             });
@@ -535,6 +542,7 @@
         if (!data || !data.ok) return;
         if (data.model) liveModelLabel = data.model;
         if (data.gpu) liveGpuLabel = data.gpu;
+        if (data.stream_url) liveStreamUrl = data.stream_url;
         if (metaEl) {
           var slotsSuffix =
             data.slots && Number(data.slots) > 1
