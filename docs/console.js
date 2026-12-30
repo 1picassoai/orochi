@@ -2,7 +2,6 @@
   "use strict";
 
   var CONTAINER_IMAGE = "ghcr.io/1picassoai/orochi-serve-public:latest";
-  var HF_ENDPOINTS_BASE = "https://ui.endpoints.huggingface.co/new?repository=";
   var USERNAME_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
 
   var FRONTIER_PRESETS = {
@@ -11,55 +10,55 @@
       scale: "1,026B",
       repo: "moonshotai/Kimi-K2-Instruct",
       cardUrl: "https://huggingface.co/moonshotai/Kimi-K2-Instruct",
-      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming"
     },
     "muse-spark": {
       name: "816B Muse-Spark-Open",
       scale: "816B · 1M Context",
       repo: "unsloth/Muse-Spark-Open-816B-A42B-GGUF",
       cardUrl: "https://huggingface.co/unsloth/Muse-Spark-Open-816B-A42B-GGUF",
-      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming"
     },
     "deepseek-v41": {
       name: "763B DeepSeek-V4.1",
       scale: "763B",
       repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
       cardUrl: "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
-      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming"
     },
     "glm-5": {
       name: "744B GLM-5",
       scale: "744B",
       repo: "zai-org/GLM-5",
       cardUrl: "https://huggingface.co/zai-org/GLM-5",
-      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming"
     },
     "deepseek-r1": {
       name: "671B DeepSeek-R1",
       scale: "671B",
       repo: "deepseek-ai/DeepSeek-R1-0528",
       cardUrl: "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528",
-      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming"
     },
     "glm-53-flash": {
       name: "321B GLM-5.3-Flash",
       scale: "321B (mHC-4 + KDA + NoPE-MLA)",
       repo: "zai-org/GLM-5.3-Flash",
       cardUrl: "https://huggingface.co/zai-org/GLM-5.3-Flash",
-      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming"
     },
     "qwen38-flash": {
       name: "180B Qwen3.8 Flash",
       scale: "180B · 1M Context",
       repo: "Qwen/Qwen3.8-Flash-Next",
       cardUrl: "https://huggingface.co/Qwen/Qwen3.8-Flash-Next",
-      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4)"
+      gpu: "Quantized 4-bit S4 · Tiered GPU VRAM + Host RAM / NVMe expert streaming"
     }
   };
 
   var state = {
     selectedPreset: "kimi-k2",
-    selectedPlatform: "huggingface",
+    selectedPlatform: "local",
     unlockedKey: "",
     unlockedUser: ""
   };
@@ -70,9 +69,37 @@
 
   function normalizePlatform(raw) {
     var key = String(raw || "").toLowerCase().trim();
-    if (key === "vast" || key === "vastai" || key === "vast.ai") return "vast";
-    if (key === "local" || key === "cli" || key === "github" || key === "desktop") return "local";
-    return "huggingface";
+    if (key === "vast" || key === "vastai" || key === "vast.ai" || key === "cloud" || key === "runpod" || key === "lambda") {
+      return "vast";
+    }
+    if (key === "docker" || key === "ghcr" || key === "k8s" || key === "kubernetes" || key === "registry" || key === "container") {
+      return "docker";
+    }
+    return "local";
+  }
+
+  function syncDockerCommand() {
+    var meta = FRONTIER_PRESETS[state.selectedPreset] || FRONTIER_PRESETS["kimi-k2"];
+    var licenseVal = state.unlockedKey || "trial";
+    var oneLine =
+      "docker run --gpus all -p 8080:8080 -e OROCHI_MODEL=" +
+      meta.repo +
+      " -e OROCHI_LICENSE_KEY=" +
+      licenseVal +
+      " " +
+      CONTAINER_IMAGE;
+    var multiLine =
+      "docker run --gpus all -p 8080:8080 \\\n  -e OROCHI_MODEL=" +
+      meta.repo +
+      " \\\n  -e OROCHI_LICENSE_KEY=" +
+      licenseVal +
+      " \\\n  " +
+      CONTAINER_IMAGE;
+
+    var codeNode = byId("cfg-docker-run-code");
+    var copyBtn = byId("cfg-docker-run-copy");
+    if (codeNode) codeNode.textContent = multiLine;
+    if (copyBtn) copyBtn.setAttribute("data-copy", oneLine);
   }
 
   function selectPlatform(rawPlatform) {
@@ -115,25 +142,23 @@
 
     var elSummary = byId("cfg-model-summary");
     var elCardLink = byId("cfg-model-card");
-    var elHfLaunch = byId("cfg-hf-launch");
     var elModelRepo = byId("cfg-model-repo");
     var elModelRepoCopy = byId("cfg-model-repo-copy");
     var elVastEnv = byId("vast-model-env");
     var elVastEnvCopy = byId("vast-model-env-copy");
 
     if (elSummary) {
-      elSummary.textContent = meta.name + " · " + meta.scale + " · Recommended: " + meta.gpu;
+      elSummary.textContent = meta.name + " · " + meta.scale + " · " + meta.gpu;
     }
     if (elCardLink) elCardLink.href = meta.cardUrl;
-    if (elHfLaunch && meta.repo) {
-      elHfLaunch.href = HF_ENDPOINTS_BASE + encodeURIComponent(meta.repo);
-    }
     if (elModelRepo && meta.repo) elModelRepo.textContent = meta.repo;
     if (elModelRepoCopy && meta.repo) elModelRepoCopy.setAttribute("data-copy", meta.repo);
     if (elVastEnv && meta.repo) elVastEnv.textContent = "OROCHI_MODEL=" + meta.repo;
     if (elVastEnvCopy && meta.repo) {
       elVastEnvCopy.setAttribute("data-copy", "OROCHI_MODEL=" + meta.repo);
     }
+
+    syncDockerCommand();
   }
 
   function setStarStatus(text, tone) {
@@ -154,7 +179,7 @@
   function revealUnlockedKey(data) {
     var key = String(data.licenseKey || "");
     var username = String(data.username || "");
-    var plan = String(data.plan || "Community Unlimited (32 concurrent users)");
+    var plan = String(data.plan || "Community Key (Up to 32 concurrent users)");
     state.unlockedKey = key;
     state.unlockedUser = username;
 
@@ -171,8 +196,10 @@
     var cfgHint = byId("cfg-license-hint");
     var cfgCopy = byId("cfg-license-copy");
     if (cfgKey) cfgKey.textContent = key;
-    if (cfgHint) cfgHint.textContent = "(32-user community key ready)";
+    if (cfgHint) cfgHint.textContent = "(Up to 32 concurrent users ready)";
     if (cfgCopy) cfgCopy.setAttribute("data-copy", key);
+
+    syncDockerCommand();
 
     if (typeof window.OROCHI_APPLY_STAR_STATS === "function" && typeof data.stars === "number") {
       window.OROCHI_APPLY_STAR_STATS(data.stars, null);
@@ -246,7 +273,7 @@
       .then(function () {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = "Verify & Issue 32-Slot Key";
+          btn.textContent = "Verify & Issue 32-User Key";
         }
       });
   }
@@ -258,6 +285,10 @@
     selectPreset(queryModel || "kimi-k2");
     if (queryPlatform) {
       selectPlatform(queryPlatform);
+    } else if (queryModel) {
+      selectPlatform("docker");
+    } else {
+      selectPlatform("local");
     }
 
     var imgCode = byId("cfg-container-image");

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Deploy Hub | OROCHI</title>
-  <meta name="description" content="Deploy OROCHI free everywhere: Hugging Face Inference Endpoints, Vast.ai GPU Cloud, or locally on Linux, macOS, and Windows with native Claude Code API support." />
+  <meta name="description" content="Deploy OROCHI locally on Linux, macOS Metal 4, or Windows Vulkan 1.2, launch the native Docker container on Vast.ai or RunPod, or pull the public GHCR image into Kubernetes." />
   <meta name="color-scheme" content="dark light" />
   <script src="/theme-init.js"></script>
   <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
@@ -46,31 +46,155 @@
         <section class="page-head">
           <div class="section-kicker">
             <span class="crimson-dot" aria-hidden="true"></span>
-            <span>Free-Everywhere Deploy Hub · Port 8080</span>
+            <span>100% OROCHI Deploy Hub · Port 8080</span>
           </div>
           <h1 class="page-title">Deploy OROCHI Anywhere.</h1>
           <p class="page-sub">
-            Run 763B DeepSeek, 1T Kimi-K2, 816B Muse-Spark-Open, and more on Hugging Face Inference Endpoints, Vast.ai GPU Cloud, or your own Linux, macOS, or Windows machine.
+            Run 763B DeepSeek, 1T Kimi-K2, 816B Muse-Spark-Open, and more via the local single binary, native Docker GPU containers on Vast.ai or RunPod, or the public GHCR image in your own cluster.
           </p>
         </section>
 
         <section class="section section-tight section-pt-0">
-          <!-- PLATFORM SWITCHER -->
+          <!-- PLATFORM SWITCHER (LOCAL DEFAULT) -->
           <div class="console-tabs" role="tablist" aria-label="Deployment Platforms">
-            <button type="button" class="console-tab is-active" id="tab-huggingface" role="tab" aria-selected="true" aria-controls="panel-huggingface" data-deploy-tab="huggingface">Hugging Face Endpoints</button>
-            <button type="button" class="console-tab" id="tab-vast" role="tab" aria-selected="false" aria-controls="panel-vast" data-deploy-tab="vast">Vast.ai GPU Cloud</button>
-            <button type="button" class="console-tab" id="tab-local" role="tab" aria-selected="false" aria-controls="panel-local" data-deploy-tab="local">Local Machine (Linux / macOS / Windows)</button>
+            <button type="button" class="console-tab is-active" id="tab-local" role="tab" aria-selected="true" aria-controls="panel-local" data-deploy-tab="local">Local Binary</button>
+            <button type="button" class="console-tab" id="tab-vast" role="tab" aria-selected="false" aria-controls="panel-vast" data-deploy-tab="vast">Docker &amp; Cloud GPUs</button>
+            <button type="button" class="console-tab" id="tab-docker" role="tab" aria-selected="false" aria-controls="panel-docker" data-deploy-tab="docker">Custom Container Registry (GHCR)</button>
           </div>
 
           <div class="stack-20 panel-pb-64">
-            <!-- PANEL 1: HUGGING FACE INFERENCE ENDPOINTS -->
-            <div id="panel-huggingface" role="tabpanel" aria-labelledby="tab-huggingface" data-deploy-panel="huggingface">
+            <!-- PANEL 1: LOCAL BINARY (DEFAULT ACTIVE) -->
+            <div id="panel-local" role="tabpanel" aria-labelledby="tab-local" data-deploy-panel="local">
+              <div class="glass-card launch-card">
+                <div class="card-head card-head-xs">
+                  <div>
+                    <h2 class="card-title">Local Binary (Linux / macOS Metal 4 / Windows Vulkan 1.2)</h2>
+                    <p class="card-desc">Single-binary C++17 engine on Vulkan 1.2 and Apple Metal 4. Built-in Web UI, OpenAI, Ollama, and native Anthropic /v1/messages APIs on port 8080.</p>
+                  </div>
+                  <span class="tag tag-crimson">Apache-2.0</span>
+                </div>
+
+                <div class="code-block">
+                  <div class="code-block-head">
+                    <span>Linux &amp; macOS: 1-Command Installer</span>
+                    <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy</button>
+                  </div>
+                  <pre><code>curl -fsSL https://orochi.juvina.ai/install.sh | sh</code></pre>
+                </div>
+
+                <div class="code-block">
+                  <div class="code-block-head">
+                    <span>Build From Source &amp; Start orochi serve on Port 8080</span>
+                    <button type="button" class="copy-btn" data-copy="git clone https://github.com/1picassoai/orochi.git && cd orochi && make -j$(nproc) && ./build/orochi serve ./model --port 8080">Copy</button>
+                  </div>
+                  <pre><code>git clone https://github.com/1picassoai/orochi.git
+cd orochi
+make -j$(nproc)
+./build/orochi serve ./model --port 8080</code></pre>
+                </div>
+
+                <div class="code-block">
+                  <div class="code-block-head">
+                    <span>Windows (PowerShell): Vulkan 1.2 Single-Binary Installer</span>
+                    <button type="button" class="copy-btn" data-copy="irm https://orochi.juvina.ai/install.ps1 | iex">Copy</button>
+                  </div>
+                  <pre><code>irm https://orochi.juvina.ai/install.ps1 | iex</code></pre>
+                </div>
+
+                <div class="code-block">
+                  <div class="code-block-head">
+                    <span>Claude Code Drop-In (Native Anthropic /v1/messages)</span>
+                    <button type="button" class="copy-btn" data-copy="export ANTHROPIC_BASE_URL=http://localhost:8080 ANTHROPIC_API_KEY=orochi && claude --model orochi">Copy</button>
+                  </div>
+                  <pre><code>export ANTHROPIC_BASE_URL=http://localhost:8080
+export ANTHROPIC_API_KEY=orochi
+claude --model orochi</code></pre>
+                </div>
+
+                <div class="launch-cta-row">
+                  <a class="btn btn-primary" href="https://github.com/1picassoai/orochi/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases (v0.4.1) &rarr;</a>
+                  <a class="btn btn-secondary" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener noreferrer">Browse Source on GitHub</a>
+                </div>
+              </div>
+            </div>
+
+            <!-- PANEL 2: DOCKER & CLOUD GPUS (VAST.AI / RUNPOD / LAMBDA) -->
+            <div id="panel-vast" role="tabpanel" aria-labelledby="tab-vast" data-deploy-panel="vast" hidden>
+              <div class="glass-card launch-card">
+                <div class="card-head card-head-xs">
+                  <div>
+                    <h2 class="card-title">Docker &amp; Cloud GPUs (Vast.ai / RunPod / Lambda)</h2>
+                    <p class="card-desc">Run the 100% native OROCHI GPU container on Vast.ai, RunPod, Lambda, or any Linux GPU server with quantized GGUF and tiered GPU VRAM + host RAM / NVMe streaming.</p>
+                  </div>
+                  <span class="tag tag-crimson">Linux GPU Container</span>
+                </div>
+
+                <div class="code-block">
+                  <div class="code-block-head">
+                    <span>1-Command Docker GPU Launch</span>
+                    <button type="button" class="copy-btn" data-copy="docker run --gpus all -p 8080:8080 ghcr.io/1picassoai/orochi:latest">Copy</button>
+                  </div>
+                  <pre><code>docker run --gpus all -p 8080:8080 ghcr.io/1picassoai/orochi:latest</code></pre>
+                </div>
+
+                <div class="copy-rows">
+                  <div class="copy-row">
+                    <div class="copy-row-main">
+                      <span class="copy-row-label">Docker Image (Full OROCHI Engine)</span>
+                      <span class="copy-row-value mono">ghcr.io/1picassoai/orochi:latest</span>
+                    </div>
+                    <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi:latest">Copy</button>
+                  </div>
+
+                  <div class="copy-row">
+                    <div class="copy-row-main">
+                      <span class="copy-row-label">Exposed Port &amp; Docker Options</span>
+                      <span class="copy-row-value mono">-p 8080:8080</span>
+                    </div>
+                    <button type="button" class="copy-btn" data-copy="-p 8080:8080">Copy</button>
+                  </div>
+
+                  <div class="copy-row">
+                    <div class="copy-row-main">
+                      <span class="copy-row-label">Hardware Profile</span>
+                      <span class="copy-row-value mono">Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming</span>
+                    </div>
+                  </div>
+
+                  <div class="copy-row">
+                    <div class="copy-row-main">
+                      <span class="copy-row-label">Selected Model Env (Optional)</span>
+                      <span class="copy-row-value mono" id="vast-model-env">OROCHI_MODEL=moonshotai/Kimi-K2-Instruct</span>
+                    </div>
+                    <button type="button" class="copy-btn" id="vast-model-env-copy" data-copy="OROCHI_MODEL=moonshotai/Kimi-K2-Instruct">Copy</button>
+                  </div>
+                </div>
+
+                <div class="launch-cta-row">
+                  <a class="btn btn-primary" href="https://cloud.vast.ai/create/" target="_blank" rel="noopener noreferrer">Open Vast.ai Console &rarr;</a>
+                  <button type="button" class="btn btn-secondary" data-copy="docker run --gpus all -p 8080:8080 ghcr.io/1picassoai/orochi:latest">Copy Docker Command</button>
+                </div>
+
+                <div class="code-block">
+                  <div class="code-block-head">
+                    <span>Connect Claude Code to your Cloud GPU instance</span>
+                    <button type="button" class="copy-btn" data-copy="export ANTHROPIC_BASE_URL=http://YOUR_GPU_IP:8080 ANTHROPIC_API_KEY=orochi && claude --model orochi">Copy</button>
+                  </div>
+                  <pre><code>export ANTHROPIC_BASE_URL=http://YOUR_GPU_IP:8080
+export ANTHROPIC_API_KEY=orochi
+claude --model orochi</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <!-- PANEL 3: CUSTOM CONTAINER REGISTRY (GHCR / KUBERNETES / PRIVATE CLOUD) -->
+            <div id="panel-docker" role="tabpanel" aria-labelledby="tab-docker" data-deploy-panel="docker" hidden>
               <div class="glass-card launch-card">
                 <div>
                   <div class="card-head card-head-sm">
                     <div>
                       <h2 class="card-title">1. Select Frontier Model</h2>
-                      <p class="card-desc" id="cfg-model-summary">1T Kimi-K2 · 1,026B · Recommended: 1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)</p>
+                      <p class="card-desc" id="cfg-model-summary">1T Kimi-K2 · 1,026B · Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming</p>
                     </div>
                     <a class="text-link" id="cfg-model-card" href="https://huggingface.co/moonshotai/Kimi-K2-Instruct" target="_blank" rel="noopener noreferrer">Model Card &rarr;</a>
                   </div>
@@ -108,11 +232,11 @@
                 </div>
 
                 <div>
-                  <h2 class="card-title card-title-mb-12">2. Paste Into Hugging Face Inference Endpoints</h2>
+                  <h2 class="card-title card-title-mb-12">2. Public GHCR Container Configuration (Kubernetes / Private Cloud)</h2>
                   <div class="copy-rows">
                     <div class="copy-row">
                       <div class="copy-row-main">
-                        <span class="copy-row-label">Public Container Image</span>
+                        <span class="copy-row-label">Public Container Image (0 CVEs)</span>
                         <span class="copy-row-value mono" id="cfg-container-image">ghcr.io/1picassoai/orochi-serve-public:latest</span>
                       </div>
                       <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
@@ -120,8 +244,8 @@
 
                     <div class="copy-row">
                       <div class="copy-row-main">
-                        <span class="copy-row-label">Container Port &amp; Health Route</span>
-                        <span class="copy-row-value mono">8080 · /health</span>
+                        <span class="copy-row-label">Container Port, Health &amp; APIs</span>
+                        <span class="copy-row-value mono">8080 · /health · OpenAI + Anthropic /v1/messages</span>
                       </div>
                       <button type="button" class="copy-btn" data-copy="8080">Copy</button>
                     </div>
@@ -137,142 +261,27 @@
                     <div class="copy-row">
                       <div class="copy-row-main">
                         <span class="copy-row-label">OROCHI_LICENSE_KEY (Optional)</span>
-                        <span class="copy-row-value mono"><span id="cfg-license-key">trial</span><span class="copy-row-hint" id="cfg-license-hint">(Built-in 2-slot key · optional free 32-user key below)</span></span>
+                        <span class="copy-row-value mono"><span id="cfg-license-key">trial</span><span class="copy-row-hint" id="cfg-license-hint">(Built-in 2-user key · optional free 32-user key below)</span></span>
                       </div>
                       <button type="button" class="copy-btn" id="cfg-license-copy" data-copy="trial">Copy</button>
                     </div>
                   </div>
                 </div>
 
-                <div class="launch-cta-row">
-                  <a class="btn btn-primary" id="cfg-hf-launch" href="https://ui.endpoints.huggingface.co/new?repository=moonshotai%2FKimi-K2-Instruct" target="_blank" rel="noopener noreferrer">Launch on Hugging Face Endpoints &rarr;</a>
-                  <a class="btn btn-secondary" href="https://ui.endpoints.huggingface.co/new" target="_blank" rel="noopener noreferrer">Blank HF Endpoint Form</a>
-                </div>
-
-                <details class="cli-disclosure">
-                  <summary>For terminal users: view 1-line Hugging Face launcher</summary>
-                  <div class="cli-disclosure-body">
-                    <div class="cli-bar">
-                      <code>curl -fsSL https://orochi.juvina.ai/install.sh | sh</code>
-                      <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy</button>
-                    </div>
+                <div class="code-block">
+                  <div class="code-block-head">
+                    <span>Deploy Hardened Public Container</span>
+                    <button type="button" class="copy-btn" id="cfg-docker-run-copy" data-copy="docker run --gpus all -p 8080:8080 -e OROCHI_MODEL=moonshotai/Kimi-K2-Instruct -e OROCHI_LICENSE_KEY=trial ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
                   </div>
-                </details>
-              </div>
-            </div>
-
-            <!-- PANEL 2: VAST.AI GPU CLOUD -->
-            <div id="panel-vast" role="tabpanel" aria-labelledby="tab-vast" data-deploy-panel="vast" hidden>
-              <div class="glass-card launch-card">
-                <div class="card-head card-head-xs">
-                  <div>
-                    <h2 class="card-title">Vast.ai GPU Cloud Template</h2>
-                    <p class="card-desc">Rent any 1x 16GB+ GPU instance (RTX 4060 Ti, RTX 4090, L4, or L40S) and paste the ready-to-run OROCHI container settings below.</p>
-                  </div>
-                  <span class="tag tag-crimson">1x 16GB+ GPU</span>
-                </div>
-
-                <div class="copy-rows">
-                  <div class="copy-row">
-                    <div class="copy-row-main">
-                      <span class="copy-row-label">Docker Image (Full Engine)</span>
-                      <span class="copy-row-value mono">ghcr.io/1picassoai/orochi:latest</span>
-                    </div>
-                    <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi:latest">Copy</button>
-                  </div>
-
-                  <div class="copy-row">
-                    <div class="copy-row-main">
-                      <span class="copy-row-label">Docker Image (Public Serve Container)</span>
-                      <span class="copy-row-value mono">ghcr.io/1picassoai/orochi-serve-public:latest</span>
-                    </div>
-                    <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
-                  </div>
-
-                  <div class="copy-row">
-                    <div class="copy-row-main">
-                      <span class="copy-row-label">Exposed Port &amp; Docker Options</span>
-                      <span class="copy-row-value mono">-p 8080:8080</span>
-                    </div>
-                    <button type="button" class="copy-btn" data-copy="-p 8080:8080">Copy</button>
-                  </div>
-
-                  <div class="copy-row">
-                    <div class="copy-row-main">
-                      <span class="copy-row-label">Recommended GPU</span>
-                      <span class="copy-row-value mono">1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)</span>
-                    </div>
-                  </div>
-
-                  <div class="copy-row">
-                    <div class="copy-row-main">
-                      <span class="copy-row-label">Selected Model Env (Optional)</span>
-                      <span class="copy-row-value mono" id="vast-model-env">OROCHI_MODEL=moonshotai/Kimi-K2-Instruct</span>
-                    </div>
-                    <button type="button" class="copy-btn" id="vast-model-env-copy" data-copy="OROCHI_MODEL=moonshotai/Kimi-K2-Instruct">Copy</button>
-                  </div>
+                  <pre><code id="cfg-docker-run-code">docker run --gpus all -p 8080:8080 \
+  -e OROCHI_MODEL=moonshotai/Kimi-K2-Instruct \
+  -e OROCHI_LICENSE_KEY=trial \
+  ghcr.io/1picassoai/orochi-serve-public:latest</code></pre>
                 </div>
 
                 <div class="launch-cta-row">
-                  <a class="btn btn-primary" href="https://cloud.vast.ai/create/" target="_blank" rel="noopener noreferrer">Open Vast.ai Console &rarr;</a>
-                  <button type="button" class="btn btn-secondary" data-copy="-p 8080:8080 -e OROCHI_PORT=8080">Copy Docker Options</button>
-                </div>
-
-                <div class="code-block">
-                  <div class="code-block-head">
-                    <span>Connect Claude Code to your Vast.ai instance</span>
-                    <button type="button" class="copy-btn" data-copy="export ANTHROPIC_BASE_URL=http://YOUR_VAST_IP:8080 ANTHROPIC_API_KEY=orochi && claude --model orochi">Copy</button>
-                  </div>
-                  <pre><code>export ANTHROPIC_BASE_URL=http://YOUR_VAST_IP:8080
-export ANTHROPIC_API_KEY=orochi
-claude --model orochi</code></pre>
-                </div>
-              </div>
-            </div>
-
-            <!-- PANEL 3: LOCAL MACHINE (LINUX / MACOS / WINDOWS) -->
-            <div id="panel-local" role="tabpanel" aria-labelledby="tab-local" data-deploy-panel="local" hidden>
-              <div class="glass-card launch-card">
-                <div class="card-head card-head-xs">
-                  <div>
-                    <h2 class="card-title">Run Locally (Linux / macOS / Windows)</h2>
-                    <p class="card-desc">Single-binary C++17 engine on Vulkan 1.2 and Apple Metal 4. Built-in Web UI, OpenAI, Ollama, and native Anthropic /v1/messages APIs on port 8080.</p>
-                  </div>
-                  <span class="tag">Apache-2.0</span>
-                </div>
-
-                <div class="code-block">
-                  <div class="code-block-head">
-                    <span>Linux &amp; macOS: Build Single Binary &amp; Serve on Port 8080</span>
-                    <button type="button" class="copy-btn" data-copy="git clone https://github.com/1picassoai/orochi.git && cd orochi && make -j$(nproc) && ./build/orochi serve ./model --port 8080">Copy</button>
-                  </div>
-                  <pre><code>git clone https://github.com/1picassoai/orochi.git
-cd orochi
-make -j$(nproc)
-./build/orochi serve ./model --port 8080</code></pre>
-                </div>
-
-                <div class="code-block">
-                  <div class="code-block-head">
-                    <span>Windows (PowerShell): Single-Binary Installer</span>
-                    <button type="button" class="copy-btn" data-copy="irm https://orochi.juvina.ai/install.ps1 | iex">Copy</button>
-                  </div>
-                  <pre><code>irm https://orochi.juvina.ai/install.ps1 | iex</code></pre>
-                </div>
-
-                <div class="code-block">
-                  <div class="code-block-head">
-                    <span>Claude Code Drop-In (Native Anthropic /v1/messages)</span>
-                    <button type="button" class="copy-btn" data-copy="export ANTHROPIC_BASE_URL=http://localhost:8080 ANTHROPIC_API_KEY=orochi && claude --model orochi">Copy</button>
-                  </div>
-                  <pre><code>export ANTHROPIC_BASE_URL=http://localhost:8080
-export ANTHROPIC_API_KEY=orochi
-claude --model orochi</code></pre>
-                </div>
-
-                <div class="launch-cta-row">
-                  <a class="btn btn-primary" href="https://github.com/1picassoai/orochi/releases" target="_blank" rel="noopener noreferrer">Download Pre-Built Binaries &rarr;</a>
-                  <a class="btn btn-secondary" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener noreferrer">Browse Source on GitHub</a>
+                  <button type="button" class="btn btn-primary" data-copy="docker pull ghcr.io/1picassoai/orochi-serve-public:latest">Copy Docker Pull Command</button>
+                  <a class="btn btn-secondary" href="/console">Community Key Portal</a>
                 </div>
               </div>
             </div>
@@ -281,10 +290,10 @@ claude --model orochi</code></pre>
             <section class="glass-card launch-card star-unlock-card" aria-labelledby="deploy-community-key-heading">
               <div class="card-head card-head-xs">
                 <div>
-                  <h2 id="deploy-community-key-heading" class="card-title">Optional: Free 32-User Community Container Key</h2>
-                  <p class="card-desc">Containers work immediately with the built-in 2-slot key <code class="inline-code">trial</code>. GitHub stargazers of <code class="inline-code">1picassoai/orochi</code> can optionally generate a free 32-user offline key below via public handle lookup.</p>
+                  <h2 id="deploy-community-key-heading" class="card-title">Optional: Free Community Container Key (Up to 32 Concurrent Users)</h2>
+                  <p class="card-desc">Containers work immediately with the built-in 2-user key <code class="inline-code">trial</code>. GitHub stargazers of <code class="inline-code">1picassoai/orochi</code> can optionally generate a free 32-user offline key below via public handle lookup.</p>
                 </div>
-                <span class="tag tag-crimson">32 Slots · Free</span>
+                <span class="tag tag-crimson">Up to 32 Users · Free</span>
               </div>
 
               <form id="star-unlock-form" class="star-unlock-form" novalidate>
@@ -301,20 +310,20 @@ claude --model orochi</code></pre>
                   maxlength="39"
                   required
                 />
-                <button type="submit" id="star-verify-btn" class="btn btn-primary">Verify &amp; Issue 32-Slot Key</button>
+                <button type="submit" id="star-verify-btn" class="btn btn-primary">Verify &amp; Issue 32-User Key</button>
               </form>
 
               <p id="star-verify-status" class="star-verify-status" role="status" aria-live="polite" hidden></p>
 
               <div id="star-unlocked-panel" class="star-unlocked-panel" hidden>
                 <div class="panel-row-head">
-                  <strong id="star-unlocked-badge">★ Community Container Key (32 concurrent slots)</strong>
+                  <strong id="star-unlocked-badge">★ Community Container Key (Up to 32 concurrent users)</strong>
                   <span class="tag tag-crimson">Issued</span>
                 </div>
                 <div class="copy-rows">
                   <div class="copy-row">
                     <div class="copy-row-main">
-                      <span class="copy-row-label">OROCHI_LICENSE_KEY (32 Concurrent Slots)</span>
+                      <span class="copy-row-label">OROCHI_LICENSE_KEY (Up to 32 Concurrent Users)</span>
                       <span class="copy-row-value mono" id="unlocked-license-key"></span>
                     </div>
                     <button type="button" class="copy-btn" id="unlocked-license-copy" data-copy="">Copy Key</button>

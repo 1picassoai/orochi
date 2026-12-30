@@ -82,7 +82,7 @@
       scale: "1T (1,026B)",
       repo: "moonshotai/Kimi-K2-Instruct",
       cardUrl: "https://huggingface.co/moonshotai/Kimi-K2-Instruct",
-      gpu: "1x 16GB+ GPU (RTX 4090 / L4 / L40S)",
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming",
       deployHref: "/deploy?model=kimi-k2"
     },
     "muse-spark": {
@@ -90,7 +90,7 @@
       scale: "816B · 1M Context",
       repo: "unsloth/Muse-Spark-Open-816B-A42B-GGUF",
       cardUrl: "https://huggingface.co/unsloth/Muse-Spark-Open-816B-A42B-GGUF",
-      gpu: "1x 16GB+ GPU (RTX 4090 / L4 / L40S)",
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming",
       deployHref: "/deploy?model=muse-spark"
     },
     "deepseek-v41": {
@@ -98,7 +98,7 @@
       scale: "763B",
       repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
       cardUrl: "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
-      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4)",
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming",
       deployHref: "/deploy?model=deepseek-v41"
     },
     "glm-5": {
@@ -106,7 +106,7 @@
       scale: "744B",
       repo: "zai-org/GLM-5",
       cardUrl: "https://huggingface.co/zai-org/GLM-5",
-      gpu: "1x 16GB+ GPU (RTX 4090 / L4 / L40S)",
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming",
       deployHref: "/deploy?model=glm-5"
     },
     "deepseek-r1": {
@@ -114,7 +114,7 @@
       scale: "671B",
       repo: "deepseek-ai/DeepSeek-R1-0528",
       cardUrl: "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528",
-      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4)",
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming",
       deployHref: "/deploy?model=deepseek-r1"
     },
     "glm-53-flash": {
@@ -122,7 +122,7 @@
       scale: "321B (mHC-4 + KDA)",
       repo: "zai-org/GLM-5.3-Flash",
       cardUrl: "https://huggingface.co/zai-org/GLM-5.3-Flash",
-      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4)",
+      gpu: "Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming",
       deployHref: "/deploy?model=glm-53-flash"
     },
     "qwen38-flash": {
@@ -130,7 +130,7 @@
       scale: "180B · 1M Context",
       repo: "Qwen/Qwen3.8-Flash-Next",
       cardUrl: "https://huggingface.co/Qwen/Qwen3.8-Flash-Next",
-      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4)",
+      gpu: "Quantized 4-bit S4 · Tiered GPU VRAM + Host RAM / NVMe expert streaming",
       deployHref: "/deploy?model=qwen38-flash"
     }
   };

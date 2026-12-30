@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Community Container Key | OROCHI</title>
-  <meta name="description" content="Generate an optional 32-slot OROCHI community container key for GitHub stargazers and configure private Hugging Face Endpoints deployments." />
+  <meta name="description" content="Generate an optional OROCHI community container key for up to 32 concurrent users and configure private Docker, Vast.ai, or Kubernetes deployments." />
   <meta name="color-scheme" content="dark light" />
   <script src="/theme-init.js"></script>
   <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
@@ -46,11 +46,11 @@
         <section class="page-head">
           <div class="section-kicker">
             <span class="crimson-dot" aria-hidden="true"></span>
-            <span>Optional Container Access · 32 Concurrent Slots</span>
+            <span>Optional Container Access · Up to 32 Concurrent Users</span>
           </div>
           <h1 class="page-title">Community Container Key.</h1>
           <p class="page-sub">
-            Free 32-slot signed container key for <code class="inline-code">1picassoai/orochi</code> GitHub stargazers. Uses only your public GitHub handle to issue an offline key for private Hugging Face deployments.
+            Optional free signed container key for <code class="inline-code">1picassoai/orochi</code> GitHub stargazers. Uses only your public GitHub handle to issue an offline key for up to 32 concurrent users on Docker, Vast.ai, or Kubernetes.
           </p>
         </section>
 
@@ -60,19 +60,19 @@
             <div class="card-head card-head-xs">
               <div>
                 <h2 id="star-unlock-heading" class="card-title">Community Key Verifier</h2>
-                <p class="card-desc">Public GitHub stargazer lookup · Offline-signed 32-slot container key.</p>
+                <p class="card-desc">Public GitHub stargazer lookup · Offline-signed key for up to 32 concurrent users.</p>
               </div>
-              <span class="tag tag-crimson">32 Slots</span>
+              <span class="tag tag-crimson">32 Users</span>
             </div>
 
             <div class="star-step-list">
               <div class="star-step">
                 <span class="star-step-num" aria-hidden="true">1</span>
                 <div class="star-step-body">
-                  <strong class="star-step-title">Optional: Star 1picassoai/orochi on GitHub</strong>
-                  <p class="card-desc">GitHub stargazers receive a complimentary 32-slot container key for private cloud serving.</p>
+                  <strong class="star-step-title">Public Repository Reference</strong>
+                  <p class="card-desc">Optional free 32-user community container key is available to public stargazers of <code class="inline-code">1picassoai/orochi</code>.</p>
                   <div>
-                    <a class="btn btn-secondary btn-sm" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener noreferrer">Open 1picassoai/orochi on GitHub</a>
+                    <a class="btn btn-secondary btn-sm" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener noreferrer">View 1picassoai/orochi on GitHub</a>
                   </div>
                 </div>
               </div>
@@ -96,7 +96,7 @@
                       maxlength="39"
                       required
                     />
-                    <button type="submit" id="star-verify-btn" class="btn btn-primary">Verify &amp; Issue 32-Slot Key</button>
+                    <button type="submit" id="star-verify-btn" class="btn btn-primary">Verify &amp; Issue 32-User Key</button>
                   </form>
                 </div>
               </div>
@@ -107,13 +107,13 @@
             <!-- REVEALED ONLY ON VERIFIED STAR -->
             <div id="star-unlocked-panel" class="star-unlocked-panel" hidden>
               <div class="panel-row-head">
-                <strong id="star-unlocked-badge">★ Community Container Key (32 concurrent slots)</strong>
+                <strong id="star-unlocked-badge">★ Community Container Key (Up to 32 concurrent users)</strong>
                 <span class="tag tag-crimson">Issued</span>
               </div>
               <div class="copy-rows">
                 <div class="copy-row">
                   <div class="copy-row-main">
-                    <span class="copy-row-label">OROCHI_LICENSE_KEY (32 Concurrent Slots · Offline Signed)</span>
+                    <span class="copy-row-label">OROCHI_LICENSE_KEY (Up to 32 Concurrent Users · Offline Signed)</span>
                     <span class="copy-row-value mono" id="unlocked-license-key"></span>
                   </div>
                   <button type="button" class="copy-btn" id="unlocked-license-copy" data-copy="">Copy Key</button>
@@ -122,13 +122,13 @@
             </div>
           </section>
 
-          <!-- LAUNCH MODEL IN HUGGING FACE -->
+          <!-- CONFIGURE PUBLIC GHCR CONTAINER -->
           <section class="glass-card launch-card" aria-labelledby="launch-heading">
             <div>
               <div class="card-head card-head-sm">
                 <div>
-                  <h2 id="launch-heading" class="card-title">Launch in Hugging Face Endpoints</h2>
-                  <p class="card-desc" id="cfg-model-summary">Kimi-K2 / K2.5 · 1T (1,026B) · Recommended: 1x NVIDIA H100 (80 GB)</p>
+                  <h2 id="launch-heading" class="card-title">Configure Public GHCR Container</h2>
+                  <p class="card-desc" id="cfg-model-summary">1T Kimi-K2 · 1,026B · Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming</p>
                 </div>
                 <a class="text-link" id="cfg-model-card" href="https://huggingface.co/moonshotai/Kimi-K2-Instruct" target="_blank" rel="noopener noreferrer">Model Card &rarr;</a>
               </div>
@@ -166,11 +166,11 @@
             </div>
 
             <div>
-              <h3 class="card-title card-title-mb-12">Paste Into Hugging Face Endpoints</h3>
+              <h3 class="card-title card-title-mb-12">Paste Into Docker, Vast.ai, or Kubernetes</h3>
               <div class="copy-rows">
                 <div class="copy-row">
                   <div class="copy-row-main">
-                    <span class="copy-row-label">Container Image</span>
+                    <span class="copy-row-label">Public Container Image (0 CVEs)</span>
                     <span class="copy-row-value mono" id="cfg-container-image">ghcr.io/1picassoai/orochi-serve-public:latest</span>
                   </div>
                   <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
@@ -178,36 +178,45 @@
 
                 <div class="copy-row">
                   <div class="copy-row-main">
-                    <span class="copy-row-label">Container Port &amp; Health</span>
-                    <span class="copy-row-value mono">8080 · /health</span>
+                    <span class="copy-row-label">Container Port, Health &amp; APIs</span>
+                    <span class="copy-row-value mono">8080 · /health · OpenAI + Anthropic /v1/messages</span>
                   </div>
                   <button type="button" class="copy-btn" data-copy="8080">Copy</button>
                 </div>
 
                 <div class="copy-row">
                   <div class="copy-row-main">
+                    <span class="copy-row-label">Model Repository</span>
+                    <span class="copy-row-value mono" id="cfg-model-repo">moonshotai/Kimi-K2-Instruct</span>
+                  </div>
+                  <button type="button" class="copy-btn" id="cfg-model-repo-copy" data-copy="moonshotai/Kimi-K2-Instruct">Copy</button>
+                </div>
+
+                <div class="copy-row">
+                  <div class="copy-row-main">
                     <span class="copy-row-label">OROCHI_LICENSE_KEY</span>
-                    <span class="copy-row-value mono"><span id="cfg-license-key">trial</span><span class="copy-row-hint" id="cfg-license-hint">(2-slot evaluation · verify above for 32 slots)</span></span>
+                    <span class="copy-row-value mono"><span id="cfg-license-key">trial</span><span class="copy-row-hint" id="cfg-license-hint">(2 concurrent users · verify above for up to 32 concurrent users)</span></span>
                   </div>
                   <button type="button" class="copy-btn" id="cfg-license-copy" data-copy="trial">Copy</button>
                 </div>
               </div>
             </div>
 
-            <div class="launch-cta-row">
-              <a class="btn btn-primary" id="cfg-hf-launch" href="https://ui.endpoints.huggingface.co/new?repository=moonshotai%2FKimi-K2-Instruct" target="_blank" rel="noopener noreferrer">Open Hugging Face Endpoints &rarr;</a>
-              <a class="btn btn-secondary" href="/deploy">Deployment Guide</a>
+            <div class="code-block">
+              <div class="code-block-head">
+                <span>Launch Container Locally or on Cloud GPUs</span>
+                <button type="button" class="copy-btn" id="cfg-docker-run-copy" data-copy="docker run --gpus all -p 8080:8080 -e OROCHI_MODEL=moonshotai/Kimi-K2-Instruct -e OROCHI_LICENSE_KEY=trial ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
+              </div>
+              <pre><code id="cfg-docker-run-code">docker run --gpus all -p 8080:8080 \
+  -e OROCHI_MODEL=moonshotai/Kimi-K2-Instruct \
+  -e OROCHI_LICENSE_KEY=trial \
+  ghcr.io/1picassoai/orochi-serve-public:latest</code></pre>
             </div>
 
-            <details class="cli-disclosure">
-              <summary>For terminal users: view CLI command</summary>
-              <div class="cli-disclosure-body">
-                <div class="cli-bar">
-                  <code>curl -fsSL https://orochi.juvina.ai/install.sh | sh</code>
-                  <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy</button>
-                </div>
-              </div>
-            </details>
+            <div class="launch-cta-row">
+              <a class="btn btn-primary" href="/deploy?platform=local">Run Locally (1 Command) &rarr;</a>
+              <a class="btn btn-secondary" href="/deploy?platform=vast">Docker &amp; Vast.ai Guide</a>
+            </div>
           </section>
         </div>
       </div>

@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>OROCHI | Deploy Open Frontier AI. Free on Your Own GPU.</title>
-  <meta name="description" content="Open-source C++17 inference engine on Vulkan 1.2 and Metal 4. Stream 180B on 16GB VRAM or deploy 763B DeepSeek, 816B Muse-Spark-Open, 744B GLM-5, and 1T Kimi-K2 free on Hugging Face, Vast.ai, or your own GPU." />
-  <meta property="og:title" content="OROCHI | Deploy Open Frontier AI. Free on Your Own GPU." />
-  <meta property="og:description" content="Open-source C++17 inference engine on Vulkan 1.2 and Metal 4. Stream 180B on 16GB VRAM or deploy 763B DeepSeek and 1T Kimi-K2 privately on Hugging Face, Vast.ai, or local GPUs." />
+  <title>OROCHI | Open-Source Vulkan &amp; Metal AI Engine</title>
+  <meta name="description" content="Pure C++17 inference engine on Vulkan 1.2 and Metal 4 with native OpenAI and Anthropic /v1/messages APIs. Deploy locally or in Docker on AMD, NVIDIA, Intel, and Apple Silicon." />
+  <meta property="og:title" content="OROCHI | Open-Source Vulkan &amp; Metal AI Engine" />
+  <meta property="og:description" content="Pure C++17 inference engine on Vulkan 1.2 and Metal 4 with native OpenAI and Anthropic /v1/messages APIs. Deploy locally or in Docker on AMD, NVIDIA, Intel, and Apple Silicon." />
   <meta property="og:image" content="https://orochi.juvina.ai/assets/hero-studio.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="color-scheme" content="dark light" />
@@ -58,31 +58,31 @@
             <span>Apache-2.0 · C++17 · Vulkan 1.2 · Metal 4</span>
           </div>
 
-          <h1 id="hero-title" class="hero-title">Deploy Open Frontier AI. Free on Your Own GPU.</h1>
+          <h1 id="hero-title" class="hero-title">Open-Source Vulkan &amp; Metal AI Engine.</h1>
 
           <p class="hero-sub">
-            Open-source C++17 inference engine on Vulkan 1.2 and Metal 4. Stream 180B on 16GB VRAM or deploy 763B DeepSeek, 816B Muse-Spark, and 1T Kimi-K2 privately on Hugging Face, Vast.ai, or local GPUs.
+            Pure C++17 inference engine on Vulkan 1.2 and Metal 4 with native OpenAI and Anthropic /v1/messages APIs. Deploy locally or in Docker on AMD, NVIDIA, Intel, and Apple Silicon.
           </p>
 
           <div class="hero-actions">
-            <a class="btn btn-primary" href="/deploy?platform=huggingface">Deploy on Hugging Face</a>
-            <a class="btn btn-secondary" href="/deploy?platform=vast">Deploy on Vast.ai</a>
-            <a class="btn btn-secondary" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener noreferrer">Run Locally (GitHub)</a>
+            <a class="btn btn-primary" href="/deploy?platform=local">Run Locally (1 Command)</a>
+            <a class="btn btn-secondary" href="/deploy?platform=vast">Docker / Vast.ai Container</a>
+            <a class="btn btn-secondary" href="https://github.com/1picassoai/orochi/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases (v0.4.1)</a>
           </div>
         </div>
 
         <div class="hero-metrics" aria-label="Platform highlights">
           <div class="hero-metric">
-            <span class="hero-metric-val">180B on 16GB</span>
-            <span class="hero-metric-label">Tiered VRAM + NVMe Streaming</span>
+            <span class="hero-metric-val">Vulkan 1.2 + Metal 4</span>
+            <span class="hero-metric-label">AMD · NVIDIA · Intel · Apple</span>
           </div>
           <div class="hero-metric">
             <span class="hero-metric-val">1M Context</span>
             <span class="hero-metric-label">Native OpenAI &amp; Claude Code API</span>
           </div>
           <div class="hero-metric">
-            <span class="hero-metric-val">32 Slots</span>
-            <span class="hero-metric-label">Continuous Multi-User Batching</span>
+            <span class="hero-metric-val">32 Concurrent</span>
+            <span class="hero-metric-label">Up to 32 concurrent users</span>
           </div>
         </div>
       </div>
@@ -95,10 +95,10 @@
           <div>
             <div class="section-kicker">
               <span class="crimson-dot" aria-hidden="true"></span>
-              <span>Free Everywhere · Your Infrastructure</span>
+              <span>100% OROCHI · Your Infrastructure</span>
             </div>
             <h2 id="deploy-everywhere-title" class="section-title">Deploy in Minutes on Any GPU</h2>
-            <p class="section-sub">Launch OROCHI with pre-built public containers on Hugging Face or Vast.ai, or compile the single binary locally for Linux, macOS, and Windows.</p>
+            <p class="section-sub">Run the single binary locally on Linux, macOS, and Windows, launch the native OROCHI Docker container on Vast.ai or RunPod, or pull the hardened GHCR image into your own cluster.</p>
           </div>
           <a class="text-link" href="/deploy">Open Full Deploy Hub &rarr;</a>
         </div>
@@ -106,58 +106,10 @@
         <div class="deploy-paths-grid">
           <article class="plan-card is-featured">
             <div class="plan-top">
-              <h3 class="plan-name">Hugging Face Endpoints</h3>
-              <span class="tag tag-crimson">Port 8080</span>
+              <h3 class="plan-name">Local Binary</h3>
+              <span class="tag tag-crimson">Linux · macOS · Win</span>
             </div>
-            <p class="plan-note">Run private frontier endpoints inside your own Hugging Face account with the public OROCHI container image.</p>
-            <div class="mini-copy-box">
-              <span class="mini-copy-label">Public Image</span>
-              <div class="mini-copy-line">
-                <code class="mono">ghcr.io/1picassoai/orochi-serve-public:latest</code>
-                <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
-              </div>
-            </div>
-            <ul class="plan-list">
-              <li>Select 1T Kimi-K2, 816B Muse-Spark, 763B DeepSeek-V4.1, 744B GLM-5, 671B DeepSeek-R1, or 321B GLM-5.3-Flash</li>
-              <li>Native OpenAI and Anthropic <code class="inline-code">/v1/messages</code> on port <code class="inline-code">8080</code></li>
-              <li>Optional free 32-user Community Container Key included</li>
-            </ul>
-            <div class="card-btn-row">
-              <a class="btn btn-primary btn-sm btn-full" href="https://ui.endpoints.huggingface.co/new" target="_blank" rel="noopener noreferrer">Launch on Hugging Face &rarr;</a>
-              <a class="btn btn-secondary btn-sm btn-full" href="/deploy?platform=huggingface">Configure Model &amp; Keys</a>
-            </div>
-          </article>
-
-          <article class="plan-card">
-            <div class="plan-top">
-              <h3 class="plan-name">Vast.ai GPU Cloud</h3>
-              <span class="tag">1x 16GB+ GPU</span>
-            </div>
-            <p class="plan-note">Spin up on-demand RTX 4060 Ti, RTX 4090, L4, or L40S instances with ready-to-paste OROCHI Docker images.</p>
-            <div class="mini-copy-box">
-              <span class="mini-copy-label">Docker Image</span>
-              <div class="mini-copy-line">
-                <code class="mono">ghcr.io/1picassoai/orochi:latest</code>
-                <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi:latest">Copy</button>
-              </div>
-            </div>
-            <ul class="plan-list">
-              <li>Works with <code class="inline-code">orochi:latest</code> or <code class="inline-code">orochi-serve-public:latest</code></li>
-              <li>Expose port <code class="inline-code">8080</code> for Web UI, OpenAI, and Claude Code</li>
-              <li>Recommended: 1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)</li>
-            </ul>
-            <div class="card-btn-row">
-              <a class="btn btn-primary btn-sm btn-full" href="https://cloud.vast.ai/create/" target="_blank" rel="noopener noreferrer">Launch on Vast.ai &rarr;</a>
-              <a class="btn btn-secondary btn-sm btn-full" href="/deploy?platform=vast">View Vast.ai Template</a>
-            </div>
-          </article>
-
-          <article class="plan-card">
-            <div class="plan-top">
-              <h3 class="plan-name">Local Machine</h3>
-              <span class="tag">Linux · macOS · Win</span>
-            </div>
-            <p class="plan-note">Single-binary Apache-2.0 engine on Vulkan 1.2 and Apple Metal 4 with instant Claude Code drop-in support.</p>
+            <p class="plan-note">Single-binary Apache-2.0 engine on Vulkan 1.2 and Apple Metal 4 with <code class="inline-code">orochi serve</code> and instant Claude Code drop-in support.</p>
             <div class="mini-copy-box">
               <span class="mini-copy-label">Claude Code Drop-In</span>
               <div class="mini-copy-line">
@@ -166,13 +118,61 @@
               </div>
             </div>
             <ul class="plan-list">
-              <li>Pre-built binaries and native <code class="inline-code">make</code> build on GitHub</li>
-              <li>Runs on consumer 16GB GPUs and Apple Silicon Macs</li>
-              <li>Built-in Web UI, OpenAI, Ollama, and Anthropic APIs</li>
+              <li>Linux, macOS Metal 4, and Windows Vulkan 1.2 single binary</li>
+              <li>Serve locally on port <code class="inline-code">8080</code> with <code class="inline-code">orochi serve</code></li>
+              <li>Built-in Web UI, OpenAI, Ollama, and Anthropic <code class="inline-code">/v1/messages</code></li>
             </ul>
             <div class="card-btn-row">
-              <a class="btn btn-primary btn-sm btn-full" href="/deploy?platform=local">Local Install &amp; Claude Code &rarr;</a>
-              <a class="btn btn-secondary btn-sm btn-full" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+              <a class="btn btn-primary btn-sm btn-full" href="/deploy?platform=local">Run Locally (1 Command) &rarr;</a>
+              <a class="btn btn-secondary btn-sm btn-full" href="https://github.com/1picassoai/orochi/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases (v0.4.1)</a>
+            </div>
+          </article>
+
+          <article class="plan-card">
+            <div class="plan-top">
+              <h3 class="plan-name">Docker &amp; Cloud GPUs</h3>
+              <span class="tag">Linux GPU Container</span>
+            </div>
+            <p class="plan-note">Native OROCHI GPU container for Vast.ai, RunPod, Lambda, or any Linux GPU server with zero third-party engine lock-in.</p>
+            <div class="mini-copy-box">
+              <span class="mini-copy-label">Docker Run</span>
+              <div class="mini-copy-line">
+                <code class="mono">docker run --gpus all -p 8080:8080 ghcr.io/1picassoai/orochi:latest</code>
+                <button type="button" class="copy-btn" data-copy="docker run --gpus all -p 8080:8080 ghcr.io/1picassoai/orochi:latest">Copy</button>
+              </div>
+            </div>
+            <ul class="plan-list">
+              <li>Ready for Vast.ai, RunPod, Lambda, or any Linux GPU host</li>
+              <li>Expose port <code class="inline-code">8080</code> for Web UI, OpenAI, and Claude Code</li>
+              <li>Quantized GGUF with tiered GPU VRAM + host RAM / NVMe streaming</li>
+            </ul>
+            <div class="card-btn-row">
+              <a class="btn btn-primary btn-sm btn-full" href="/deploy?platform=vast">Docker &amp; Vast.ai Guide &rarr;</a>
+              <a class="btn btn-secondary btn-sm btn-full" href="https://cloud.vast.ai/create/" target="_blank" rel="noopener noreferrer">Open Vast.ai Console</a>
+            </div>
+          </article>
+
+          <article class="plan-card">
+            <div class="plan-top">
+              <h3 class="plan-name">Custom Container Registry</h3>
+              <span class="tag">0 CVEs · Port 8080</span>
+            </div>
+            <p class="plan-note">Public hardened GHCR container for teams deploying OROCHI into private Kubernetes or cloud clusters.</p>
+            <div class="mini-copy-box">
+              <span class="mini-copy-label">Public GHCR Image</span>
+              <div class="mini-copy-line">
+                <code class="mono">ghcr.io/1picassoai/orochi-serve-public:latest</code>
+                <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
+              </div>
+            </div>
+            <ul class="plan-list">
+              <li>0 CVEs, port <code class="inline-code">8080</code>, and <code class="inline-code">/health</code> readiness probe</li>
+              <li>Native OpenAI and Anthropic <code class="inline-code">/v1/messages</code> endpoints</li>
+              <li>Supports up to 32 concurrent users with optional community key</li>
+            </ul>
+            <div class="card-btn-row">
+              <a class="btn btn-primary btn-sm btn-full" href="/deploy?platform=docker">Configure GHCR Container &rarr;</a>
+              <a class="btn btn-secondary btn-sm btn-full" href="/console">Community Key Portal</a>
             </div>
           </article>
         </div>
@@ -238,7 +238,7 @@
               <span class="scale-pill">763B</span>
             </div>
             <div class="model-card-foot">
-              <span class="model-card-sub">763B parameters · Single 16GB+ GPU Tiered MoE</span>
+              <span class="model-card-sub">763B MoE · Quantized GGUF · Tiered VRAM + RAM / NVMe</span>
               <div class="model-card-actions">
                 <a class="model-link" href="https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF" target="_blank" rel="noopener noreferrer">Model Card</a>
                 <a class="btn btn-secondary btn-xs" href="/deploy?model=deepseek-v41">Deploy</a>
@@ -306,7 +306,7 @@
               <span class="scale-pill">180B · 1M ctx</span>
             </div>
             <div class="model-card-foot">
-              <span class="model-card-sub">180B MoE · 1M context window · Single 16GB GPU verified</span>
+              <span class="model-card-sub">180B MoE · 1M context · Quantized 4-bit S4 + NVMe streaming</span>
               <div class="model-card-actions">
                 <a class="model-link" href="https://huggingface.co/Qwen/Qwen3.8-Flash-Next" target="_blank" rel="noopener noreferrer">Model Card</a>
                 <a class="btn btn-secondary btn-xs" href="/deploy?model=qwen38-flash">Deploy</a>
@@ -327,8 +327,8 @@
               <span class="spec-bar-value mono" id="spec-model-scale">1T (1,026B)</span>
             </div>
             <div class="spec-bar-item">
-              <span class="spec-bar-label">Recommended GPU</span>
-              <span class="spec-bar-value mono" id="spec-model-gpu">1x 16GB+ GPU (RTX 4090 / L4 / L40S)</span>
+              <span class="spec-bar-label">Hardware Profile</span>
+              <span class="spec-bar-value mono" id="spec-model-gpu">Quantized GGUF · Tiered GPU VRAM + Host RAM / NVMe expert streaming</span>
             </div>
             <div class="spec-bar-item">
               <span class="spec-bar-label">Container Image</span>
@@ -352,8 +352,8 @@
               <span class="crimson-dot" aria-hidden="true"></span>
               <span>Optional Multi-User Container Access</span>
             </div>
-            <h2 id="unlock-title" class="section-title">Community Container Key · Free 32-User Tier</h2>
-            <p class="section-sub">Build and run the Apache-2.0 single binary locally anytime, or deploy the public container on Hugging Face and Vast.ai with built-in evaluation access or an optional free 32-user community key.</p>
+            <h2 id="unlock-title" class="section-title">Community Container Key · Up to 32 Concurrent Users</h2>
+            <p class="section-sub">Build and run the Apache-2.0 single binary locally anytime, or deploy the public container via Docker, Vast.ai, or Kubernetes with built-in evaluation access or an optional free 32-user community key.</p>
           </div>
           <a class="text-link" href="/console">Open Community Key Portal &rarr;</a>
         </div>
@@ -364,14 +364,14 @@
               <h3 class="plan-name">Built-In Container Access</h3>
               <span class="tag">Zero Setup</span>
             </div>
-            <div class="plan-price">2 Slots</div>
-            <p class="plan-note">Start immediately on Hugging Face or Vast.ai using the built-in evaluation key with zero sign-in.</p>
+            <div class="plan-price">2 Users</div>
+            <p class="plan-note">Start immediately with Docker, Vast.ai, or Kubernetes using the built-in evaluation key with zero sign-in.</p>
             <ul class="plan-list">
-              <li>2 concurrent user slots included out of the box</li>
+              <li>2 concurrent users included out of the box</li>
               <li>Native OpenAI &amp; Anthropic <code class="inline-code">/v1/messages</code> API on port <code class="inline-code">8080</code></li>
               <li>Built-in key <code class="inline-code">trial</code></li>
             </ul>
-            <a class="btn btn-secondary btn-sm btn-full" href="/deploy">View Deploy Configuration</a>
+            <a class="btn btn-secondary btn-sm btn-full" href="/deploy?platform=docker">View Container Configuration</a>
           </article>
 
           <article class="plan-card is-featured">
@@ -379,11 +379,11 @@
               <h3 class="plan-name">Community Container Key</h3>
               <span class="tag tag-crimson">Optional · Free</span>
             </div>
-            <div class="plan-price">32 Slots<span>free community key</span></div>
+            <div class="plan-price">32 Users<span>free community key</span></div>
             <p class="plan-note">Optional free 32-user offline key available to <code class="inline-code">1picassoai/orochi</code> GitHub stargazers via public handle lookup.</p>
             <ul class="plan-list">
-              <li>Full <strong>32 concurrent user slots</strong> for teams and agents</li>
-              <li>Works on private Hugging Face Endpoints and Vast.ai GPUs</li>
+              <li><strong>Up to 32 concurrent users</strong> for teams and agents</li>
+              <li>Works on Docker, Vast.ai, RunPod, and private Kubernetes clusters</li>
               <li>Native Claude Code <code class="inline-code">/v1/messages</code> drop-in</li>
             </ul>
             <a class="btn btn-primary btn-sm btn-full" href="/console">Generate Community Key &rarr;</a>
