@@ -7,64 +7,92 @@
 
   var FRONTIER_PRESETS = {
     "kimi-k2": {
-      name: "Kimi-K2 / K2.5",
-      scale: "1T (1,026B)",
+      name: "1T Kimi-K2",
+      scale: "1,026B",
       repo: "moonshotai/Kimi-K2-Instruct",
       cardUrl: "https://huggingface.co/moonshotai/Kimi-K2-Instruct",
-      gpu: "1x NVIDIA H100 (80 GB)"
+      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
     },
     "muse-spark": {
-      name: "Muse-Spark-Open",
+      name: "816B Muse-Spark-Open",
       scale: "816B · 1M Context",
       repo: "unsloth/Muse-Spark-Open-816B-A42B-GGUF",
       cardUrl: "https://huggingface.co/unsloth/Muse-Spark-Open-816B-A42B-GGUF",
-      gpu: "1x NVIDIA H100 (80 GB) / L40S (48 GB)"
+      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
     },
     "deepseek-v41": {
-      name: "DeepSeek-V4.1",
+      name: "763B DeepSeek-V4.1",
       scale: "763B",
       repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
       cardUrl: "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
-      gpu: "1x NVIDIA L40S (48 GB)"
+      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
     },
     "glm-5": {
-      name: "GLM-5",
+      name: "744B GLM-5",
       scale: "744B",
       repo: "zai-org/GLM-5",
       cardUrl: "https://huggingface.co/zai-org/GLM-5",
-      gpu: "1x NVIDIA L40S (48 GB)"
+      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
     },
     "deepseek-r1": {
-      name: "DeepSeek-R1 / V3",
+      name: "671B DeepSeek-R1",
       scale: "671B",
       repo: "deepseek-ai/DeepSeek-R1-0528",
       cardUrl: "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528",
-      gpu: "1x NVIDIA L40S (48 GB)"
+      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
     },
     "glm-53-flash": {
-      name: "GLM-5.3-Flash",
+      name: "321B GLM-5.3-Flash",
       scale: "321B (mHC-4 + KDA + NoPE-MLA)",
       repo: "zai-org/GLM-5.3-Flash",
       cardUrl: "https://huggingface.co/zai-org/GLM-5.3-Flash",
-      gpu: "1x NVIDIA L40S (48 GB) / RTX 5080 (16 GB)"
+      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4 / L40S)"
     },
     "qwen38-flash": {
-      name: "Qwen3.8 Flash Next",
+      name: "180B Qwen3.8 Flash",
       scale: "180B · 1M Context",
       repo: "Qwen/Qwen3.8-Flash-Next",
       cardUrl: "https://huggingface.co/Qwen/Qwen3.8-Flash-Next",
-      gpu: "1x NVIDIA L4 (24 GB) / RTX 5080 (16 GB)"
+      gpu: "1x 16GB+ GPU (RTX 4060 Ti / 4090 / L4)"
     }
   };
 
   var state = {
     selectedPreset: "kimi-k2",
+    selectedPlatform: "huggingface",
     unlockedKey: "",
     unlockedUser: ""
   };
 
   function byId(id) {
     return document.getElementById(id);
+  }
+
+  function normalizePlatform(raw) {
+    var key = String(raw || "").toLowerCase().trim();
+    if (key === "vast" || key === "vastai" || key === "vast.ai") return "vast";
+    if (key === "local" || key === "cli" || key === "github" || key === "desktop") return "local";
+    return "huggingface";
+  }
+
+  function selectPlatform(rawPlatform) {
+    var tabs = document.querySelectorAll("[data-deploy-tab]");
+    var panels = document.querySelectorAll("[data-deploy-panel]");
+    if (!tabs.length || !panels.length) return;
+
+    var key = normalizePlatform(rawPlatform);
+    state.selectedPlatform = key;
+
+    for (var i = 0; i < tabs.length; i++) {
+      var isActive = tabs[i].getAttribute("data-deploy-tab") === key;
+      tabs[i].classList.toggle("is-active", isActive);
+      tabs[i].setAttribute("aria-selected", isActive ? "true" : "false");
+    }
+
+    for (var j = 0; j < panels.length; j++) {
+      var show = panels[j].getAttribute("data-deploy-panel") === key;
+      panels[j].hidden = !show;
+    }
   }
 
   function selectPreset(rawId) {
@@ -88,12 +116,23 @@
     var elSummary = byId("cfg-model-summary");
     var elCardLink = byId("cfg-model-card");
     var elHfLaunch = byId("cfg-hf-launch");
+    var elModelRepo = byId("cfg-model-repo");
+    var elModelRepoCopy = byId("cfg-model-repo-copy");
+    var elVastEnv = byId("vast-model-env");
+    var elVastEnvCopy = byId("vast-model-env-copy");
+
     if (elSummary) {
       elSummary.textContent = meta.name + " · " + meta.scale + " · Recommended: " + meta.gpu;
     }
     if (elCardLink) elCardLink.href = meta.cardUrl;
     if (elHfLaunch && meta.repo) {
       elHfLaunch.href = HF_ENDPOINTS_BASE + encodeURIComponent(meta.repo);
+    }
+    if (elModelRepo && meta.repo) elModelRepo.textContent = meta.repo;
+    if (elModelRepoCopy && meta.repo) elModelRepoCopy.setAttribute("data-copy", meta.repo);
+    if (elVastEnv && meta.repo) elVastEnv.textContent = "OROCHI_MODEL=" + meta.repo;
+    if (elVastEnvCopy && meta.repo) {
+      elVastEnvCopy.setAttribute("data-copy", "OROCHI_MODEL=" + meta.repo);
     }
   }
 
@@ -128,12 +167,11 @@
     if (copyBtn) copyBtn.setAttribute("data-copy", key);
     if (panel) panel.hidden = false;
 
-    // Also update the Hugging Face Launch Card license row below
     var cfgKey = byId("cfg-license-key");
     var cfgHint = byId("cfg-license-hint");
     var cfgCopy = byId("cfg-license-copy");
     if (cfgKey) cfgKey.textContent = key;
-    if (cfgHint) cfgHint.textContent = "(Unlocked 32-user community key)";
+    if (cfgHint) cfgHint.textContent = "(32-user community key ready)";
     if (cfgCopy) cfgCopy.setAttribute("data-copy", key);
 
     if (typeof window.OROCHI_APPLY_STAR_STATS === "function" && typeof data.stars === "number") {
@@ -159,9 +197,9 @@
 
     if (btn) {
       btn.disabled = true;
-      btn.textContent = "Verifying Star...";
+      btn.textContent = "Verifying...";
     }
-    setStarStatus("Checking live GitHub star for @" + clean + " on 1picassoai/orochi...", "info");
+    setStarStatus("Checking public GitHub stargazer record for @" + clean + " on 1picassoai/orochi...", "info");
 
     fetch("/api/star-unlock", {
       method: "POST",
@@ -185,14 +223,14 @@
         var data = result.data || {};
         if (result.status === 200 && data.ok && data.starred && data.licenseKey) {
           setStarStatus(
-            "Star verified for @" + data.username + ". Your 32-user production key is unlocked below.",
+            "Verified for @" + data.username + ". Your 32-user community key is ready below.",
             "success"
           );
           revealUnlockedKey(data);
         } else if (result.status === 200 && data.ok && data.starred === false) {
           setStarStatus(
             data.message ||
-              "No star found yet for @" + clean + " on 1picassoai/orochi. Star the repo and click Verify again.",
+              "No public star record found yet for @" + clean + " on 1picassoai/orochi.",
             "error"
           );
         } else {
@@ -203,12 +241,12 @@
         }
       })
       .catch(function () {
-        setStarStatus("Unable to reach the GitHub Star verifier. Please try again.", "error");
+        setStarStatus("Unable to reach the community key verifier. Please try again.", "error");
       })
       .then(function () {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = "Verify Star & Unlock 32-User Key";
+          btn.textContent = "Verify & Issue 32-Slot Key";
         }
       });
   }
@@ -216,7 +254,11 @@
   function boot() {
     var params = new URLSearchParams(window.location.search);
     var queryModel = params.get("model");
+    var queryPlatform = params.get("platform") || window.location.hash.replace(/^#/, "");
     selectPreset(queryModel || "kimi-k2");
+    if (queryPlatform) {
+      selectPlatform(queryPlatform);
+    }
 
     var imgCode = byId("cfg-container-image");
     if (imgCode) imgCode.textContent = CONTAINER_IMAGE;
@@ -230,6 +272,12 @@
       var presetBtn = event.target.closest("[data-preset-id]");
       if (presetBtn) {
         selectPreset(presetBtn.getAttribute("data-preset-id"));
+        return;
+      }
+
+      var tabBtn = event.target.closest("[data-deploy-tab]");
+      if (tabBtn) {
+        selectPlatform(tabBtn.getAttribute("data-deploy-tab"));
       }
     });
   }

@@ -438,7 +438,7 @@ button, input, select {
 }
 
 .hero-copy {
-  max-width: 590px;
+  max-width: 680px;
 }
 
 .hero-eyebrow {
@@ -467,9 +467,9 @@ button, input, select {
 }
 
 .hero-title {
-  font-size: 3.75rem; /* 60px desktop */
+  font-size: 3.35rem; /* 54px desktop for crisp 1-second clarity */
   font-weight: 700;
-  line-height: 1.03;
+  line-height: 1.05;
   letter-spacing: -0.038em;
   color: #F5F6F8;
   margin-bottom: 20px;
@@ -479,7 +479,7 @@ button, input, select {
   font-size: 1.06rem;
   line-height: 1.6;
   color: #B6BCC7;
-  max-width: 520px;
+  max-width: 580px;
   margin-bottom: 32px;
   font-weight: 400;
 }
@@ -2237,4 +2237,67 @@ button, input, select {
   left: -9999px;
   opacity: 0;
   pointer-events: none;
+}
+
+/* Free-Everywhere Deploy Hub Cards */
+.deploy-paths-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.mini-copy-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+  margin-bottom: 18px;
+  min-width: 0;
+}
+
+.mini-copy-label {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+}
+
+.mini-copy-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mini-copy-line code {
+  font-size: 0.78rem;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow-x: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+  scrollbar-width: none;
+}
+
+.mini-copy-line code::-webkit-scrollbar {
+  display: none;
+}
+
+.card-btn-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+}
+
+@media (max-width: 900px) {
+  .deploy-paths-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
