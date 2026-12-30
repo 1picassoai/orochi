@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-#define OROCHI_VERSION "0.3.7"
+#define OROCHI_VERSION "0.4.1"
 
 namespace orochi {
 
@@ -91,6 +91,8 @@ int run_metal(const CliOptions& opt);
 #else
 int run_dsv41(const CliOptions& opt);
 int run_glm5(const CliOptions& opt);
+int run_glm53(const CliOptions& opt);
+int run_muse816(const CliOptions& opt);
 int run_kimi1t(const CliOptions& opt);
 int run_qwen35(const CliOptions& opt);
 int run_qwen4_exp(const CliOptions& opt);

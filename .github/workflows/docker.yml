@@ -37,4 +37,4 @@ jobs:
           platforms: linux/amd64
           tags: |
             ghcr.io/1picassoai/orochi:latest
-            ghcr.io/1picassoai/orochi:v0.3.0
+            ghcr.io/1picassoai/orochi:v0.4.1

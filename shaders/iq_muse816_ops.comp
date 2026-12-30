@@ -1,0 +1,326 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+// iq_muse816_ops.comp — Unified Pure Vulkan 1.2 Compute Ops for Meta Muse-Spark-Open-816B-A42B (`muse-spark`)
+// Uses exact same 4-binding layout as VkDsv41Backend dset_attn (0=Aux, 1=X, 2=Y, 3=KV).
+//
+// op 0: Batched RMSNorm (Weighted OR Weightless; X or Y -> X or Y)
+//       p0=src_off, p1=dst_off, p2=w_aux_off (0xFFFFFFFFu = weightless), p3=D,
+//       p4=flags (bit0: src_is_y, bit1: dst_is_y), f0=eps
+// op 1: Muse-Spark Post-Scale-Then-RMSNorm (y = rms_norm(src * w, post_norm_eps)) with optional weighted accumulate!
+//       p0=src_off, p1=dst_off, p2=w_aux_off, p3=D,
+//       p4=flags (bit0: src_is_y, bit1: dst_is_y, bit2: accum_dst), p5=scale_bits (floatBitsToUint when accum), f0=post_eps
+// op 2: Q/K Per-Head RMSNorm (head_dim=64) + Conditional Interleaved RoPE (SWA layers only) + FP16 Ring/Full KV Write
+//       p0=q_y_off, p1=k_y_off, p2=v_y_off, p3=aux_qk_pack([q_norm(64)|k_norm(64)|theta(1)]),
+//       p4=kv_layer_u32, p5=pos0, p6=(is_swa<<31)|(kv_ring<<16)|B, f0=rms_eps
+//       Grid: (nq + nkv, B, 1) where nq=128, nkv=16, head_dim=64.
+// op 3: Fused Hybrid SWA-2048 / Full-NoPE GQA Flash-Attention (128Q/16KV/64D) + Per-Head Output RMSNorm + Sigmoid Gate
+//       p0=q_y_off, p1=gate_y_off, p2=out_x_off, p3=kv_layer_u32,
+//       p4=pos0, p5=(is_swa<<31)|(swa_win<<16)|B, p6=(kv_ring<<16)|0x0010u (low16=nkv), f0=rms_eps
+//       (kq_scale = 1/sqrt(64) = 0.125f; nq=128, nkv=16, head_dim=64). Grid: (nq, B, 1).
+// op 4: Norm-Preserving Residual Blend: dst[b, i] = alpha[i] * res[b, i] + beta[i] * branch[b, i]
+//       p0=res_x_off, p1=branch_y_off, p2=dst_x_off, p3=aux_alpha_off, p4=aux_beta_off, p5=D, p6=B
+// op 5: Unclamped SwiGLU: x_buf[dst + i] = silu(y_buf[g + i]) * y_buf[u + i]
+//       p0=gate_y_off, p1=up_y_off, p2=dst_x_off, p3=N
+// op 6: Final Logit Scale + Softcapping (in-place on y_buf):
+//       y = y * scale; if (softcap > 0) y = softcap * tanh(y / softcap)
+//       p0=y_off, p1=N, p2=softcap_bits (floatBitsToUint), f0=logit_scale
+// op 7: Utility Vector Ops:
+//       p0=dst_off, p1=src_off, p2=N, p3=mode (0: Y+=X*f0, 1: Y=0, 2: X=Y, 3: Y=X, 4: X=X), f0=scale
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer AuxBuf { float aux[]; };
+layout(std430, set = 0, binding = 1) buffer XBuf { float x_buf[]; };
+layout(std430, set = 0, binding = 2) buffer YBuf { float y_buf[]; };
+layout(std430, set = 0, binding = 3) buffer StateBuf { uint kv_u32[]; };
+
+layout(push_constant) uniform PC {
+    uint op;
+    uint p0;
+    uint p1;
+    uint p2;
+    uint p3;
+    uint p4;
+    uint p5;
+    uint p6;
+    float f0;
+} pc;
+
+shared float s_red[16];
+shared float s_head[64];
+
+float wg_sum_128(float v) {
+    float sg = subgroupAdd(v);
+    if (gl_SubgroupInvocationID == 0u) s_red[gl_SubgroupID] = sg;
+    barrier();
+    float tot = 0.0;
+    for (uint s = 0u; s < gl_NumSubgroups; ++s) tot += s_red[s];
+    barrier();
+    return tot;
+}
+
+float fast_tanh(float x) {
+    // Numerically stable tanh without overflow for |x| > 10
+    float ax = abs(x);
+    if (ax >= 10.0) return (x >= 0.0) ? 1.0 : -1.0;
+    float e2 = exp(-2.0 * ax);
+    float r  = (1.0 - e2) / (1.0 + e2);
+    return (x >= 0.0) ? r : -r;
+}
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+
+    if (pc.op == 0u) {
+        // Batched RMSNorm (weighted if p2 != 0xFFFFFFFFu, else weightless)
+        uint b = gl_WorkGroupID.x;
+        uint D = pc.p3;
+        uint sb = pc.p0 + b * D;
+        uint db = pc.p1 + b * D;
+        bool src_y = (pc.p4 & 1u) != 0u;
+        bool dst_y = (pc.p4 & 2u) != 0u;
+        bool has_w = (pc.p2 != 0xFFFFFFFFu);
+
+        float ss = 0.0;
+        if (!src_y) {
+            for (uint i = tid; i < D; i += 128u) { float v = x_buf[sb + i]; ss += v * v; }
+        } else {
+            for (uint i = tid; i < D; i += 128u) { float v = y_buf[sb + i]; ss += v * v; }
+        }
+        float inv = inversesqrt(wg_sum_128(ss) / float(D) + pc.f0);
+
+        for (uint i = tid; i < D; i += 128u) {
+            float v = src_y ? y_buf[sb + i] : x_buf[sb + i];
+            float r = v * inv;
+            if (has_w) r *= aux[pc.p2 + i];
+            if (dst_y) y_buf[db + i] = r;
+            else       x_buf[db + i] = r;
+        }
+        return;
+    }
+
+    if (pc.op == 1u) {
+        // Muse-Spark Post-Scale-Then-RMSNorm: out = rms_norm(src * w, post_norm_eps)
+        // Optional weighted accumulate into dst when (p4 & 4u) != 0u using scale = uintBitsToFloat(p5).
+        uint b = gl_WorkGroupID.x;
+        uint D = pc.p3;
+        uint sb = pc.p0 + b * D;
+        uint db = pc.p1 + b * D;
+        bool src_y = (pc.p4 & 1u) != 0u;
+        bool dst_y = (pc.p4 & 2u) != 0u;
+        bool accum = (pc.p4 & 4u) != 0u;
+        float sc   = accum ? uintBitsToFloat(pc.p5) : 1.0;
+
+        float ss = 0.0;
+        for (uint i = tid; i < D; i += 128u) {
+            float v = (src_y ? y_buf[sb + i] : x_buf[sb + i]) * aux[pc.p2 + i];
+            ss += v * v;
+        }
+        float inv = inversesqrt(wg_sum_128(ss) / float(D) + pc.f0);
+
+        for (uint i = tid; i < D; i += 128u) {
+            float v = (src_y ? y_buf[sb + i] : x_buf[sb + i]) * aux[pc.p2 + i] * inv;
+            if (accum) {
+                if (dst_y) y_buf[db + i] += sc * v;
+                else       x_buf[db + i] += sc * v;
+            } else {
+                if (dst_y) y_buf[db + i] = v;
+                else       x_buf[db + i] = v;
+            }
+        }
+        return;
+    }
+
+    if (pc.op == 2u) {
+        // Q/K Per-Head RMSNorm (D=64) + Conditional Interleaved RoPE (if is_swa) + FP16 KV Write
+        // Grid: (128 + 16, B, 1). Head dim = 64, nq = 128, nkv = 16.
+        uint blk    = gl_WorkGroupID.x;
+        uint b      = gl_WorkGroupID.y;
+        uint B      = pc.p6 & 0xFFFFu;
+        if (b >= B) return;
+        bool is_swa = (pc.p6 >> 31) != 0u;
+        uint kv_ring = (pc.p6 >> 16) & 0x7FFFu;
+        uint pos    = pc.p5 + b;
+        float theta = aux[pc.p3 + 128u];
+
+        const uint NQ  = 128u;
+        const uint NKV = 16u;
+        const uint HD  = 64u;
+
+        if (blk < NQ) {
+            uint qb = pc.p0 + b * (NQ * HD) + blk * HD;
+            float v = (tid < HD) ? y_buf[qb + tid] : 0.0;
+            float ss = wg_sum_128(v * v);
+            float inv = inversesqrt(ss / 64.0 + pc.f0);
+            if (tid < HD) {
+                s_head[tid] = v * inv * aux[pc.p3 + tid];
+            }
+            barrier();
+            if (is_swa) {
+                if (tid < 32u) {
+                    float ang = float(pos) * pow(theta, -float(2u * tid) / 64.0);
+                    float c = cos(ang);
+                    float s = sin(ang);
+                    float xe = s_head[2u * tid];
+                    float xo = s_head[2u * tid + 1u];
+                    y_buf[qb + 2u * tid]      = xe * c - xo * s;
+                    y_buf[qb + 2u * tid + 1u] = xo * c + xe * s;
+                }
+            } else {
+                if (tid < HD) {
+                    y_buf[qb + tid] = s_head[tid];
+                }
+            }
+        } else {
+            uint hk = blk - NQ;
+            if (hk >= NKV) return;
+            uint kv_stride_f = NKV * HD; // 1024 floats
+            uint kb = pc.p1 + b * kv_stride_f + hk * HD;
+            uint vb = pc.p2 + b * kv_stride_f + hk * HD;
+
+            float kv = (tid < HD) ? y_buf[kb + tid] : 0.0;
+            float ss = wg_sum_128(kv * kv);
+            float inv = inversesqrt(ss / 64.0 + pc.f0);
+            if (tid < HD) {
+                s_head[tid] = kv * inv * aux[pc.p3 + 64u + tid];
+            }
+            barrier();
+
+            // Write K (rotated if SWA, unrotated if Full NoPE) and V as FP16 into KV cache.
+            // Layout per token per layer: [K: 16 * 32 u32 (512 u32) | V: 16 * 32 u32 (512 u32)] = 1024 u32 = 4096 B.
+            uint slot = (is_swa && kv_ring > 0u) ? (pos % kv_ring) : pos;
+            uint kv_tok_base = pc.p4 + slot * 1024u;
+            if (tid < 32u) {
+                float k0 = s_head[2u * tid];
+                float k1 = s_head[2u * tid + 1u];
+                if (is_swa) {
+                    float ang = float(pos) * pow(theta, -float(2u * tid) / 64.0);
+                    float c = cos(ang);
+                    float s = sin(ang);
+                    float rk0 = k0 * c - k1 * s;
+                    float rk1 = k1 * c + k0 * s;
+                    k0 = rk0;
+                    k1 = rk1;
+                }
+                kv_u32[kv_tok_base + hk * 32u + tid] = packHalf2x16(vec2(k0, k1));
+                float v0 = y_buf[vb + 2u * tid];
+                float v1 = y_buf[vb + 2u * tid + 1u];
+                kv_u32[kv_tok_base + 512u + hk * 32u + tid] = packHalf2x16(vec2(v0, v1));
+            }
+        }
+        return;
+    }
+
+    if (pc.op == 3u) {
+        // Fused Hybrid SWA-2048 / Full-NoPE GQA Flash-Attention (128Q / 16KV / 64D)
+        // + Per-Head Weightless Output RMSNorm (D=64, eps=rms_eps)
+        // + Sigmoid Output Gate: x_buf[out_x] = rms_norm_head(attn_out) * sigmoid(gate)
+        uint qh = gl_WorkGroupID.x;
+        uint b  = gl_WorkGroupID.y;
+        uint B  = pc.p5 & 0xFFFFu;
+        if (qh >= 128u || b >= B) return;
+
+        bool is_swa  = (pc.p5 >> 31) != 0u;
+        uint swa_win = (pc.p5 >> 16) & 0x7FFFu;
+        uint kv_ring = (pc.p6 >> 16) & 0xFFFFu;
+        uint nkv     = pc.p6 & 0xFFFFu;
+        uint hk      = qh / (128u / nkv); // qh / 8
+
+        uint pos     = pc.p4 + b;
+        uint t_start = (is_swa && swa_win > 0u && pos >= swa_win) ? (pos - swa_win + 1u) : 0u;
+
+        uint qb = pc.p0 + b * 8192u + qh * 64u;
+        vec2 q2 = (tid < 32u) ? vec2(y_buf[qb + 2u * tid], y_buf[qb + 2u * tid + 1u]) : vec2(0.0);
+
+        float m_max = -1e30;
+        float l_sum = 0.0;
+        vec2  o2    = vec2(0.0);
+        const float kq_scale = 0.125; // 1.0 / sqrt(64.0)
+
+        for (uint t = t_start; t <= pos; ++t) {
+            uint slot = (is_swa && kv_ring > 0u) ? (t % kv_ring) : t;
+            uint tb   = pc.p3 + slot * 1024u;
+            float part = 0.0;
+            if (tid < 32u) {
+                vec2 k2 = unpackHalf2x16(kv_u32[tb + hk * 32u + tid]);
+                part = dot(q2, k2);
+            }
+            float score = wg_sum_128(part) * kq_scale;
+            float m_new = max(m_max, score);
+            float alpha = exp(m_max - m_new);
+            float p     = exp(score - m_new);
+            if (tid < 32u) {
+                vec2 v2 = unpackHalf2x16(kv_u32[tb + 512u + hk * 32u + tid]);
+                o2 = o2 * alpha + p * v2;
+            }
+            l_sum = l_sum * alpha + p;
+            m_max = m_new;
+        }
+
+        // Normalize attention output
+        float inv_l = 1.0 / (l_sum + 1e-12);
+        o2 *= inv_l;
+
+        // Per-head weightless RMSNorm (D=64, eps=pc.f0)
+        float o_part = (tid < 32u) ? dot(o2, o2) : 0.0;
+        float o_ss   = wg_sum_128(o_part);
+        float inv_rms = inversesqrt(o_ss / 64.0 + pc.f0);
+        o2 *= inv_rms;
+
+        // Sigmoid attention output gate + store to XBuf
+        if (tid < 32u) {
+            uint gb = pc.p1 + b * 8192u + qh * 64u + 2u * tid;
+            float g0 = y_buf[gb];
+            float g1 = y_buf[gb + 1u];
+            float s0 = 1.0 / (1.0 + exp(-g0));
+            float s1 = 1.0 / (1.0 + exp(-g1));
+            uint ob = pc.p2 + b * 8192u + qh * 64u + 2u * tid;
+            x_buf[ob]      = o2.x * s0;
+            x_buf[ob + 1u] = o2.y * s1;
+        }
+        return;
+    }
+
+    uint gid = gl_GlobalInvocationID.x;
+
+    if (pc.op == 4u) {
+        // Norm-Preserving Residual Blend: dst[b, d] = alpha[d] * res[b, d] + beta[d] * branch[b, d]
+        uint D   = pc.p5;
+        uint tot = D * pc.p6;
+        if (gid >= tot) return;
+        uint d = gid % D;
+        x_buf[pc.p2 + gid] = aux[pc.p3 + d] * x_buf[pc.p0 + gid] + aux[pc.p4 + d] * y_buf[pc.p1 + gid];
+        return;
+    }
+
+    if (pc.op == 5u) {
+        // Unclamped SwiGLU: x_buf[dst + i] = silu(y_buf[g + i]) * y_buf[u + i]
+        if (gid >= pc.p3) return;
+        float g = y_buf[pc.p0 + gid];
+        float u = y_buf[pc.p1 + gid];
+        x_buf[pc.p2 + gid] = (g / (1.0 + exp(-g))) * u;
+        return;
+    }
+
+    if (pc.op == 6u) {
+        // Final Logit Scale + Softcapping (in-place on y_buf)
+        if (gid >= pc.p1) return;
+        float v = y_buf[pc.p0 + gid] * pc.f0;
+        float sc = uintBitsToFloat(pc.p2);
+        if (sc > 0.0) {
+            v = sc * fast_tanh(v / sc);
+        }
+        y_buf[pc.p0 + gid] = v;
+        return;
+    }
+
+    if (pc.op == 7u) {
+        // Utility Vector Ops
+        if (gid >= pc.p2) return;
+        if (pc.p3 == 0u)      y_buf[pc.p0 + gid] += x_buf[pc.p1 + gid] * pc.f0;
+        else if (pc.p3 == 1u) y_buf[pc.p0 + gid]  = 0.0;
+        else if (pc.p3 == 2u) x_buf[pc.p0 + gid]  = y_buf[pc.p1 + gid];
+        else if (pc.p3 == 3u) y_buf[pc.p0 + gid]  = x_buf[pc.p1 + gid];
+        else                  x_buf[pc.p0 + gid]  = x_buf[pc.p1 + gid];
+        return;
+    }
+}

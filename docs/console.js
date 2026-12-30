@@ -13,6 +13,13 @@
       cardUrl: "https://huggingface.co/moonshotai/Kimi-K2-Instruct",
       gpu: "1x NVIDIA H100 (80 GB)"
     },
+    "muse-spark": {
+      name: "Muse-Spark-Open",
+      scale: "816B · 1M Context",
+      repo: "unsloth/Muse-Spark-Open-816B-A42B-GGUF",
+      cardUrl: "https://huggingface.co/unsloth/Muse-Spark-Open-816B-A42B-GGUF",
+      gpu: "1x NVIDIA H100 (80 GB) / L40S (48 GB)"
+    },
     "deepseek-v41": {
       name: "DeepSeek-V4.1",
       scale: "763B",
@@ -33,6 +40,13 @@
       repo: "deepseek-ai/DeepSeek-R1-0528",
       cardUrl: "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528",
       gpu: "1x NVIDIA L40S (48 GB)"
+    },
+    "glm-53-flash": {
+      name: "GLM-5.3-Flash",
+      scale: "321B (mHC-4 + KDA + NoPE-MLA)",
+      repo: "zai-org/GLM-5.3-Flash",
+      cardUrl: "https://huggingface.co/zai-org/GLM-5.3-Flash",
+      gpu: "1x NVIDIA L40S (48 GB) / RTX 5080 (16 GB)"
     },
     "qwen38-flash": {
       name: "Qwen3.8 Flash Next",
@@ -56,6 +70,8 @@
   function selectPreset(rawId) {
     var key = String(rawId || "kimi-k2").toLowerCase();
     if (key === "glm5") key = "glm-5";
+    if (key === "glm53" || key === "glm5.3" || key === "glm-5.3") key = "glm-53-flash";
+    if (key === "muse" || key === "muse816" || key === "muse-spark-open") key = "muse-spark";
     if (key === "kimi" || key === "kimik2") key = "kimi-k2";
     if (key === "qwen" || key === "qwen3.8" || key === "qwen38") key = "qwen38-flash";
     if (!FRONTIER_PRESETS[key]) key = "kimi-k2";
@@ -134,7 +150,7 @@
     var clean = String(input.value || "").trim().replace(/^@/, "");
     if (!clean || !USERNAME_RE.test(clean)) {
       setStarStatus(
-        "Enter a valid public GitHub username (letters, numbers, and hyphens only — no spaces or URLs).",
+        "Enter a valid public GitHub username (letters, numbers, and hyphens only; no spaces or URLs).",
         "error"
       );
       input.focus();

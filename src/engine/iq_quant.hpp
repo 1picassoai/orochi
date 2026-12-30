@@ -28,9 +28,12 @@ enum GgmlType : uint32_t {
     GGML_Q6_K    = 14,
     GGML_IQ2_XXS = 16,
     GGML_IQ2_XS  = 17,
+    GGML_IQ3_XXS = 18,
     GGML_IQ1_S   = 19,
     GGML_IQ4_NL  = 20,
+    GGML_IQ3_S   = 21,
     GGML_IQ2_S   = 22,
+    GGML_IQ4_XS  = 23,
     GGML_IQ1_M   = 29,
     GGML_BF16    = 30,
     GGML_MXFP4   = 39,
@@ -134,6 +137,7 @@ static inline int block_elems(uint32_t t) {
         case GGML_Q2_K: case GGML_Q3_K:
         case GGML_Q4_K: case GGML_Q5_K: case GGML_Q6_K:
         case GGML_IQ2_XXS: case GGML_IQ2_XS: case GGML_IQ2_S:
+        case GGML_IQ3_XXS: case GGML_IQ3_S:  case GGML_IQ4_XS:
         case GGML_IQ1_S: case GGML_IQ1_M: return 256;
         default: return 0;
     }
@@ -156,7 +160,10 @@ static inline size_t block_bytes(uint32_t t) {
         case GGML_Q6_K:    return 210;  // 128 + 64 + 16 + 2
         case GGML_IQ2_XXS: return 66;   // 2 + 64
         case GGML_IQ2_XS:  return 74;   // 2 + 64 + 8
+        case GGML_IQ3_XXS: return 98;   // 2 + 64 + 32
+        case GGML_IQ3_S:   return 110;  // 2 + 64 + 8 + 32 + 4
         case GGML_IQ2_S:   return 82;   // 2 + 64 + 8 + 8
+        case GGML_IQ4_XS:  return 136;  // 2 + 2 + 4 + 128
         case GGML_IQ1_S:   return 50;   // 2 + 32 + 16
         case GGML_IQ1_M:   return 56;   // 32 + 16 + 8
         default:           return 0;
@@ -719,6 +726,91 @@ static inline bool dequant_row(const uint8_t* src, uint32_t t, int K, float* dst
                     y += 8;
                 }
                 qs += 4; signs += 4;
+            }
+        }
+        return true;
+    }
+    case GGML_IQ3_XXS: {
+        int nb = K / 256;
+        for (int b = 0; b < nb; ++b) {
+            const uint8_t* bp = src + (size_t)b * 98;
+            float d = fp16_to_f32_fast(rd_u16(bp));
+            const uint8_t* qs = bp + 2;
+            const uint8_t* scales_and_signs = qs + 64;
+            float* y = dst + b * 256;
+            for (int ib32 = 0; ib32 < 8; ++ib32) {
+                uint32_t aux32 = rd_u32(scales_and_signs + 4 * ib32);
+                float db = d * (0.5f + (float)(aux32 >> 28)) * 0.5f;
+                for (int l = 0; l < 4; ++l) {
+                    uint8_t signs = ksigns_iq2xs[(aux32 >> (7 * l)) & 127u];
+                    const uint8_t* grid1 = (const uint8_t*)(iq3xxs_grid + qs[2 * l + 0]);
+                    const uint8_t* grid2 = (const uint8_t*)(iq3xxs_grid + qs[2 * l + 1]);
+                    for (int j = 0; j < 4; ++j) {
+                        y[j + 0] = db * (float)grid1[j] * ((signs & kmask_iq2xs[j + 0]) ? -1.0f : 1.0f);
+                        y[j + 4] = db * (float)grid2[j] * ((signs & kmask_iq2xs[j + 4]) ? -1.0f : 1.0f);
+                    }
+                    y += 8;
+                }
+                qs += 8;
+            }
+        }
+        return true;
+    }
+    case GGML_IQ3_S: {
+        int nb = K / 256;
+        for (int b = 0; b < nb; ++b) {
+            const uint8_t* bp = src + (size_t)b * 110;
+            float d = fp16_to_f32_fast(rd_u16(bp));
+            const uint8_t* qs     = bp + 2;
+            const uint8_t* qh     = bp + 66;
+            const uint8_t* signs  = bp + 74;
+            const uint8_t* scales = bp + 106;
+            float* y = dst + b * 256;
+            for (int ib32 = 0; ib32 < 8; ib32 += 2) {
+                float db1 = d * (float)(1 + 2 * (scales[ib32 / 2] & 0x0F));
+                float db2 = d * (float)(1 + 2 * (scales[ib32 / 2] >> 4));
+                for (int l = 0; l < 4; ++l) {
+                    const uint8_t* grid1 = (const uint8_t*)(iq3s_grid + (qs[2 * l + 0] | (((uint32_t)qh[0] << (8 - 2 * l)) & 256u)));
+                    const uint8_t* grid2 = (const uint8_t*)(iq3s_grid + (qs[2 * l + 1] | (((uint32_t)qh[0] << (7 - 2 * l)) & 256u)));
+                    for (int j = 0; j < 4; ++j) {
+                        y[j + 0] = db1 * (float)grid1[j] * ((signs[l] & kmask_iq2xs[j + 0]) ? -1.0f : 1.0f);
+                        y[j + 4] = db1 * (float)grid2[j] * ((signs[l] & kmask_iq2xs[j + 4]) ? -1.0f : 1.0f);
+                    }
+                    y += 8;
+                }
+                qs += 8; signs += 4;
+                for (int l = 0; l < 4; ++l) {
+                    const uint8_t* grid1 = (const uint8_t*)(iq3s_grid + (qs[2 * l + 0] | (((uint32_t)qh[1] << (8 - 2 * l)) & 256u)));
+                    const uint8_t* grid2 = (const uint8_t*)(iq3s_grid + (qs[2 * l + 1] | (((uint32_t)qh[1] << (7 - 2 * l)) & 256u)));
+                    for (int j = 0; j < 4; ++j) {
+                        y[j + 0] = db2 * (float)grid1[j] * ((signs[l] & kmask_iq2xs[j + 0]) ? -1.0f : 1.0f);
+                        y[j + 4] = db2 * (float)grid2[j] * ((signs[l] & kmask_iq2xs[j + 4]) ? -1.0f : 1.0f);
+                    }
+                    y += 8;
+                }
+                qh += 2; qs += 8; signs += 4;
+            }
+        }
+        return true;
+    }
+    case GGML_IQ4_XS: {
+        int nb = K / 256;
+        for (int b = 0; b < nb; ++b) {
+            const uint8_t* bp = src + (size_t)b * 136;
+            float d = fp16_to_f32_fast(rd_u16(bp));
+            uint16_t scales_h = rd_u16(bp + 2);
+            const uint8_t* scales_l = bp + 4;
+            const uint8_t* qs = bp + 8;
+            float* y = dst + b * 256;
+            for (int ib = 0; ib < 8; ++ib) {
+                int ls = ((scales_l[ib / 2] >> (4 * (ib % 2))) & 0x0F) | (((scales_h >> (2 * ib)) & 3) << 4);
+                float dl = d * (float)(ls - 32);
+                for (int j = 0; j < 16; ++j) {
+                    y[j + 0]  = dl * (float)kvalues_iq4nl[qs[j] & 0x0F];
+                    y[j + 16] = dl * (float)kvalues_iq4nl[qs[j] >> 4];
+                }
+                y += 32;
+                qs += 16;
             }
         }
         return true;

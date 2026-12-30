@@ -85,6 +85,14 @@
       gpu: "1x NVIDIA H100 / L40S",
       deployHref: "/deploy?model=kimi-k2"
     },
+    "muse-spark": {
+      name: "Muse-Spark-Open",
+      scale: "816B · 1M Context",
+      repo: "unsloth/Muse-Spark-Open-816B-A42B-GGUF",
+      cardUrl: "https://huggingface.co/unsloth/Muse-Spark-Open-816B-A42B-GGUF",
+      gpu: "1x NVIDIA H100 / L40S",
+      deployHref: "/deploy?model=muse-spark"
+    },
     "deepseek-v41": {
       name: "DeepSeek-V4.1",
       scale: "763B",
@@ -108,6 +116,14 @@
       cardUrl: "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528",
       gpu: "1x NVIDIA L40S / H100",
       deployHref: "/deploy?model=deepseek-r1"
+    },
+    "glm-53-flash": {
+      name: "GLM-5.3-Flash",
+      scale: "321B (mHC-4 + KDA)",
+      repo: "zai-org/GLM-5.3-Flash",
+      cardUrl: "https://huggingface.co/zai-org/GLM-5.3-Flash",
+      gpu: "1x NVIDIA L40S / RTX 5080",
+      deployHref: "/deploy?model=glm-53-flash"
     },
     "qwen38-flash": {
       name: "Qwen3.8 Flash Next",

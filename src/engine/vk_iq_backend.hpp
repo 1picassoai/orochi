@@ -337,7 +337,7 @@ public:
             : (((VkDeviceSize)40ULL * (VkDeviceSize)KV_RAW_RING + (VkDeviceSize)4ULL * (VkDeviceSize)std::max(max_ctx, 512)) * 512ULL * 4ULL);
         if (!create_buf(kv_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, b_kv)) return false;
-        if (!create_buf(16ULL * 1024ULL * 1024ULL, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        if (!create_buf(32ULL * 1024ULL * 1024ULL, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, b_aux)) return false;
         aux_used = 0;
 
