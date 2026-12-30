@@ -98,18 +98,18 @@ fi
 OROCHI_MODEL="${OROCHI_MODEL:-}"
 if [ -z "$OROCHI_MODEL" ]; then
   printf "\nSelect a model to deploy:\n"
-  printf "  1) Qwen/Qwen2.5-32B-Instruct       (Recommended on 1x L4 24 GB)\n"
-  printf "  2) mistralai/Devstral-Small-2505    (Recommended on 1x L4 24 GB)\n"
-  printf "  3) meta-llama/Llama-3.3-70B-Instruct (Recommended on 1x L40S 48 GB)\n"
-  printf "  4) deepseek-ai/DeepSeek-V3          (Frontier 763B class on 1x L40S)\n"
+  printf "  1) Qwen2.5 7B (Fast Trial)  (1x L4 24 GB, fastest cold start)\n"
+  printf "  2) Qwen2.5 32B              (1x L4 24 GB)\n"
+  printf "  3) Llama 3.3 70B            (1x L40S 48 GB)\n"
+  printf "  4) DeepSeek-V4.1 763B       (1x L40S 48 GB)\n"
   printf "  5) Custom Hugging Face repository\n\n"
   CHOICE="$(read_tty "Choose model [1-5]" "1")"
   case "$CHOICE" in
-    1) OROCHI_MODEL="Qwen/Qwen2.5-32B-Instruct" ;;
-    2) OROCHI_MODEL="mistralai/Devstral-Small-2505" ;;
-    3) OROCHI_MODEL="meta-llama/Llama-3.3-70B-Instruct" ;;
-    4) OROCHI_MODEL="deepseek-ai/DeepSeek-V3" ;;
-    5) OROCHI_MODEL="$(read_tty "Hugging Face model repo (org/model)" "Qwen/Qwen2.5-32B-Instruct")" ;;
+    1) OROCHI_MODEL="paultimothymooney/Qwen2.5-7B-Instruct-Q4_K_M-GGUF" ;;
+    2) OROCHI_MODEL="Qwen/Qwen2.5-32B-Instruct-GGUF" ;;
+    3) OROCHI_MODEL="bartowski/Llama-3.3-70B-Instruct-GGUF" ;;
+    4) OROCHI_MODEL="unsloth/DeepSeek-V4.1-Flash-1214-GGUF" ;;
+    5) OROCHI_MODEL="$(read_tty "Hugging Face model repo (org/model)" "Qwen/Qwen2.5-32B-Instruct-GGUF")" ;;
     *) OROCHI_MODEL="$CHOICE" ;;
   esac
 fi
@@ -202,9 +202,7 @@ PAYLOAD="{
       }
     },
     \"env\": {
-      \"OROCHI_LICENSE_KEY\": \"${ESC_KEY}\",
-      \"NVIDIA_DRIVER_CAPABILITIES\": \"all\",
-      \"PORT\": \"8000\"
+      \"OROCHI_LICENSE_KEY\": \"${ESC_KEY}\"
     }
   }
 }"

@@ -14,6 +14,15 @@ const ALLOWED_INSTANCE_TYPES = new Set([
 
 const ALLOWED_REGIONS = new Set(["us-east-1", "eu-west-1"]);
 
+const MODEL_PRESETS = {
+  deepseek: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+  deepseek763b: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+  devstral: "mistralai/Devstral-2-123B-Instruct-2512",
+  llama70b: "bartowski/Llama-3.3-70B-Instruct-GGUF",
+  qwen32b: "Qwen/Qwen2.5-32B-Instruct-GGUF",
+  qwen7b: "paultimothymooney/Qwen2.5-7B-Instruct-Q4_K_M-GGUF",
+};
+
 function jsonRes(status, payload) {
   return {
     status,
@@ -324,11 +333,13 @@ module.exports = async function (context, req) {
 
   // 4. DEPLOY ONE-CLICK OROCHI ENDPOINT
   if (action === "deploy") {
-    const model = cleanStr(body.model || "", 220);
+    const presetKey = cleanStr(body.preset || "", 32).toLowerCase();
+    const rawModel = cleanStr(body.model || "", 220);
+    const model = rawModel || (MODEL_PRESETS[presetKey] || "");
     if (!validateModelRepo(model)) {
       context.res = jsonRes(400, {
         ok: false,
-        error: "Enter a valid Hugging Face model repository (for example, Qwen/Qwen2.5-32B-Instruct).",
+        error: "Select a model preset or enter a valid Hugging Face model repository (org/model).",
       });
       return;
     }
@@ -357,6 +368,11 @@ module.exports = async function (context, req) {
         ? { minReplica: 0, maxReplica: 1, scaleToZeroTimeout: parsedTimeout }
         : { minReplica: 1, maxReplica: 1 };
 
+    // Only non-reserved env vars in model.env (NVIDIA_DRIVER_CAPABILITIES & PORT are baked into the Dockerfile)
+    const modelEnv = {
+      OROCHI_LICENSE_KEY: rawKey,
+    };
+
     const payload = {
       name: endpointName,
       type: accessType,
@@ -381,11 +397,7 @@ module.exports = async function (context, req) {
             healthRoute: "/health",
           },
         },
-        env: {
-          OROCHI_LICENSE_KEY: rawKey,
-          NVIDIA_DRIVER_CAPABILITIES: "all",
-          PORT: "8000",
-        },
+        env: modelEnv,
       },
     };
 

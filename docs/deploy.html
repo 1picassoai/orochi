@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>1-Click Setup on Hugging Face | OROCHI</title>
-  <meta name="description" content="Launch private single-GPU frontier AI inside your own Hugging Face account in one click from the OROCHI Console or via a single terminal command." />
+  <title>Setup | OROCHI</title>
+  <meta name="description" content="Launch private single-GPU frontier AI inside your Hugging Face account in one click from the Console or one terminal command." />
   <meta name="color-scheme" content="light dark" />
   <script>(function(){try{var t=localStorage.getItem("orochi_theme_v2");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(_){document.documentElement.setAttribute("data-theme","light");}})();</script>
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="icon" type="image/png" href="./favicon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
@@ -17,22 +17,14 @@
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="./index.html" aria-label="OROCHI Home">
-        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-          <rect width="32" height="32" rx="7" fill="#141413"/>
-          <rect x="6.5" y="6.5" width="19" height="19" rx="9.5" stroke="#FAF9F5" stroke-width="2.4"/>
-          <circle cx="16" cy="16" r="3.4" fill="#B84A27"/>
-        </svg>
+        <img class="brand-mark" src="./assets/orochi-icon.png" alt="OROCHI" width="28" height="28" />
         <span>OROCHI</span>
-        <span class="brand-sep">/</span>
-        <span class="brand-sub">orochi-serve</span>
       </a>
 
       <nav class="nav" aria-label="Primary">
-        <a href="./index.html">Overview</a>
+        <a href="./index.html#models">Models</a>
         <a href="./console.html">Console</a>
-        <a href="./deploy.html" class="is-active">Setup</a>
         <a href="./pricing.html">Pricing</a>
-        <a href="./legal.html">Trust &amp; Legal</a>
       </nav>
 
       <div class="header-actions">
@@ -40,167 +32,99 @@
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <div class="auth-slot" data-auth-slot>
-          <button type="button" class="btn btn-secondary btn-sm auth-signin-btn" data-open-signin>Sign in</button>
-          <a class="btn btn-primary btn-sm header-cta" href="./console.html">Launch</a>
-        </div>
       </div>
     </div>
   </header>
 
   <main>
     <div class="wrap">
-      <div class="page-intro">
-        <div class="eyebrow">Zero Manual Forms / Private to Your Hugging Face Account</div>
+      <div class="page-intro page-intro-compact">
         <h1>Launch in one click. <span class="tone-muted">Not across eight screens.</span></h1>
-        <p>
-          Deploy frontier open models on a single GPU directly inside your own Hugging Face account using our Customer Console or a single terminal line. Your prompts and customer data never leave your environment.
-        </p>
+        <p>Deploy privately inside your own Hugging Face account via the Console or one shell line.</p>
       </div>
 
       <div class="steps-stack">
-        <!-- OPTION 1: HERO ONE-CLICK WEB CONSOLE -->
         <section class="deploy-hero-card" aria-labelledby="opt-console">
           <div class="deploy-hero-copy">
-            <div class="eyebrow">Option 01 / Recommended</div>
-            <h2 id="opt-console">One-Click Web Console</h2>
+            <div class="eyebrow">Option 01 / Web Console</div>
+            <h2 id="opt-console">One-Click Launch Console</h2>
             <p>
-              Sign in with Google or GitHub, connect your Hugging Face token in memory, pick your model, single GPU, and region, and watch real deployment logs until your private OpenAI-compatible URL goes live.
+              Connect your Hugging Face token in browser memory, pick your model and single GPU, stream live logs, and test your endpoint directly.
             </p>
-            <div class="hero-actions" style="margin-bottom: 16px;">
+            <div class="hero-actions" style="margin-bottom: 14px;">
               <a class="btn btn-primary" href="./console.html">
-                <span>Sign in &amp; Launch in 1 Click</span>
+                <span>Launch in 1 Click</span>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
               </a>
-              <a class="btn btn-secondary" href="./console.html#billing">Self-Serve UK Invoice</a>
+              <a class="btn btn-secondary" href="./console.html#invoice">UK VAT Invoice</a>
             </div>
             <div class="hero-footnotes">
-              <span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-                HF token stays in memory only
-              </span>
-              <span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-                Live container logs + 1-click test
-              </span>
-              <span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-                Pause, resume, or delete anytime
-              </span>
+              <span>Token stays in memory only</span>
+              <span>Live logs + 1-click test</span>
+              <span>Pause or delete anytime</span>
             </div>
           </div>
 
-          <div class="deploy-preview-terminal" aria-label="One-Click Deployment Console Preview">
+          <div class="deploy-preview-terminal" aria-label="Console preview">
             <div class="deploy-preview-bar">
               <span>orochi.juvina.ai / console</span>
               <span class="state-pill is-running" style="background:rgba(123,185,154,0.15);border-color:rgba(123,185,154,0.38);color:#96D4B5;">running</span>
             </div>
             <div class="deploy-preview-body">
               <div class="deploy-preview-line"><span class="log-line-time">[10:14:02]</span><span>Connected to Hugging Face namespace acme-ai</span></div>
-              <div class="deploy-preview-line"><span class="log-line-time">[10:14:03]</span><span>Model: deepseek-ai/DeepSeek-V3 | GPU: 1x L40S</span></div>
-              <div class="deploy-preview-line"><span class="log-line-time">[10:14:04]</span><span>Provisioning dedicated GPU node in eu-west-1...</span></div>
-              <div class="deploy-preview-line"><span class="log-line-time">[10:15:48]</span><span>Starting container on port 8000 (/health OK)</span></div>
+              <div class="deploy-preview-line"><span class="log-line-time">[10:14:03]</span><span>deepseek-ai/DeepSeek-V3 | 1x L40S | eu-west-1</span></div>
+              <div class="deploy-preview-line"><span class="log-line-time">[10:15:48]</span><span>Health check /health 200 OK on port 8000</span></div>
               <div class="deploy-preview-line"><span class="log-line-time">[10:16:12]</span><span class="log-line-ok">Live at https://acme-deepseek.endpoints.huggingface.cloud</span></div>
-              <div class="deploy-preview-line"><span class="log-line-time">[10:16:15]</span><span class="log-line-ok">Verified OpenAI /v1/chat/completions in 312 ms</span></div>
             </div>
           </div>
         </section>
 
-        <!-- OPTION 2: ONE-LINE TERMINAL LAUNCHER -->
         <section class="deploy-cli-card" aria-labelledby="opt-cli">
-          <div class="eyebrow">Option 02 / Command Line</div>
-          <h2 id="opt-cli">One-Line Terminal Launcher</h2>
-          <p>
-            Prefer your shell? Run one single POSIX command with zero dependencies beyond <code class="inline-code">curl</code>. Your Hugging Face token stays local on your machine and calls the Hugging Face Endpoints API directly.
-          </p>
+          <div class="eyebrow">Option 02 / Terminal</div>
+          <h2 id="opt-cli">One-Line CLI Launcher</h2>
+          <p>Zero dependencies beyond <code class="inline-code">curl</code>. Prompts locally and prints your OpenAI-compatible URL when running.</p>
 
           <div class="cli-command-bar">
             <code>curl -fsSL https://orochi.juvina.ai/install.sh | sh</code>
-            <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy Command</button>
+            <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy</button>
           </div>
 
-          <div class="kv-grid kv-grid-3">
-            <div class="kv-item">
-              <span class="kv-label">1. Authenticates Locally</span>
-              <div class="kv-value-row"><code>HF_TOKEN</code></div>
-              <span class="kv-note">Reads from your environment or prompts securely with hidden input.</span>
+          <div class="code-block">
+            <div class="code-block-head">
+              <span>Call your live endpoint (OpenAI compatible)</span>
+              <button
+                type="button"
+                class="copy-btn"
+                data-copy="curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions -H &quot;Authorization: Bearer $HF_TOKEN&quot; -H &quot;Content-Type: application/json&quot; -d '{&quot;model&quot;:&quot;default&quot;,&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello from OROCHI.&quot;}]}'"
+              >Copy</button>
             </div>
-            <div class="kv-item">
-              <span class="kv-label">2. Picks Model &amp; GPU</span>
-              <div class="kv-value-row"><code>1x L4 / L40S / A10G</code></div>
-              <span class="kv-note">Choose a preset or paste any Hugging Face model repository.</span>
-            </div>
-            <div class="kv-item">
-              <span class="kv-label">3. Waits Until Ready</span>
-              <div class="kv-value-row"><code>/v1/chat/completions</code></div>
-              <span class="kv-note">Streams status transitions and prints your ready-to-use OpenAI URL.</span>
-            </div>
-          </div>
-        </section>
-
-        <!-- STANDARD OPENAI CLIENT VERIFICATION -->
-        <section class="deploy-cli-card" aria-labelledby="opt-client">
-          <div class="eyebrow">Drop-In Compatibility</div>
-          <h2 id="opt-client">Connect your existing OpenAI SDK or HTTP client</h2>
-          <p>
-            Once your private endpoint reaches status <strong>running</strong>, point your existing OpenAI client at your Hugging Face Endpoint URL with your Hugging Face bearer token. No code rewrite required.
-          </p>
-
-          <div class="code-stack">
-            <div class="code-block">
-              <div class="code-block-head">
-                <span>Standard OpenAI-compatible request</span>
-                <button
-                  type="button"
-                  class="copy-btn"
-                  data-copy="curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions \
-  -H &quot;Authorization: Bearer $HF_TOKEN&quot; \
-  -H &quot;Content-Type: application/json&quot; \
-  -d '{&quot;model&quot;:&quot;default&quot;,&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello from our private endpoint.&quot;}]}'"
-                >Copy</button>
-              </div>
 <pre>curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions \
   -H "Authorization: Bearer $HF_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"model":"default","messages":[{"role":"user","content":"Hello from our private endpoint."}]}'</pre>
-            </div>
+  -d '{"model":"default","messages":[{"role":"user","content":"Hello from OROCHI."}]}'</pre>
           </div>
         </section>
-
-        <div class="action-band">
-          <div class="action-band-copy">
-            <strong>Ready to scale past 2 concurrent users?</strong>
-            <span>Lock Founding Starter (<span class="nowrap">£29/mo + VAT</span>, up to 16 concurrent users) or Founding Team (<span class="nowrap">£99/mo + VAT</span>, 5 endpoints) via instant UK VAT invoice in the Console.</span>
-          </div>
-          <a class="btn btn-primary" href="./console.html#billing">Open Billing &amp; Invoices</a>
-        </div>
       </div>
     </div>
   </main>
 
-  <footer class="site-footer">
+  <footer class="site-footer site-footer-compact">
     <div class="wrap">
       <div class="footer-entity">
-        <div>
-          <div class="footer-entity-name">Dataverse Consulting Limited</div>
-          <div class="footer-entity-meta">
-            Company No. 15742967 / UK ICO Ref C2123737 / Registered in England &amp; Wales / UK VAT Registered
+        <div class="footer-brand">
+          <img class="brand-mark" src="./assets/orochi-icon.png" alt="OROCHI" width="26" height="26" />
+          <div>
+            <div class="footer-entity-name">Dataverse Consulting Limited</div>
+            <div class="footer-entity-meta">
+              UK Co. 15742967 / ICO C2123737 / UK VAT Registered
+            </div>
           </div>
         </div>
-        <div class="seal-tags">
-          <span class="tag">UK Co. 15742967</span>
-          <span class="tag">ICO C2123737</span>
-          <a class="tag" href="https://find-and-update.company-information.service.gov.uk/company/15742967" target="_blank" rel="noopener noreferrer">Companies House -&gt;</a>
-        </div>
-      </div>
-
-      <div class="footer-bottom">
-        <div>© 2026 Dataverse Consulting Limited, 26 Platters Close, Ipswich, IP3 0SG, United Kingdom</div>
         <div class="footer-links">
           <a href="./console.html">Console</a>
           <a href="./deploy.html">Setup</a>
-          <a href="./pricing.html">Pricing &amp; Invoice</a>
-          <a href="./legal.html">Trust &amp; Legal</a>
+          <a href="./pricing.html">Pricing</a>
+          <a href="./legal.html">Legal</a>
           <a href="./legal.html#contact" data-open-contact>Contact</a>
         </div>
       </div>
