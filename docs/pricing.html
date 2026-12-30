@@ -1,116 +1,125 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Pricing | OROCHI</title>
-  <meta name="description" content="Flat monthly pricing: Free £0, Starter £29/mo + VAT, Team £99/mo + VAT. £0 per million tokens." />
-  <meta name="color-scheme" content="light dark" />
-  <script>(function(){try{var t=localStorage.getItem("orochi_theme_v3");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(_){document.documentElement.setAttribute("data-theme","light");}})();</script>
+  <meta name="description" content="Flat monthly pricing: Free £0, Starter £29/mo + VAT, Team £99/mo + VAT. Run 671B to 1T frontier models privately at £0 per million tokens." />
+  <meta name="color-scheme" content="dark light" />
+  <script>(function(){try{var t=localStorage.getItem("orochi_theme_v4");document.documentElement.setAttribute("data-theme",t==="light"?"light":"dark");}catch(_){document.documentElement.setAttribute("data-theme","dark");}})();</script>
   <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="/" aria-label="OROCHI Home">
-        <img class="brand-mark" src="/assets/orochi-icon.png" alt="OROCHI" width="24" height="24" />
+        <img class="brand-mark" src="/assets/orochi-icon.png" alt="OROCHI" width="26" height="26" />
         <span>OROCHI</span>
       </a>
 
       <nav class="nav" aria-label="Primary">
         <a href="/#models">Models</a>
-        <a href="/console">Console</a>
+        <a href="/deploy">Deploy</a>
         <a href="/pricing" class="is-active">Pricing</a>
       </nav>
 
       <div class="header-actions">
-        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode" title="Toggle theme">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light mode" title="Toggle theme">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
+        <a class="btn btn-primary btn-pill" href="/deploy">Get Started</a>
       </div>
     </div>
   </header>
 
   <main>
-    <div class="wrap wrap-narrow">
-      <section class="page-head page-head-center">
-        <h1 class="page-title">Flat pricing.</h1>
+    <div class="wrap">
+      <section class="page-head">
+        <div class="section-kicker">
+          <span class="crimson-dot" aria-hidden="true"></span>
+          <span>Flat Monthly Licensing</span>
+        </div>
+        <h1 class="page-title">Flat Pricing. Zero Token Fees.</h1>
         <p class="page-sub">
-          Run 500B+ frontier models privately inside your own Hugging Face account. £0 per million tokens.
+          Run Kimi-K2 (1T), DeepSeek-V4.1 (763B), GLM-5 (744B), and DeepSeek-R1 (671B) privately inside your own Hugging Face account. £0 per million tokens.
         </p>
       </section>
 
-      <section class="section" aria-label="Plans">
-        <div class="pricing-strip">
-          <article class="plan-tile">
-            <div class="plan-tile-top">
-              <h2 class="plan-tile-name">Free</h2>
-              <span class="tag">No expiry</span>
+      <section class="section section-tight" aria-label="Plans">
+        <div class="pricing-grid">
+          <article class="plan-card">
+            <div class="plan-top">
+              <h2 class="plan-name">Free</h2>
+              <span class="tag">No Expiry</span>
             </div>
-            <div class="plan-tile-price">£0</div>
+            <div class="plan-price">£0</div>
+            <p class="plan-note">Try free inside your own Hugging Face account.</p>
             <ul class="plan-list">
               <li>Private HF deployment</li>
               <li>Unlimited tokens</li>
               <li>License key <code class="inline-code">trial</code></li>
             </ul>
-            <a class="btn btn-secondary btn-sm btn-full" href="/console">Open Console</a>
+            <a class="btn btn-secondary btn-sm btn-full" href="/deploy">Start Free</a>
           </article>
 
-          <article class="plan-tile is-featured">
-            <div class="plan-tile-top">
-              <h2 class="plan-tile-name">Starter</h2>
-              <span class="tag">1 endpoint</span>
+          <article class="plan-card is-featured">
+            <div class="plan-top">
+              <h2 class="plan-name">Starter</h2>
+              <span class="tag tag-crimson">1 Production Endpoint</span>
             </div>
-            <div class="plan-tile-price">£29<span>/mo + VAT</span></div>
+            <div class="plan-price">£29<span>/mo + VAT</span></div>
+            <p class="plan-note">Dedicated production capacity with zero token metering.</p>
             <ul class="plan-list">
               <li>£0 per million tokens</li>
               <li>1 production endpoint</li>
               <li>Instant UK VAT invoice</li>
             </ul>
-            <a class="btn btn-primary btn-sm btn-full" href="/console?plan=starter#billing">Launch</a>
+            <a class="btn btn-primary btn-sm btn-full" href="/console?plan=starter#billing">Choose Starter</a>
           </article>
 
-          <article class="plan-tile">
-            <div class="plan-tile-top">
-              <h2 class="plan-tile-name">Team</h2>
-              <span class="tag">5 endpoints</span>
+          <article class="plan-card">
+            <div class="plan-top">
+              <h2 class="plan-name">Team</h2>
+              <span class="tag">5 Endpoints</span>
             </div>
-            <div class="plan-tile-price">£99<span>/mo + VAT</span></div>
+            <div class="plan-price">£99<span>/mo + VAT</span></div>
+            <p class="plan-note">Scale across teams with corporate PO &amp; VAT invoicing.</p>
             <ul class="plan-list">
               <li>£0 per million tokens</li>
               <li>Up to 5 production endpoints</li>
-              <li>Corporate PO &amp; priority support</li>
+              <li>UK VAT invoice &amp; priority support</li>
             </ul>
-            <a class="btn btn-secondary btn-sm btn-full" href="/console?plan=team#billing">Launch</a>
+            <a class="btn btn-secondary btn-sm btn-full" href="/console?plan=team#billing">Choose Team</a>
           </article>
         </div>
       </section>
 
-      <section class="section">
+      <section class="section section-tight">
         <div class="action-band">
           <div class="action-band-copy">
-            <strong>Need an official UK VAT invoice or corporate PO?</strong>
-            <span>Generate a print-ready Dataverse Consulting Limited Tax Invoice (20% UK VAT or 0% non-UK B2B) directly in the Console.</span>
+            <strong>Official UK VAT Tax Invoice or Corporate PO</strong>
+            <span>Generate a print-ready Dataverse Consulting Limited Tax Invoice (20% UK VAT or 0% non-UK B2B reverse charge) directly in the Console.</span>
           </div>
-          <a class="btn btn-primary btn-sm" href="/console#billing">Open Billing</a>
+          <a class="btn btn-primary btn-sm" href="/console#billing">Open Billing &amp; Invoices</a>
         </div>
       </section>
     </div>
   </main>
 
   <footer class="site-footer">
-    <div class="wrap wrap-narrow footer-inner">
+    <div class="wrap footer-inner">
       <div class="footer-brand">
         <img class="brand-mark-sm" src="/assets/orochi-icon.png" alt="OROCHI" width="18" height="18" />
-        <span>Dataverse Consulting Limited · UK Co. 15742967 · ICO C2123737</span>
+        <span>Dataverse Consulting Limited · UK Co. 15742967 · UK ICO Ref C2123737</span>
       </div>
       <div class="footer-links">
         <a href="/legal">Legal</a>
+        <a href="mailto:vinn.joseph@Juvina.onmicrosoft.com">Contact</a>
       </div>
     </div>
   </footer>

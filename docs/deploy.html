@@ -1,37 +1,38 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Deploy | OROCHI</title>
-  <meta name="description" content="Deploy 500B+ frontier models privately inside your Hugging Face account via the Console or one CLI command." />
-  <meta name="color-scheme" content="light dark" />
-  <script>(function(){try{var t=localStorage.getItem("orochi_theme_v3");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(_){document.documentElement.setAttribute("data-theme","light");}})();</script>
+  <meta name="description" content="Deploy Kimi-K2 (1T), DeepSeek-V4.1 (763B), GLM-5 (744B), and DeepSeek-R1 (671B) privately inside your own Hugging Face account or from your local CLI." />
+  <meta name="color-scheme" content="dark light" />
+  <script>(function(){try{var t=localStorage.getItem("orochi_theme_v4");document.documentElement.setAttribute("data-theme",t==="light"?"light":"dark");}catch(_){document.documentElement.setAttribute("data-theme","dark");}})();</script>
   <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="/" aria-label="OROCHI Home">
-        <img class="brand-mark" src="/assets/orochi-icon.png" alt="OROCHI" width="24" height="24" />
+        <img class="brand-mark" src="/assets/orochi-icon.png" alt="OROCHI" width="26" height="26" />
         <span>OROCHI</span>
       </a>
 
       <nav class="nav" aria-label="Primary">
         <a href="/#models">Models</a>
-        <a href="/console">Console</a>
+        <a href="/deploy" class="is-active">Deploy</a>
         <a href="/pricing">Pricing</a>
       </nav>
 
       <div class="header-actions">
-        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode" title="Toggle theme">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light mode" title="Toggle theme">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
+        <a class="btn btn-primary btn-pill" href="/console#billing">Billing</a>
       </div>
     </div>
   </header>
@@ -39,55 +40,129 @@
   <main>
     <div class="wrap wrap-narrow">
       <section class="page-head">
-        <h1 class="page-title">Deploy in one click.</h1>
+        <div class="section-kicker">
+          <span class="crimson-dot" aria-hidden="true"></span>
+          <span>Zero Credentials Collected on This Site</span>
+        </div>
+        <h1 class="page-title">Deploy in Your Own Account.</h1>
         <p class="page-sub">
-          Launch 500B+ frontier models privately inside your own Hugging Face account from the Console or a single shell command.
+          We never ask for your Hugging Face credentials on this website. Launch directly inside Hugging Face's official dashboard or from your own machine in one command.
         </p>
       </section>
 
-      <section class="section">
+      <section class="section section-tight">
         <div class="stack-20">
-          <div class="card">
+          <!-- Model Selector -->
+          <div class="glass-card">
             <div class="card-head">
               <div>
-                <h2 class="card-title">Web Console</h2>
-                <p class="card-desc">Connect your Hugging Face token in memory, choose a frontier model and GPU, stream logs, and test live.</p>
+                <h2 class="card-title">Select Frontier Architecture</h2>
+                <p class="card-desc">Choose your target model to generate ready-to-paste Hugging Face Endpoint parameters.</p>
               </div>
-              <a class="btn btn-primary btn-sm" href="/console">Open Console</a>
+              <span class="tag tag-crimson" id="cfg-model-scale">1T (1,026B)</span>
             </div>
-            <div class="console-meta">
-              <span class="tag">Private HF Auth</span>
-              <span class="tag">OpenAI-Compatible API</span>
-              <span class="tag">Pause or Delete Anytime</span>
+
+            <div class="preset-grid" role="group" aria-label="Frontier Model Presets">
+              <button type="button" class="preset-option is-selected" data-preset-id="kimi-k2" aria-pressed="true">
+                <span class="preset-option-name">Kimi-K2 / K2.5</span>
+                <span class="preset-option-meta">1T (1,026B)</span>
+              </button>
+              <button type="button" class="preset-option" data-preset-id="deepseek-v41" aria-pressed="false">
+                <span class="preset-option-name">DeepSeek-V4.1</span>
+                <span class="preset-option-meta">763B</span>
+              </button>
+              <button type="button" class="preset-option" data-preset-id="glm-5" aria-pressed="false">
+                <span class="preset-option-name">GLM-5</span>
+                <span class="preset-option-meta">744B</span>
+              </button>
+              <button type="button" class="preset-option" data-preset-id="deepseek-r1" aria-pressed="false">
+                <span class="preset-option-name">DeepSeek-R1 / V3</span>
+                <span class="preset-option-meta">671B</span>
+              </button>
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <h2 class="card-title">CLI Launcher</h2>
-                <p class="card-desc">One command. Prompts locally and returns your private OpenAI-compatible endpoint URL.</p>
+          <!-- Two Clean Launch Paths -->
+          <div class="grid-2">
+            <!-- Path 1: Official Hugging Face Dashboard -->
+            <div class="glass-card stack-20" style="gap: 16px;">
+              <div class="card-head" style="margin-bottom: 0;">
+                <div>
+                  <h2 class="card-title">Option 1: Hugging Face Dashboard</h2>
+                  <p class="card-desc">Open Hugging Face directly, select Custom Container Image, and paste the values below.</p>
+                </div>
+                <span class="tag">Official HF UI</span>
+              </div>
+
+              <div class="cli-bar">
+                <code id="cfg-container-image">ghcr.io/1picassoai/orochi-serve-public:latest</code>
+                <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
+              </div>
+
+              <div class="spec-rows">
+                <div class="spec-row">
+                  <span class="spec-key">Model Repository</span>
+                  <span class="spec-val mono" id="cfg-model-repo">moonshotai/Kimi-K2-Instruct</span>
+                </div>
+                <div class="spec-row">
+                  <span class="spec-key">Recommended GPU</span>
+                  <span class="spec-val mono" id="cfg-model-gpu">1x NVIDIA H100 (80 GB)</span>
+                </div>
+                <div class="spec-row">
+                  <span class="spec-key">Container Port</span>
+                  <span class="spec-val mono">8000</span>
+                </div>
+              </div>
+
+              <div class="code-block">
+                <div class="code-block-head">
+                  <span>Environment Variables</span>
+                  <button type="button" class="copy-btn" id="cfg-env-copy" data-copy="OROCHI_MODEL=moonshotai/Kimi-K2-Instruct&#10;OROCHI_LICENSE_KEY=trial&#10;PORT=8000">Copy</button>
+                </div>
+<pre id="cfg-env-pre">OROCHI_MODEL=moonshotai/Kimi-K2-Instruct
+OROCHI_LICENSE_KEY=trial
+PORT=8000</pre>
+              </div>
+
+              <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: auto;">
+                <a class="btn btn-primary btn-sm" style="flex: 1 1 200px;" href="https://ui.endpoints.huggingface.co/new" target="_blank" rel="noopener noreferrer">Open Hugging Face Dashboard</a>
+                <a class="btn btn-secondary btn-sm" id="cfg-model-card" href="https://huggingface.co/moonshotai/Kimi-K2-Instruct" target="_blank" rel="noopener noreferrer">Model Card</a>
               </div>
             </div>
 
-            <div class="cli-bar" style="margin-bottom: 16px;">
-              <code>curl -fsSL https://orochi.juvina.ai/install.sh | sh</code>
-              <button type="button" class="drawer-btn drawer-btn-light" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy</button>
-            </div>
-
-            <div class="code-block">
-              <div class="code-block-head">
-                <span>Call your endpoint</span>
-                <button
-                  type="button"
-                  class="drawer-btn"
-                  data-copy="curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions -H &quot;Authorization: Bearer $HF_TOKEN&quot; -H &quot;Content-Type: application/json&quot; -d '{&quot;model&quot;:&quot;default&quot;,&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello from OROCHI.&quot;}]}'"
-                >Copy</button>
+            <!-- Path 2: Local Machine CLI -->
+            <div class="glass-card stack-20" style="gap: 16px;">
+              <div class="card-head" style="margin-bottom: 0;">
+                <div>
+                  <h2 class="card-title">Option 2: 1-Line Local CLI</h2>
+                  <p class="card-desc">Runs strictly on your own machine. Prompts locally and prints your private OpenAI-compatible URL.</p>
+                </div>
+                <span class="tag">macOS · Linux</span>
               </div>
+
+              <div class="cli-bar">
+                <code>curl -fsSL https://orochi.juvina.ai/install.sh | sh</code>
+                <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy</button>
+              </div>
+
+              <div class="code-block">
+                <div class="code-block-head">
+                  <span>Call your private endpoint</span>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    data-copy="curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions -H &quot;Authorization: Bearer $HF_TOKEN&quot; -H &quot;Content-Type: application/json&quot; -d '{&quot;model&quot;:&quot;default&quot;,&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello from OROCHI.&quot;}]}'"
+                  >Copy</button>
+                </div>
 <pre>curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions \
   -H "Authorization: Bearer $HF_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"model":"default","messages":[{"role":"user","content":"Hello from OROCHI."}]}'</pre>
+              </div>
+
+              <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: auto;">
+                <a class="btn btn-secondary btn-sm" style="flex: 1 1 200px;" href="/console#billing">Manage License &amp; UK VAT Invoice</a>
+              </div>
             </div>
           </div>
         </div>
@@ -96,18 +171,20 @@
   </main>
 
   <footer class="site-footer">
-    <div class="wrap wrap-narrow footer-inner">
+    <div class="wrap footer-inner">
       <div class="footer-brand">
         <img class="brand-mark-sm" src="/assets/orochi-icon.png" alt="OROCHI" width="18" height="18" />
-        <span>Dataverse Consulting Limited · UK Co. 15742967 · ICO C2123737</span>
+        <span>Dataverse Consulting Limited · UK Co. 15742967 · UK ICO Ref C2123737</span>
       </div>
       <div class="footer-links">
         <a href="/legal">Legal</a>
+        <a href="mailto:vinn.joseph@Juvina.onmicrosoft.com">Contact</a>
       </div>
     </div>
   </footer>
 
   <script defer src="/site.js"></script>
+  <script defer src="/console.js"></script>
   <script defer src="/orochi-telemetry.js" onerror="this.remove()"></script>
 </body>
 </html>
