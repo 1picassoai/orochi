@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Deploy on Hugging Face | OROCHI</title>
+  <meta name="description" content="4-step Hugging Face Inference Endpoints setup for orochi-serve on 1× NVIDIA L4 24 GB." />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="page-sub">
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./index.html" aria-label="OROCHI Home">
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="7" fill="#111315"/>
+          <rect x="6.5" y="6.5" width="19" height="19" rx="9.5" stroke="#FBFBF9" stroke-width="2.5"/>
+          <circle cx="16" cy="16" r="3.5" fill="#C4341B"/>
+        </svg>
+        <span>OROCHI</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="./index.html#containers">Containers</a>
+        <a href="./deploy.html" class="is-active">Deploy on HF</a>
+        <a href="./pricing.html">Pricing</a>
+      </nav>
+      <a class="btn btn-accent btn-sm" href="./pricing.html#pro">Get License · £199/mo</a>
+    </div>
+  </header>
+
+  <main class="sub-main">
+    <div class="wrap">
+      <div class="page-intro">
+        <div class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          4-Step Hugging Face Setup
+        </div>
+        <h1>Deploy <code class="inline-code">orochi-serve</code> in 4 steps.</h1>
+        <p>
+          Runs inside your own Hugging Face account on a single NVIDIA L4 24 GB GPU. Copy each field directly into Hugging Face Inference Endpoints and verify live in under 3 minutes.
+        </p>
+      </div>
+
+      <div class="steps-list">
+        <section class="step-card" aria-labelledby="step-1">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <h2 id="step-1">Pick your model &amp; select 1× NVIDIA L4 24 GB</h2>
+            <p>
+              Open <strong>Hugging Face Inference Endpoints</strong>, click <strong>New Endpoint</strong>, and choose any supported Qwen, Gemma, or Llama repository. Under Hardware, pick <strong>1× NVIDIA L4 (24 GB)</strong> instead of an A100 80 GB or 4× L4 instance.
+            </p>
+            <div class="kv-grid">
+              <div class="kv-item">
+                <span class="kv-label">Recommended GPU</span>
+                <div class="kv-value-row">
+                  <code>1× NVIDIA L4 24 GB</code>
+                  <span class="pill-green">$584/mo</span>
+                </div>
+              </div>
+              <div class="kv-item">
+                <span class="kv-label">Model Formats</span>
+                <div class="kv-value-row">
+                  <code>safetensors · GGUF (auto-detected)</code>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="step-card" aria-labelledby="step-2">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <h2 id="step-2">Paste the Custom Container settings</h2>
+            <p>
+              In <strong>Container Configuration</strong>, select <strong>Custom</strong> and paste the exact image URL, container port, and health route below.
+            </p>
+            <div class="kv-grid kv-grid-3">
+              <div class="kv-item">
+                <span class="kv-label">Custom Container Image</span>
+                <div class="kv-value-row">
+                  <code>ghcr.io/1picassoai/orochi-serve:latest</code>
+                  <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve:latest">Copy</button>
+                </div>
+              </div>
+              <div class="kv-item">
+                <span class="kv-label">Container Port</span>
+                <div class="kv-value-row">
+                  <code>80</code>
+                  <button type="button" class="copy-btn" data-copy="80">Copy</button>
+                </div>
+              </div>
+              <div class="kv-item">
+                <span class="kv-label">Health Route</span>
+                <div class="kv-value-row">
+                  <code>/health</code>
+                  <button type="button" class="copy-btn" data-copy="/health">Copy</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="step-card" aria-labelledby="step-3">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <h2 id="step-3">Add your license environment variable</h2>
+            <p>
+              Under <strong>Environment Variables</strong>, add the variable name below. Use <code class="inline-code">trial</code> for an instant free 2-slot evaluation, or paste your signed offline Pro Endpoint key (<code class="inline-code">oro_lic_...</code>) for up to 32 concurrent slots.
+            </p>
+            <div class="kv-grid kv-grid-env">
+              <div class="kv-item">
+                <span class="kv-label">Env Variable Name</span>
+                <div class="kv-value-row">
+                  <code>OROCHI_LICENSE_KEY</code>
+                  <button type="button" class="copy-btn" data-copy="OROCHI_LICENSE_KEY">Copy</button>
+                </div>
+              </div>
+              <div class="kv-item">
+                <span class="kv-label">Free Trial Value (2 Slots)</span>
+                <div class="kv-value-row">
+                  <code>trial</code>
+                  <button type="button" class="copy-btn" data-copy="trial">Copy</button>
+                </div>
+              </div>
+              <div class="kv-item">
+                <span class="kv-label">Production Value (32 Slots)</span>
+                <div class="kv-value-row">
+                  <code>oro_lic_...</code>
+                  <a class="copy-btn copy-link-btn" href="./pricing.html#request-license">Get Key</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="step-card" aria-labelledby="step-4">
+          <div class="step-num">4</div>
+          <div class="step-body">
+            <h2 id="step-4">Verify health &amp; live completion with curl</h2>
+            <p>
+              Once your endpoint status shows <strong>Running</strong>, confirm <code class="inline-code">/health</code> returns <code class="inline-code">200 OK</code> and send an OpenAI-compatible chat request.
+            </p>
+
+            <div class="code-stack">
+              <div class="code-block">
+                <div class="code-block-head">
+                  <span>1 · Check endpoint health</span>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    data-copy="curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/health -H &quot;Authorization: Bearer $HF_TOKEN&quot;"
+                  >Copy</button>
+                </div>
+<pre>curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/health \
+  -H "Authorization: Bearer $HF_TOKEN"</pre>
+              </div>
+
+              <div class="code-block">
+                <div class="code-block-head">
+                  <span>2 · Run OpenAI-compatible completion</span>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    data-copy="curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions \
+  -H &quot;Authorization: Bearer $HF_TOKEN&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d '{&quot;model&quot;:&quot;default&quot;,&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Confirm you are running on 1x L4.&quot;}],&quot;max_tokens&quot;:64}'"
+                  >Copy</button>
+                </div>
+<pre>curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions \
+  -H "Authorization: Bearer $HF_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"default","messages":[{"role":"user","content":"Confirm you are running on 1x L4."}],"max_tokens":64}'</pre>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="cta-strip">
+        <p><strong>Ready for 32 concurrent slots?</strong> Calculate your annual GPU savings and request an offline Pro Endpoint key.</p>
+        <a class="btn btn-accent btn-sm" href="./pricing.html#pro">View Pricing · £199/mo</a>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div>© 2026 Dataverse Consulting Limited · Company No. 15742967 · ICO Ref C2123737 · Ipswich, UK</div>
+      <div class="footer-links">
+        <a href="./deploy.html">Deploy</a>
+        <a href="./pricing.html">Pricing</a>
+        <a href="./legal.html">Legal</a>
+      </div>
+    </div>
+  </footer>
+
+  <script defer src="./site.js"></script>
+  <script defer src="./orochi-telemetry.js" onerror="this.remove()"></script>
+</body>
+</html>

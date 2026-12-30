@@ -1,6 +1,18 @@
 {
   "routes": [
     {
+      "route": "/deploy",
+      "rewrite": "/deploy.html"
+    },
+    {
+      "route": "/pricing",
+      "rewrite": "/pricing.html"
+    },
+    {
+      "route": "/legal",
+      "rewrite": "/legal.html"
+    },
+    {
       "route": "/go",
       "rewrite": "/go.html"
     },

@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pricing &amp; GPU Savings Calculator | OROCHI</title>
+  <meta name="description" content="Calculate your Hugging Face GPU savings with orochi-serve on 1× NVIDIA L4 24 GB. Free 2-slot trial or £199/mo Pro Endpoint license." />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="page-sub">
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./index.html" aria-label="OROCHI Home">
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="7" fill="#111315"/>
+          <rect x="6.5" y="6.5" width="19" height="19" rx="9.5" stroke="#FBFBF9" stroke-width="2.5"/>
+          <circle cx="16" cy="16" r="3.5" fill="#C4341B"/>
+        </svg>
+        <span>OROCHI</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="./index.html#containers">Containers</a>
+        <a href="./deploy.html">Deploy on HF</a>
+        <a href="./pricing.html" class="is-active">Pricing</a>
+      </nav>
+      <a class="btn btn-accent btn-sm" href="#request-license">Get License · £199/mo</a>
+    </div>
+  </header>
+
+  <main class="sub-main">
+    <div class="wrap">
+      <div class="page-intro">
+        <div class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          Transparent ROI &amp; Licensing
+        </div>
+        <h1>Pay £199/mo. Save thousands on GPUs.</h1>
+        <p>
+          Move your Hugging Face Inference Endpoints off oversized A100, H100, or 4× L4 nodes onto a single NVIDIA L4 24 GB inside your own account.
+        </p>
+      </div>
+
+      <section class="calc-card" aria-labelledby="calc-heading" data-calculator>
+        <div class="calc-head">
+          <div>
+            <h2 id="calc-heading">Hugging Face GPU Savings Calculator</h2>
+            <p class="calc-sub">Select your current dedicated HF GPU allocation and number of 24/7 endpoints.</p>
+          </div>
+          <span class="pill-green" id="calc-pct-badge">79% lower GPU bill</span>
+        </div>
+
+        <div class="calc-body">
+          <div class="calc-controls">
+            <div class="calc-group">
+              <div class="calc-label">Current HF GPU</div>
+              <div class="gpu-options" role="radiogroup" aria-label="Current Hugging Face GPU">
+                <button type="button" class="gpu-opt" data-gpu-label="1× A100 80 GB" data-gpu-monthly="1825" aria-pressed="false">
+                  <span class="gpu-opt-name">1× A100 80 GB</span>
+                  <span class="gpu-opt-price">$1,825/mo</span>
+                </button>
+                <button type="button" class="gpu-opt is-selected" data-gpu-label="4× L4 96 GB" data-gpu-monthly="2774" aria-pressed="true">
+                  <span class="gpu-opt-name">4× L4 96 GB</span>
+                  <span class="gpu-opt-price">$2,774/mo</span>
+                </button>
+                <button type="button" class="gpu-opt" data-gpu-label="1× H100 80 GB" data-gpu-monthly="3200" aria-pressed="false">
+                  <span class="gpu-opt-name">1× H100 80 GB</span>
+                  <span class="gpu-opt-price">$3,200/mo</span>
+                </button>
+                <button type="button" class="gpu-opt" data-gpu-label="2× A100 80 GB" data-gpu-monthly="3650" aria-pressed="false">
+                  <span class="gpu-opt-name">2× A100 80 GB</span>
+                  <span class="gpu-opt-price">$3,650/mo</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="calc-group">
+              <div class="calc-slider-head">
+                <label class="calc-label" for="calc-endpoints">Endpoints</label>
+                <span class="calc-ep-badge" id="calc-ep-display">1 endpoint</span>
+              </div>
+              <input
+                type="range"
+                id="calc-endpoints"
+                class="calc-range"
+                min="1"
+                max="10"
+                step="1"
+                value="1"
+              />
+              <div class="ep-presets" aria-label="Quick endpoint counts">
+                <button type="button" class="ep-pill is-selected" data-ep="1">1</button>
+                <button type="button" class="ep-pill" data-ep="2">2</button>
+                <button type="button" class="ep-pill" data-ep="3">3</button>
+                <button type="button" class="ep-pill" data-ep="5">5</button>
+                <button type="button" class="ep-pill" data-ep="10">10</button>
+              </div>
+            </div>
+
+            <div class="calc-bars" aria-hidden="true">
+              <div class="bar-row">
+                <div class="bar-meta">
+                  <span id="calc-bar-old-label">Current (4× L4 96 GB)</span>
+                  <span id="calc-bar-old-val">$2,774/mo</span>
+                </div>
+                <div class="bar-track"><div class="bar-fill bar-fill-old" style="width: 100%"></div></div>
+              </div>
+              <div class="bar-row">
+                <div class="bar-meta">
+                  <span>With <code>orochi-serve</code> (1× L4 + £199/mo)</span>
+                  <span id="calc-bar-new-val">$839/mo</span>
+                </div>
+                <div class="bar-track"><div class="bar-fill bar-fill-new" id="calc-bar-new-fill" style="width: 30%"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="calc-outputs" aria-live="polite">
+            <div class="metric-tile">
+              <span class="metric-label">Your Current Annual HF Spend</span>
+              <span class="metric-value metric-muted" id="out-current-annual">$33,288</span>
+              <span class="metric-sub" id="out-current-monthly">$2,774/mo across 1 endpoint</span>
+            </div>
+            <div class="metric-tile">
+              <span class="metric-label">With orochi-serve (1× L4 + £199/mo)</span>
+              <span class="metric-value" id="out-orochi-annual">$10,068</span>
+              <span class="metric-sub" id="out-orochi-monthly">$584/mo GPU + £199/mo license</span>
+            </div>
+            <div class="metric-tile metric-tile-highlight">
+              <span class="metric-label">Net Annual Savings</span>
+              <span class="metric-value metric-green" id="out-net-savings">$23,220</span>
+              <span class="metric-sub" id="out-monthly-savings">$1,935/mo net saved after license</span>
+            </div>
+            <div class="metric-tile">
+              <span class="metric-label">Net ROI Multiple</span>
+              <span class="metric-value metric-accent" id="out-roi-multiple">7.6×</span>
+              <span class="metric-sub" id="out-roi-note">net return on annual license spend</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="calc-foot">
+          <span>Dedicated 24/7 HF pricing benchmark (730 hrs/mo). Replacement unit: 1× NVIDIA L4 24 GB ($584/mo) + £199/mo Pro license (~$255/mo at $1.28/£).</span>
+          <a class="calc-cta-link" href="#request-license">Lock in this setup →</a>
+        </div>
+      </section>
+
+      <section class="pricing-grid" aria-label="License Plans">
+        <article class="plan-card">
+          <div class="plan-top">
+            <h2 class="plan-name">Trial</h2>
+            <span class="pill-green">No card required</span>
+          </div>
+          <div class="plan-price">
+            <span class="plan-amount">£0</span>
+            <span class="plan-period">/ forever for evaluation</span>
+          </div>
+          <p class="plan-desc">Test <code class="inline-code">orochi-serve</code> directly on your own models and Hugging Face account before buying.</p>
+          <ul class="plan-features">
+            <li>Up to <strong>2 concurrent request slots</strong></li>
+            <li>Activate instantly with <code class="inline-code">OROCHI_LICENSE_KEY=trial</code></li>
+            <li>Supports Qwen, Gemma &amp; Llama (<code class="inline-code">safetensors</code> and <code class="inline-code">GGUF</code>)</li>
+            <li>OpenAI <code class="inline-code">/v1/chat/completions</code> + <code class="inline-code">/health</code></li>
+            <li>100% inside your own Hugging Face account</li>
+          </ul>
+          <a class="btn btn-outline" href="./deploy.html">Try Free on HF (2-Slot Trial)</a>
+        </article>
+
+        <article id="pro" class="plan-card plan-card-pro">
+          <div class="plan-top">
+            <h2 class="plan-name">Pro Endpoint</h2>
+            <span class="pill-green">Production</span>
+          </div>
+          <div class="plan-price">
+            <span class="plan-amount">£199</span>
+            <span class="plan-period">/ mo + VAT · per endpoint</span>
+          </div>
+          <p class="plan-desc">Full production concurrency and offline cryptographic licensing for dedicated Hugging Face Inference Endpoints.</p>
+          <ul class="plan-features">
+            <li>Up to <strong>32 concurrent request slots</strong> per endpoint</li>
+            <li><strong>Offline Ed25519 signed key</strong> (<code class="inline-code">oro_lic_...</code>) with zero phone-home</li>
+            <li>Works in <strong>private &amp; air-gapped Hugging Face VPCs</strong></li>
+            <li>Zero prompts or weights leave your HF account</li>
+            <li>4-day offline renewal grace window &amp; cancel anytime</li>
+            <li>UK VAT invoice &amp; direct engineering support</li>
+          </ul>
+          <a class="btn btn-accent" data-checkout-link href="#request-license">Get Pro License · £199/mo</a>
+          <p class="plan-footnote">
+            Issued by Dataverse Consulting Limited (UK Company No. 15742967). Multi-endpoint packs available on invoice.
+          </p>
+        </article>
+      </section>
+
+      <section id="request-license" class="request-card" aria-labelledby="request-heading">
+        <div class="request-info">
+          <div class="eyebrow">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            Instant License &amp; Invoice Desk
+          </div>
+          <h2 id="request-heading">Request your Pro Endpoint key or UK VAT invoice.</h2>
+          <p>
+            Submit your endpoint count and billing preference. We issue your signed offline Ed25519 key (<code class="inline-code">oro_lic_...</code>) and payment link or UK VAT invoice directly from Dataverse Consulting Limited.
+          </p>
+          <ul class="request-points">
+            <li><strong>Fast turnaround:</strong> Keys &amp; invoices issued within 2 business hours.</li>
+            <li><strong>Zero vendor lock-in:</strong> Cancel any endpoint before the next monthly cycle.</li>
+            <li><strong>Direct engineering desk:</strong> <a href="mailto:vinn.joseph@Juvina.onmicrosoft.com">vinn.joseph@Juvina.onmicrosoft.com</a></li>
+          </ul>
+        </div>
+
+        <form id="license-form" class="license-form" novalidate>
+          <input type="text" name="website" class="hp-field" tabindex="-1" autocomplete="off" aria-hidden="true" />
+
+          <div class="form-row">
+            <div class="field">
+              <label for="req-email">Work email *</label>
+              <input id="req-email" name="email" type="email" required placeholder="you@company.com" autocomplete="email" />
+            </div>
+            <div class="field">
+              <label for="req-company">Company name *</label>
+              <input id="req-company" name="company" type="text" required placeholder="Acme Labs Ltd" autocomplete="organization" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="field">
+              <label for="req-setup">Selected setup (synced from calculator)</label>
+              <input id="req-setup" name="setup" type="text" value="4× L4 → 1× L4 · 1 endpoint" />
+            </div>
+            <div class="field">
+              <label for="req-billing">Billing method</label>
+              <select id="req-billing" name="billing">
+                <option value="Card / Payment Link">Card / Payment Link</option>
+                <option value="UK VAT Invoice / PO">UK VAT Invoice / PO</option>
+                <option value="Multi-Endpoint Pack">Multi-Endpoint Pack</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="req-model">Target Hugging Face model repo (optional)</label>
+            <input id="req-model" name="model" type="text" placeholder="e.g. Qwen/Qwen2.5-32B-Instruct or https://huggingface.co/..." />
+          </div>
+
+          <div class="field">
+            <label for="req-notes">Notes, VAT ID, or PO number (optional)</label>
+            <input id="req-notes" name="notes" type="text" placeholder="Optional VAT number, private VPC requirement, or start date" />
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-accent" id="req-submit">Request Pro Key &amp; Invoice</button>
+            <a
+              class="btn btn-outline btn-sm"
+              id="req-mailto-direct"
+              href="mailto:vinn.joseph@Juvina.onmicrosoft.com?subject=OROCHI%20Pro%20Endpoint%20License%20Request%20(%C2%A3199%2Fmo)"
+            >Or Email Sales Directly</a>
+          </div>
+
+          <div id="req-status" class="form-status" role="status" aria-live="polite" hidden></div>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div>© 2026 Dataverse Consulting Limited · Company No. 15742967 · ICO Ref C2123737 · Ipswich, UK</div>
+      <div class="footer-links">
+        <a href="./deploy.html">Deploy</a>
+        <a href="./pricing.html">Pricing</a>
+        <a href="./legal.html">Legal</a>
+      </div>
+    </div>
+  </footer>
+
+  <script defer src="./site.js"></script>
+  <script defer src="./orochi-telemetry.js" onerror="this.remove()"></script>
+</body>
+</html>
