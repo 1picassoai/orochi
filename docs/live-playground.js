@@ -29,7 +29,6 @@
   var lastResponseText = "";
   var liveModelLabel = "GLM-5.3-Flash (321B-A18B)";
   var liveGpuLabel = "RTX PRO 6000 96GB";
-  var liveStreamUrl = "https://ceiling-shake-warner-engagement.trycloudflare.com/v1/chat/completions";
   var chatHistory = [];
 
   function stopReveal() {
@@ -253,7 +252,7 @@
       {
         role: "system",
         content:
-          "You are OROCHI (GLM-5.3-Flash 321B), a principal full-stack engineer. Return complete, bug-free, concise production code in a single fenced code block with zero filler.",
+          "You are OROCHI (GLM-5.3-Flash 321B). Output ONLY one clean, complete, bug-free production fenced code block. No intro, no explanation, no trailing notes.",
       },
     ];
     var recent = chatHistory.slice(-6);
@@ -262,15 +261,13 @@
     }
     reqMessages.push({ role: "user", content: clean });
 
-    var targetUrl = liveStreamUrl || "/api/live-chat";
-    fetch(targetUrl, {
+    fetch("/api/live-chat", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "text/event-stream, application/json",
       },
       body: JSON.stringify({
-        model: liveModelLabel,
         messages: reqMessages,
         max_tokens: 1536,
         temperature: 0.2,
@@ -542,7 +539,6 @@
         if (!data || !data.ok) return;
         if (data.model) liveModelLabel = data.model;
         if (data.gpu) liveGpuLabel = data.gpu;
-        if (data.stream_url) liveStreamUrl = data.stream_url;
         if (metaEl) {
           var slotsSuffix =
             data.slots && Number(data.slots) > 1

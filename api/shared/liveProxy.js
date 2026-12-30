@@ -10,12 +10,11 @@ const MAX_TOTAL_CHARS = 6000;
 const RATE_LIMIT_MAX = 12;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const CONNECT_TIMEOUT_MS = 12_000;
-const TOTAL_TIMEOUT_MS = 42_000;
+const TOTAL_TIMEOUT_MS = 43_000;
 
 // Live verified Vast.ai OROCHI GPU endpoint (env OROCHI_LIVE_UPSTREAM always wins)
 const DEFAULT_LIVE_CONFIG = {
   upstream: "http://162.157.4.169:40927",
-  streamUrl: "https://ceiling-shake-warner-engagement.trycloudflare.com/v1/chat/completions",
   model: "GLM-5.3-Flash (321B-A18B)",
   gpu: "RTX PRO 6000 96GB",
   slots: 1,
@@ -28,10 +27,8 @@ function getUpstreamConfig() {
   const upstream = (process.env.OROCHI_LIVE_UPSTREAM || DEFAULT_LIVE_CONFIG.upstream || "")
     .trim()
     .replace(/\/+$/, "");
-  const streamUrl = (process.env.OROCHI_LIVE_STREAM_URL || DEFAULT_LIVE_CONFIG.streamUrl || "").trim();
   return {
     upstream,
-    streamUrl,
     model: (process.env.OROCHI_LIVE_MODEL || DEFAULT_LIVE_CONFIG.model).trim(),
     gpu: (process.env.OROCHI_LIVE_GPU || DEFAULT_LIVE_CONFIG.gpu).trim(),
     slots: Number(process.env.OROCHI_LIVE_SLOTS || DEFAULT_LIVE_CONFIG.slots) || 1,
