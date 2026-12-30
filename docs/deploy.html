@@ -1,41 +1,44 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Deploy on Hugging Face | OROCHI</title>
-  <meta name="description" content="4-step Hugging Face Inference Endpoints setup for orochi-serve on 1× NVIDIA L4 24 GB." />
-  <meta name="color-scheme" content="light dark" />
-  <script>(function(){try{var t=localStorage.getItem("orochi_theme");if(t!=="dark"&&t!=="light"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+  <meta name="description" content="4-step Hugging Face Inference Endpoints setup for ghcr.io/1picassoai/orochi-serve-public:latest on 1x NVIDIA L4 24 GB." />
+  <meta name="color-scheme" content="dark light" />
+  <script>(function(){try{var t=localStorage.getItem("orochi_theme");document.documentElement.setAttribute("data-theme",t==="light"?"light":"dark");}catch(_){document.documentElement.setAttribute("data-theme","dark");}})();</script>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body class="page-sub">
+<body>
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="./index.html" aria-label="OROCHI Home">
         <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
           <rect width="32" height="32" rx="7" fill="#111315"/>
           <rect x="6.5" y="6.5" width="19" height="19" rx="9.5" stroke="#FBFBF9" stroke-width="2.5"/>
-          <circle cx="16" cy="16" r="3.5" fill="#C4341B"/>
+          <circle cx="16" cy="16" r="3.5" fill="#E04328"/>
         </svg>
         <span>OROCHI</span>
+        <span class="brand-tag">orochi-serve</span>
       </a>
+
       <nav class="nav" aria-label="Primary">
-        <a href="./index.html#containers">Containers</a>
+        <a href="./index.html">Overview</a>
         <a href="./deploy.html" class="is-active">Deploy on HF</a>
         <a href="./pricing.html">Pricing</a>
-        <a href="./legal.html#contact" data-open-contact>Contact</a>
+        <a href="./legal.html">Security &amp; Legal</a>
       </nav>
+
       <div class="header-actions">
-        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch color theme" title="Toggle dark / light theme">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light mode" title="Toggle dark / light theme">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <a class="btn btn-accent btn-sm" href="./pricing.html#pro">Get License · £199/mo</a>
+        <a class="btn btn-primary btn-sm header-cta" href="./pricing.html#pro">UK Invoice · £199/mo</a>
       </div>
     </div>
   </header>
@@ -43,9 +46,9 @@
   <main class="sub-main">
     <div class="wrap">
       <div class="page-intro">
-        <div class="eyebrow">
-          <span class="eyebrow-dot" aria-hidden="true"></span>
-          4-Step Hugging Face Setup
+        <div class="status-pill">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span>4-Step Hugging Face Inference Endpoints Setup</span>
         </div>
         <h1>Deploy <code class="inline-code">orochi-serve</code> in 4 steps.</h1>
         <p>
@@ -55,18 +58,18 @@
 
       <div class="steps-list">
         <section class="step-card" aria-labelledby="step-1">
-          <div class="step-num">1</div>
+          <div class="step-num">01</div>
           <div class="step-body">
             <h2 id="step-1">Pick your model &amp; select 1× NVIDIA L4 24 GB</h2>
             <p>
-              Open <strong>Hugging Face Inference Endpoints</strong>, click <strong>New Endpoint</strong>, and choose any supported Qwen, Gemma, or Llama repository. Under Hardware, pick <strong>1× NVIDIA L4 (24 GB)</strong> instead of an A100 80 GB or 4× L4 instance.
+              Open <strong>Hugging Face Inference Endpoints</strong>, click <strong>New Endpoint</strong>, and select any supported Qwen, Gemma, or Llama repository. Under Hardware, pick <strong>1× NVIDIA L4 (24 GB)</strong> instead of an A100 80 GB or 4× L4 instance.
             </p>
             <div class="kv-grid">
               <div class="kv-item">
                 <span class="kv-label">Recommended GPU</span>
                 <div class="kv-value-row">
                   <code>1× NVIDIA L4 24 GB</code>
-                  <span class="pill-green">$584/mo</span>
+                  <span class="pill-verified">$584/mo</span>
                 </div>
               </div>
               <div class="kv-item">
@@ -80,26 +83,28 @@
         </section>
 
         <section class="step-card" aria-labelledby="step-2">
-          <div class="step-num">2</div>
+          <div class="step-num">02</div>
           <div class="step-body">
             <h2 id="step-2">Paste the Custom Container settings</h2>
             <p>
-              In <strong>Container Configuration</strong>, select <strong>Custom</strong> and paste the exact image URL, container port, and health route below.
+              In <strong>Container Configuration</strong>, select <strong>Custom</strong> and paste the public GHCR image URI, container port, and health route below.
             </p>
             <div class="kv-grid kv-grid-3">
               <div class="kv-item">
                 <span class="kv-label">Custom Container Image</span>
                 <div class="kv-value-row">
-                  <code>ghcr.io/1picassoai/orochi-serve:latest</code>
-                  <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve:latest">Copy</button>
+                  <code>ghcr.io/1picassoai/orochi-serve-public:latest</code>
+                  <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
                 </div>
+                <span class="kv-note">Public GHCR · 0 CRITICAL/HIGH CVEs · Non-root UID 10001</span>
               </div>
               <div class="kv-item">
                 <span class="kv-label">Container Port</span>
                 <div class="kv-value-row">
-                  <code>80</code>
-                  <button type="button" class="copy-btn" data-copy="80">Copy</button>
+                  <code>8000</code>
+                  <button type="button" class="copy-btn" data-copy="8000">Copy</button>
                 </div>
+                <span class="kv-note">Clean non-root default (port 80 also works)</span>
               </div>
               <div class="kv-item">
                 <span class="kv-label">Health Route</span>
@@ -107,17 +112,18 @@
                   <code>/health</code>
                   <button type="button" class="copy-btn" data-copy="/health">Copy</button>
                 </div>
+                <span class="kv-note">Returns HTTP 200 OK</span>
               </div>
             </div>
           </div>
         </section>
 
         <section class="step-card" aria-labelledby="step-3">
-          <div class="step-num">3</div>
+          <div class="step-num">03</div>
           <div class="step-body">
             <h2 id="step-3">Add your license environment variable</h2>
             <p>
-              Under <strong>Environment Variables</strong>, add the variable name below. Use <code class="inline-code">trial</code> for an instant free 2-slot evaluation, or paste your signed offline Pro Endpoint key (<code class="inline-code">oro_lic_...</code>) for up to 32 concurrent slots.
+              Under <strong>Environment Variables</strong>, set <code class="inline-code">OROCHI_LICENSE_KEY</code>. Start with <code class="inline-code">trial</code> for a free 2-slot evaluation, or paste your signed offline Ed25519 Pro key (<code class="inline-code">oro_lic_...</code>) for up to 32 concurrent slots.
             </p>
             <div class="kv-grid kv-grid-env">
               <div class="kv-item">
@@ -138,7 +144,7 @@
                 <span class="kv-label">Production Value (32 Slots)</span>
                 <div class="kv-value-row">
                   <code>oro_lic_...</code>
-                  <a class="copy-btn copy-link-btn" href="./pricing.html#pro">Get Key</a>
+                  <a class="copy-btn" href="./pricing.html#pro">Get Key</a>
                 </div>
               </div>
             </div>
@@ -146,11 +152,11 @@
         </section>
 
         <section class="step-card" aria-labelledby="step-4">
-          <div class="step-num">4</div>
+          <div class="step-num">04</div>
           <div class="step-body">
             <h2 id="step-4">Verify health &amp; live completion with curl</h2>
             <p>
-              Once your endpoint status shows <strong>Running</strong>, confirm <code class="inline-code">/health</code> returns <code class="inline-code">200 OK</code> and send an OpenAI-compatible chat request.
+              Once Hugging Face shows status <strong>Running</strong>, confirm <code class="inline-code">/health</code> returns <code class="inline-code">200 OK</code> and send an OpenAI-compatible streaming request.
             </p>
 
             <div class="code-stack">
@@ -190,19 +196,20 @@
       </div>
 
       <div class="cta-strip">
-        <p><strong>Ready for 32 concurrent users?</strong> Upgrade from 2 trial users to a signed offline Pro Endpoint key.</p>
-        <a class="btn btn-accent btn-sm" href="./pricing.html#pro">Get Pro License · £199/mo</a>
+        <p><strong>Verified savings on your own HF account?</strong> Move to 32 concurrent slots with a signed offline Pro key and normal UK company invoice.</p>
+        <a class="btn btn-primary btn-sm" href="./pricing.html#pro">Pricing &amp; UK Invoice</a>
       </div>
     </div>
   </main>
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <div>© 2026 Dataverse Consulting Limited · Company No. 15742967 · ICO Ref C2123737 · Ipswich, UK</div>
+      <div>© 2026 Dataverse Consulting Limited · Company No. 15742967 · UK ICO Ref C2123737 · Ipswich, UK</div>
       <div class="footer-links">
         <a href="./deploy.html">Deploy</a>
         <a href="./pricing.html">Pricing</a>
         <a href="./legal.html">Legal</a>
+        <a href="https://github.com/1picassoai/orochi-serve-public/actions" target="_blank" rel="noopener noreferrer">Security Audits</a>
         <a href="./legal.html#contact" data-open-contact>Contact</a>
       </div>
     </div>

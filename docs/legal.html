@@ -1,41 +1,44 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Terms &amp; Privacy | OROCHI</title>
-  <meta name="description" content="Commercial license terms, zero-data privacy policy, and UK company details for Dataverse Consulting Limited." />
-  <meta name="color-scheme" content="light dark" />
-  <script>(function(){try{var t=localStorage.getItem("orochi_theme");if(t!=="dark"&&t!=="light"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+  <title>Security, Terms &amp; Privacy | OROCHI</title>
+  <meta name="description" content="Commercial license terms, zero-custody privacy policy, and UK corporate registration for Dataverse Consulting Limited (Company No. 15742967, ICO Ref C2123737)." />
+  <meta name="color-scheme" content="dark light" />
+  <script>(function(){try{var t=localStorage.getItem("orochi_theme");document.documentElement.setAttribute("data-theme",t==="light"?"light":"dark");}catch(_){document.documentElement.setAttribute("data-theme","dark");}})();</script>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body class="page-sub">
+<body>
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="./index.html" aria-label="OROCHI Home">
         <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
           <rect width="32" height="32" rx="7" fill="#111315"/>
           <rect x="6.5" y="6.5" width="19" height="19" rx="9.5" stroke="#FBFBF9" stroke-width="2.5"/>
-          <circle cx="16" cy="16" r="3.5" fill="#C4341B"/>
+          <circle cx="16" cy="16" r="3.5" fill="#E04328"/>
         </svg>
         <span>OROCHI</span>
+        <span class="brand-tag">orochi-serve</span>
       </a>
+
       <nav class="nav" aria-label="Primary">
-        <a href="./index.html#containers">Containers</a>
+        <a href="./index.html">Overview</a>
         <a href="./deploy.html">Deploy on HF</a>
         <a href="./pricing.html">Pricing</a>
-        <a href="./legal.html#contact" data-open-contact>Contact</a>
+        <a href="./legal.html" class="is-active">Security &amp; Legal</a>
       </nav>
+
       <div class="header-actions">
-        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch color theme" title="Toggle dark / light theme">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light mode" title="Toggle dark / light theme">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <a class="btn btn-accent btn-sm" href="./pricing.html#pro">Get License · £199/mo</a>
+        <a class="btn btn-primary btn-sm header-cta" href="./deploy.html">Start Free Trial</a>
       </div>
     </div>
   </header>
@@ -43,34 +46,54 @@
   <main class="sub-main">
     <div class="wrap">
       <div class="page-intro">
-        <div class="eyebrow">
-          <span class="eyebrow-dot" aria-hidden="true"></span>
-          Legal &amp; Privacy
+        <div class="status-pill">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span>UK Regulated Supplier · Zero Data Custody</span>
         </div>
         <h1>Terms, Privacy &amp; Company Details</h1>
-        <p>Plain-English commercial terms and a strict zero-data architecture for <code class="inline-code">orochi-serve</code>.</p>
-      </div>
-
-      <div class="legal-jumps">
-        <a href="#contact">Contact</a>
-        <a href="#privacy">Privacy Policy</a>
-        <a href="#terms">Commercial License Terms</a>
-        <a href="#company">Company Details</a>
-      </div>
-
-      <div class="callout-zero-data">
-        <strong>Zero prompts, responses, or models ever touch Dataverse Consulting Limited servers.</strong>
         <p>
-          <code class="inline-code">orochi-serve</code> executes 100% inside your own Hugging Face account or private VPC. License keys are verified locally via offline Ed25519 cryptography with zero outbound telemetry or phone-home requests.
+          Plain-English commercial terms, verifiable supply-chain guarantees, and a strict zero-custody architecture for <code class="inline-code">orochi-serve</code>.
         </p>
       </div>
 
+      <div class="legal-jumps">
+        <a href="#contact">Direct Contact</a>
+        <a href="#privacy">Zero-Custody Privacy Policy</a>
+        <a href="#terms">Commercial License Terms</a>
+        <a href="#company">UK Companies House &amp; ICO</a>
+      </div>
+
+      <div class="callout-zero-data">
+        <strong>Zero prompts, responses, or model weights ever touch Dataverse Consulting Limited servers.</strong>
+        <p>
+          <code class="inline-code">ghcr.io/1picassoai/orochi-serve-public:latest</code> executes 100% inside your own Hugging Face account or private VPC. License keys are verified locally using offline Ed25519 cryptography with 0 bytes of outbound telemetry.
+        </p>
+      </div>
+
+      <section id="contact" class="legal-section">
+        <h2>Direct Engineering &amp; Billing Contact</h2>
+        <p>
+          Need a UK VAT invoice, purchase order setup, multi-endpoint pack, or live deployment assistance? Reach our team directly.
+        </p>
+        <div class="contact-email-box">
+          <div class="contact-email-meta">
+            <span class="kv-label">Official Email</span>
+            <a class="contact-email-link" href="mailto:vinn.joseph@Juvina.onmicrosoft.com?subject=OROCHI-Serve%20Inquiry">vinn.joseph@Juvina.onmicrosoft.com</a>
+          </div>
+          <div class="contact-email-actions">
+            <button type="button" class="copy-btn" data-copy="vinn.joseph@Juvina.onmicrosoft.com">Copy Email</button>
+            <a class="btn btn-primary btn-sm" href="mailto:vinn.joseph@Juvina.onmicrosoft.com?subject=OROCHI-Serve%20Inquiry">Email Us</a>
+          </div>
+        </div>
+      </section>
+
       <section id="privacy" class="legal-section">
-        <h2>Privacy Policy</h2>
+        <h2>Zero-Custody Privacy Policy</h2>
         <p><strong>Effective date:</strong> 2026</p>
+
         <h3>1. Container Software (<code class="inline-code">orochi-serve</code>)</h3>
         <p>
-          The <code class="inline-code">orochi-serve</code> container runs strictly within infrastructure you control (such as your Hugging Face Inference Endpoints account or private VPC). Dataverse Consulting Limited has no access to, and never receives, stores, or processes:
+          The <code class="inline-code">orochi-serve</code> container runs strictly within infrastructure you control (such as your Hugging Face Inference Endpoints account or private VPC). Dataverse Consulting Limited has no network path to, and never receives, stores, or processes:
         </p>
         <ul>
           <li>User prompts, chat completions, embeddings, or inference payloads;</li>
@@ -80,76 +103,82 @@
 
         <h3>2. Billing &amp; License Delivery</h3>
         <p>
-          When you subscribe to a Pro Endpoint license, payment processing and UK VAT invoicing are handled securely through Stripe or direct UK VAT invoice. We retain only the minimum billing and customer-ledger metadata required to issue signed renewal keys and meet UK statutory accounting obligations.
+          When you purchase a Pro Endpoint license, billing is handled through standard UK company VAT invoice or PO. We retain only the minimum billing and customer-ledger metadata required to issue signed offline Ed25519 keys and meet UK statutory accounting obligations.
         </p>
 
         <h3>3. Website Analytics</h3>
         <p>
-          This marketing website does not use third-party advertising trackers or cross-site cookies. Aggregate, non-identifying pageview and referral counters may be recorded to measure documentation and landing page health.
+          This website does not use third-party advertising trackers or cross-site cookies. Aggregate, non-identifying pageview and referral counters may be recorded to monitor documentation and landing page reliability.
         </p>
 
-        <h3>4. Data Rights &amp; Contact</h3>
+        <h3>4. UK GDPR Rights &amp; Data Protection Officer Contact</h3>
         <p>
-          Dataverse Consulting Limited is registered with the UK Information Commissioner's Office (<strong>ICO Ref: C2123737</strong>). Under UK GDPR, you may request access to, correction of, or deletion of billing contact records by emailing <a href="mailto:vinn.joseph@Juvina.onmicrosoft.com">vinn.joseph@Juvina.onmicrosoft.com</a>.
+          Dataverse Consulting Limited is registered with the UK Information Commissioner's Office (<strong>UK ICO Ref: C2123737</strong>). Under UK GDPR, you may request access to, correction of, or deletion of billing contact records by emailing <a href="mailto:vinn.joseph@Juvina.onmicrosoft.com">vinn.joseph@Juvina.onmicrosoft.com</a>.
         </p>
       </section>
 
       <section id="terms" class="legal-section">
         <h2>Commercial License Terms</h2>
         <p>
-          By deploying or using <code class="inline-code">ghcr.io/1picassoai/orochi-serve</code>, you agree to the following terms with <strong>Dataverse Consulting Limited</strong>:
+          By deploying or using <code class="inline-code">ghcr.io/1picassoai/orochi-serve-public</code>, you agree to the following commercial terms with <strong>Dataverse Consulting Limited</strong>:
         </p>
         <ul>
-          <li><strong>Trial License (£0):</strong> Using <code class="inline-code">OROCHI_LICENSE_KEY=trial</code> grants a non-exclusive evaluation license limited to 2 concurrent inference slots.</li>
+          <li><strong>Free Trial License (£0):</strong> Setting <code class="inline-code">OROCHI_LICENSE_KEY=trial</code> grants a non-exclusive evaluation license limited to 2 concurrent inference slots.</li>
           <li><strong>Pro Endpoint License (£199/mo + VAT):</strong> Grants a non-exclusive, non-transferable monthly license to run one production endpoint at up to 32 concurrent slots per active subscription. Each signed offline Ed25519 key includes a 4-day renewal grace window.</li>
-          <li><strong>Restrictions:</strong> You may not resell, redistribute, sublicense, or circumvent license-key verification in <code class="inline-code">orochi-serve</code>.</li>
-          <li><strong>Billing &amp; Cancellation:</strong> Subscriptions renew monthly and may be cancelled at any time before the next billing cycle; access continues through the paid period.</li>
-          <li><strong>Model Responsibility:</strong> You are solely responsible for complying with the upstream licenses of any models (such as Qwen, Gemma, or Llama) you deploy on your Hugging Face account.</li>
+          <li><strong>Supply Chain &amp; Security:</strong> Official releases are published to GitHub Container Registry with public Trivy scan reports (<a href="https://github.com/1picassoai/orochi-serve-public/actions" target="_blank" rel="noopener noreferrer">GitHub Actions audit log</a>), signed SPDX SBOM, SLSA provenance, non-root UID 10001 execution, and Full RELRO + PIE hardened binaries.</li>
+          <li><strong>Restrictions:</strong> You may not resell, redistribute, sublicense, or circumvent offline Ed25519 license verification in <code class="inline-code">orochi-serve</code>.</li>
+          <li><strong>Invoicing &amp; Cancellation:</strong> Monthly Pro licenses may be cancelled prior to the next billing cycle; access continues through the paid period.</li>
+          <li><strong>Model Responsibility:</strong> You remain responsible for complying with the upstream licenses of any models (such as Qwen, Gemma, or Llama) deployed inside your Hugging Face account.</li>
           <li><strong>Warranty &amp; Liability:</strong> The software is provided "as is" to the maximum extent permitted by law. Aggregate liability is capped at the license fees paid in the preceding three (3) months.</li>
           <li><strong>Governing Law:</strong> These terms are governed by the laws of England and Wales.</li>
         </ul>
       </section>
 
-      <section id="contact" class="legal-section contact-section">
-        <h2>Contact Sales &amp; Engineering</h2>
-        <p>
-          Need a volume license pack, custom Hugging Face deployment support, or a UK VAT invoice? Reach our team directly.
-        </p>
-        <div class="contact-email-box">
-          <div class="contact-email-meta">
-            <span class="kv-label">Official Email</span>
-            <a class="contact-email-link" href="mailto:vinn.joseph@Juvina.onmicrosoft.com?subject=OROCHI-Serve%20Inquiry">vinn.joseph@Juvina.onmicrosoft.com</a>
-          </div>
-          <div class="contact-email-actions">
-            <button type="button" class="copy-btn" data-copy="vinn.joseph@Juvina.onmicrosoft.com">Copy Email</button>
-            <a class="btn btn-accent btn-sm" href="mailto:vinn.joseph@Juvina.onmicrosoft.com?subject=OROCHI-Serve%20Inquiry">Email Us</a>
-          </div>
-        </div>
-        <p class="contact-company-line">
-          <strong>Dataverse Consulting Limited</strong> · Company No. 15742967 · ICO Ref C2123737 · 26 Platters Close, Ipswich, IP3 0SG, United Kingdom
-        </p>
-      </section>
-
       <section id="company" class="legal-section">
         <h2>UK Corporate &amp; Data Protection Details</h2>
-        <p>
-          <strong>Dataverse Consulting Limited</strong><br />
-          Company Number: <strong>15742967</strong> (Registered in England and Wales)<br />
-          UK Data Protection Registration: <strong>ICO Ref: C2123737</strong><br />
-          Registered Office: <strong>26 Platters Close, Ipswich, IP3 0SG, United Kingdom</strong><br />
-          Email: <a href="mailto:vinn.joseph@Juvina.onmicrosoft.com">vinn.joseph@Juvina.onmicrosoft.com</a>
-        </p>
+        <div class="company-grid">
+          <div class="kv-item">
+            <span class="kv-label">Legal Entity</span>
+            <div class="kv-value-row"><code>Dataverse Consulting Limited</code></div>
+            <span class="kv-note">Registered in England and Wales</span>
+          </div>
+          <div class="kv-item">
+            <span class="kv-label">UK Companies House</span>
+            <div class="kv-value-row">
+              <code>Company No. 15742967</code>
+              <a
+                class="uk-entity-link"
+                href="https://find-and-update.company-information.service.gov.uk/company/15742967"
+                target="_blank"
+                rel="noopener noreferrer"
+                style="text-decoration:none"
+              >Verify ↗</a>
+            </div>
+            <span class="kv-note">Public corporate register</span>
+          </div>
+          <div class="kv-item">
+            <span class="kv-label">UK Data Protection (ICO)</span>
+            <div class="kv-value-row"><code>ICO Ref: C2123737</code></div>
+            <span class="kv-note">UK Information Commissioner's Office</span>
+          </div>
+          <div class="kv-item">
+            <span class="kv-label">Registered Office</span>
+            <div class="kv-value-row"><code>26 Platters Close, Ipswich, IP3 0SG, UK</code></div>
+            <span class="kv-note">United Kingdom</span>
+          </div>
+        </div>
       </section>
     </div>
   </main>
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <div>© 2026 Dataverse Consulting Limited · Company No. 15742967 · ICO Ref C2123737 · Ipswich, UK</div>
+      <div>© 2026 Dataverse Consulting Limited · Company No. 15742967 · UK ICO Ref C2123737 · Ipswich, UK</div>
       <div class="footer-links">
         <a href="./deploy.html">Deploy</a>
         <a href="./pricing.html">Pricing</a>
         <a href="./legal.html">Legal</a>
+        <a href="https://github.com/1picassoai/orochi-serve-public/actions" target="_blank" rel="noopener noreferrer">Security Audits</a>
         <a href="./legal.html#contact" data-open-contact>Contact</a>
       </div>
     </div>

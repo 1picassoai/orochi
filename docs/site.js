@@ -3,25 +3,28 @@
 
   var SALES_EMAIL = "vinn.joseph@Juvina.onmicrosoft.com";
   var THEME_KEY = "orochi_theme";
-  var STRIPE_FALLBACK_MAILTO =
-    "mailto:" + SALES_EMAIL +
-    "?subject=" + encodeURIComponent("OROCHI-Serve Pro License (£199/mo)");
+  var COMPANIES_HOUSE_URL = "https://find-and-update.company-information.service.gov.uk/company/15742967";
 
-  // Dark / Light theme toggle (persisted in localStorage, synced with inline head script)
+  // Dark default (persisted in localStorage, synced with inline <head> script)
   function currentTheme() {
-    return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
   }
 
   function applyTheme(theme, persist) {
-    var next = theme === "dark" ? "dark" : "light";
+    var next = theme === "light" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
     if (persist) {
-      try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+      try {
+        localStorage.setItem(THEME_KEY, next);
+      } catch (_) {}
     }
     var toggles = document.querySelectorAll("[data-theme-toggle]");
-    for (var t = 0; t < toggles.length; t++) {
-      toggles[t].setAttribute("aria-label", next === "dark" ? "Switch to light mode" : "Switch to dark mode");
-      toggles[t].setAttribute("aria-pressed", next === "dark" ? "true" : "false");
+    for (var i = 0; i < toggles.length; i++) {
+      toggles[i].setAttribute(
+        "aria-label",
+        next === "dark" ? "Switch to light mode" : "Switch to dark mode"
+      );
+      toggles[i].setAttribute("aria-pressed", next === "light" ? "true" : "false");
     }
   }
 
@@ -33,19 +36,7 @@
     applyTheme(currentTheme() === "dark" ? "light" : "dark", true);
   });
 
-  if (window.matchMedia) {
-    var mq = window.matchMedia("(prefers-color-scheme: dark)");
-    var onSystemChange = function (e) {
-      try {
-        if (!localStorage.getItem(THEME_KEY)) {
-          applyTheme(e.matches ? "dark" : "light", false);
-        }
-      } catch (_) {}
-    };
-    if (mq.addEventListener) mq.addEventListener("change", onSystemChange);
-  }
-
-  // 1-click Copy buttons for container URIs, env vars, curl commands, and contact email
+  // 1-click Copy buttons for container URIs, env vars, curl commands, and email
   document.addEventListener("click", function (event) {
     var btn = event.target.closest("[data-copy]");
     if (!btn) return;
@@ -54,7 +45,9 @@
 
     function markCopied() {
       var orig = btn.getAttribute("data-label") || btn.textContent;
-      if (!btn.getAttribute("data-label")) btn.setAttribute("data-label", orig);
+      if (!btn.getAttribute("data-label")) {
+        btn.setAttribute("data-label", orig);
+      }
       btn.textContent = "Copied";
       btn.classList.add("is-copied");
       window.setTimeout(function () {
@@ -87,44 +80,7 @@
     } catch (_) {}
   }
 
-  // Clean Stripe Checkout Flow
-  // Set window.OROCHI_STRIPE_LINK = "https://buy.stripe.com/..." to route directly to Stripe Payment Link.
-  // Until set, checkout CTAs fall back cleanly to mailto: with prefilled Pro License subject.
-  function getStripeLink() {
-    var raw = typeof window.OROCHI_STRIPE_LINK === "string" ? window.OROCHI_STRIPE_LINK.trim() : "";
-    return /^https?:\/\//i.test(raw) ? raw : "";
-  }
-
-  function syncStripeLinks() {
-    var stripeUrl = getStripeLink();
-    var links = document.querySelectorAll("[data-stripe-checkout]");
-    for (var i = 0; i < links.length; i++) {
-      var el = links[i];
-      if (stripeUrl) {
-        el.setAttribute("href", stripeUrl);
-        el.setAttribute("target", "_blank");
-        el.setAttribute("rel", "noopener noreferrer");
-      } else {
-        el.setAttribute("href", STRIPE_FALLBACK_MAILTO);
-        el.removeAttribute("target");
-        el.removeAttribute("rel");
-      }
-    }
-  }
-
-  syncStripeLinks();
-
-  document.addEventListener("click", function (event) {
-    var link = event.target.closest("[data-stripe-checkout]");
-    if (!link) return;
-    var stripeUrl = getStripeLink();
-    if (stripeUrl) {
-      event.preventDefault();
-      window.open(stripeUrl, "_blank", "noopener,noreferrer");
-    }
-  });
-
-  // Contact Modal (works across all 4 pages with 1-click Copy email + UK company details)
+  // Direct Contact Modal (consistent across all pages)
   var contactModal = null;
   var lastFocused = null;
 
@@ -142,28 +98,28 @@
       '<div class="contact-modal-card">' +
         '<div class="contact-modal-head">' +
           '<div>' +
-            '<div class="contact-modal-eyebrow">Direct Sales &amp; Support</div>' +
+            '<div class="contact-modal-eyebrow">Direct Engineering &amp; UK Billing</div>' +
             '<h2 id="contact-modal-title">Contact OROCHI</h2>' +
           '</div>' +
-          '<button type="button" class="close-panel-btn" data-close-contact aria-label="Close contact dialog">Close</button>' +
+          '<button type="button" class="close-panel-btn" data-close-contact aria-label="Close contact dialog">Esc</button>' +
         '</div>' +
         '<p class="contact-modal-desc">' +
-          'Questions about Hugging Face deployments, multi-endpoint licensing, or UK VAT invoicing? Email our team directly.' +
+          'Run a 15-minute live test on your own Hugging Face account first. Request a UK VAT invoice or PO only once it cuts your bill.' +
         '</p>' +
         '<div class="contact-email-box">' +
           '<div class="contact-email-meta">' +
-            '<span class="kv-label">Official Email</span>' +
+            '<span class="kv-label">Direct Email</span>' +
             '<a class="contact-email-link" href="mailto:' + SALES_EMAIL + '?subject=' + encodeURIComponent("OROCHI-Serve Inquiry") + '">' + SALES_EMAIL + '</a>' +
           '</div>' +
           '<button type="button" class="copy-btn" data-copy="' + SALES_EMAIL + '">Copy Email</button>' +
         '</div>' +
         '<div class="contact-modal-actions">' +
-          '<a class="btn btn-accent btn-sm" href="mailto:' + SALES_EMAIL + '?subject=' + encodeURIComponent("OROCHI-Serve Inquiry") + '">Open Email Client</a>' +
-          '<a class="btn btn-outline btn-sm" href="./legal.html#contact" data-close-contact>Terms &amp; Company Info</a>' +
+          '<a class="btn btn-primary btn-sm" href="mailto:' + SALES_EMAIL + '?subject=' + encodeURIComponent("OROCHI-Serve Pro License / UK Invoice") + '">Open Email Client</a>' +
+          '<a class="btn btn-secondary btn-sm" href="./legal.html#company" data-close-contact>Legal &amp; Company Details</a>' +
         '</div>' +
         '<div class="contact-company-card">' +
           '<strong>Dataverse Consulting Limited</strong>' +
-          '<span>Company No. 15742967 · ICO Ref C2123737</span>' +
+          '<span><a href="' + COMPANIES_HOUSE_URL + '" target="_blank" rel="noopener noreferrer" style="color:var(--emerald)">UK Company No. 15742967 ↗</a> · UK ICO Ref C2123737</span>' +
           '<span>26 Platters Close, Ipswich, IP3 0SG, United Kingdom</span>' +
         '</div>' +
       '</div>';
@@ -177,7 +133,7 @@
     lastFocused = document.activeElement;
     modal.hidden = false;
     document.body.classList.add("is-modal-open");
-    var closeBtn = modal.querySelector("[data-close-contact].close-panel-btn");
+    var closeBtn = modal.querySelector(".close-panel-btn");
     if (closeBtn) closeBtn.focus();
   }
 
