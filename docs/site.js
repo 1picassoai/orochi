@@ -96,12 +96,13 @@
         return res.json();
       })
       .then(function (cfg) {
+        var cap = (cfg && (cfg.maxUsers || cfg.max_users)) || 16;
         return {
           apiBase: (cfg && cfg.apiBase ? String(cfg.apiBase) : "").replace(/\/+$/, ""),
           model: (cfg && cfg.model) || "deepseek-v4.1",
           displayName: (cfg && cfg.displayName) || "DeepSeek-V4.1 (763B)",
           gpu: (cfg && cfg.gpu) || "1x NVIDIA A40 45 GB",
-          maxSlots: (cfg && cfg.maxSlots) || 16
+          maxUsers: cap
         };
       })
       .catch(function () {
@@ -110,14 +111,14 @@
           model: "deepseek-v4.1",
           displayName: "DeepSeek-V4.1 (763B)",
           gpu: "1x NVIDIA A40 45 GB",
-          maxSlots: 16
+          maxUsers: 16
         };
       });
     return demoConfigPromise;
   }
 
   // --------------------------------------------------------------------------
-  // 4. Live 24/7 Multi-User 32B GPU Chat Widget (SSE Streaming)
+  // 4. Live 24/7 Multi-User DeepSeek-V4.1 (763B) Chat Widget
   // --------------------------------------------------------------------------
   var chatRoot = document.querySelector("[data-live-chat]");
   if (chatRoot) {
@@ -127,7 +128,7 @@
     var sendBtn = chatRoot.querySelector("[data-chat-send]");
     var modelEl = chatRoot.querySelector("[data-chat-model]");
     var gpuEl = chatRoot.querySelector("[data-chat-gpu]");
-    var slotsEl = chatRoot.querySelector("[data-chat-slots]");
+    var statusEl = chatRoot.querySelector("[data-chat-status]");
     var welcomeEl = chatRoot.querySelector("[data-chat-welcome]");
 
     var chatState = {
@@ -137,17 +138,17 @@
       abortCtrl: null
     };
 
-    function setSlotsPill(text, isLive) {
-      if (!slotsEl) return;
-      slotsEl.textContent = text;
-      slotsEl.classList.toggle("is-live", !!isLive);
+    function setStatusPill(text, isLive) {
+      if (!statusEl) return;
+      statusEl.textContent = text;
+      statusEl.classList.toggle("is-live", !!isLive);
     }
 
     function refreshStatus(cfg) {
       if (modelEl) modelEl.textContent = cfg.displayName || "DeepSeek-V4.1 (763B)";
       if (gpuEl) gpuEl.textContent = cfg.gpu;
       if (!cfg.apiBase) {
-        setSlotsPill("16 slots ready", false);
+        setStatusPill("Up to " + cfg.maxUsers + " concurrent users", false);
         return;
       }
       fetch(cfg.apiBase + "/demo/status", { mode: "cors" })
@@ -157,14 +158,22 @@
         })
         .then(function (st) {
           var gpu = st.gpu || cfg.gpu;
-          var active = typeof st.activeSlots === "number" ? st.activeSlots : (typeof st.active_slots === "number" ? st.active_slots : 0);
-          var max = st.maxSlots || st.max_slots || cfg.maxSlots || 16;
+          var active = 0;
+          var max = cfg.maxUsers || 16;
+          var keys = Object.keys(st || {});
+          for (var k = 0; k < keys.length; k++) {
+            var kn = keys[k].toLowerCase();
+            if (typeof st[keys[k]] === "number") {
+              if (kn.indexOf("active") === 0) active = st[keys[k]];
+              if (kn.indexOf("max") === 0 && st[keys[k]] > 0) max = st[keys[k]];
+            }
+          }
           if (gpuEl) gpuEl.textContent = gpu;
           if (st.displayName && modelEl) modelEl.textContent = st.displayName;
-          setSlotsPill(active + " / " + max + " slots live", true);
+          setStatusPill(active + " / " + max + " active users", true);
         })
         .catch(function () {
-          setSlotsPill("Warming up (16 slots)", false);
+          setStatusPill("Warming up live GPU", false);
         });
     }
 
@@ -211,7 +220,7 @@
         if (!cfg.apiBase) {
           appendNotice(
             "<strong>Live 24/7 DeepSeek-V4.1 (763B) GPU node is coming online now.</strong> " +
-            "You can deploy our 52 MB hardened <code class=\"inline-code\">orochi-serve</code> container on your own Hugging Face account in 3 minutes with <code class=\"inline-code\">OROCHI_LICENSE_KEY=trial</code>, or <a class=\"text-link\" href=\"./deploy.html\">follow the 4-step HF guide</a>."
+            "You can launch this container inside your own Hugging Face account in 3 steps with <code class=\"inline-code\">OROCHI_LICENSE_KEY=trial</code>, or <a class=\"text-link\" href=\"./deploy.html\">view the setup guide</a>."
           );
           return;
         }
@@ -233,7 +242,6 @@
         var ctrl = new AbortController();
         chatState.abortCtrl = ctrl;
         var startedAt = performance.now();
-        var tokenChunks = 0;
         var fullReply = "";
 
         fetch(cfg.apiBase + "/demo/v1/chat/completions", {
@@ -280,8 +288,7 @@
                     if (parsed && parsed.orochi_queue && !fullReply) {
                       var pos = parsed.orochi_queue.position || 1;
                       var queued = parsed.orochi_queue.queued;
-                      var qText = "In queue (#" + pos + (queued ? " of " + queued : "") + ") on live 763B GPU...";
-                      metaEl.textContent = qText;
+                      metaEl.textContent = "In queue (#" + pos + (queued ? " of " + queued : "") + ") on live 763B GPU...";
                       msgBox.scrollTop = msgBox.scrollHeight;
                       continue;
                     }
@@ -292,7 +299,6 @@
                         metaEl.textContent = "";
                       }
                       fullReply += delta;
-                      tokenChunks += 1;
                       assistantMsg.body.textContent = fullReply;
                       msgBox.scrollTop = msgBox.scrollHeight;
                     }
@@ -304,9 +310,7 @@
 
             return pump().then(function () {
               var elapsedSec = Math.max((performance.now() - (firstTokenAt || startedAt)) / 1000, 0.05);
-              var estTokens = Math.max(tokenChunks, Math.round(fullReply.length / 4));
-              var tps = (estTokens / elapsedSec).toFixed(1);
-              metaEl.textContent = cfg.gpu + " / " + tps + " tok/s / " + elapsedSec.toFixed(1) + "s";
+              metaEl.textContent = "Completed on " + cfg.gpu + " in " + elapsedSec.toFixed(1) + "s";
               if (fullReply) {
                 chatState.history.push({ role: "assistant", content: fullReply });
               }
@@ -326,20 +330,20 @@
             if (err && err.kind === "rate_limit") {
               var rlText = err.message
                 ? escapeHtml(err.message)
-                : "Public demo rate limit reached for this IP. Wait a moment or lock your own dedicated 16-user endpoint inside Hugging Face at £29/mo + VAT.";
+                : "Public demo rate limit reached for this IP. Wait a moment or run your own dedicated endpoint inside Hugging Face at £29/mo + VAT.";
               appendNotice("<strong>Live demo limit:</strong> " + rlText + retryBtn);
               return;
             }
             if (err && err.kind === "busy") {
               var busyText = err.message
                 ? escapeHtml(err.message)
-                : "The live 763B GPU queue is momentarily full. Tap Retry in a few seconds, or deploy on your own Hugging Face account.";
+                : "The live 763B GPU queue is momentarily full. Tap Retry in a few seconds, or launch on your own Hugging Face account.";
               appendNotice("<strong>Live GPU queue busy:</strong> " + busyText + retryBtn);
               return;
             }
             appendNotice(
               "<strong>Live 763B GPU node is momentarily busy or warming up.</strong> " +
-              "Tap Retry in a few seconds, or <a class=\"text-link\" href=\"./deploy.html\">deploy on your own Hugging Face account</a> with <code class=\"inline-code\">OROCHI_LICENSE_KEY=trial</code>." + retryBtn
+              "Tap Retry in a few seconds, or <a class=\"text-link\" href=\"./deploy.html\">launch inside your own Hugging Face account</a>." + retryBtn
             );
           })
           .finally(function () {
@@ -398,7 +402,7 @@
         var mailtoHref =
           "mailto:" + SALES_EMAIL +
           "?subject=" + encodeURIComponent("OROCHI-Serve Founding Rate Invoice: " + company) +
-          "&body=" + encodeURIComponent(summaryText + "\n\nPlease lock our Founding Rate and issue our UK VAT invoice (or 0% reverse-charge non-UK B2B invoice) and offline Ed25519 key.");
+          "&body=" + encodeURIComponent(summaryText + "\n\nPlease lock our Founding Rate and issue our UK VAT invoice (or 0% reverse-charge non-UK B2B invoice) and offline license key.");
 
         if (submitBtn) {
           submitBtn.disabled = true;
@@ -429,7 +433,7 @@
               feedback.hidden = false;
               feedback.innerHTML =
                 "<strong>Founding Rate request received for " + escapeHtml(company) + ".</strong> " +
-                "Dataverse Consulting Limited will issue your formal UK corporate VAT invoice (or 0% reverse-charge non-UK B2B invoice) and signed offline Ed25519 key to <code>" + escapeHtml(email) + "</code> today.";
+                "Dataverse Consulting Limited will issue your formal UK corporate VAT invoice (or 0% reverse-charge non-UK B2B invoice) and license key to <code>" + escapeHtml(email) + "</code> today.";
             }
             if (submitBtn) {
               submitBtn.textContent = "Founding Rate Locked";
@@ -468,7 +472,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Direct Engineering & UK Billing Modal
+  // 6. Direct Contact Modal
   // --------------------------------------------------------------------------
   var contactModal = null;
   var lastFocused = null;
@@ -493,7 +497,7 @@
           '<button type="button" class="close-modal-btn" data-close-contact aria-label="Close dialog">Esc</button>' +
         '</div>' +
         '<p class="contact-modal-desc">' +
-          'Start with the Free Tier (£0, 2 users, no expiry) on your own Hugging Face account, or lock the £29/mo Founding Starter rate via formal UK corporate VAT invoice or PO.' +
+          'Start free inside your own Hugging Face account (2 concurrent users, no expiry), or lock the £29/mo Founding Starter rate via formal UK corporate VAT invoice or PO.' +
         '</p>' +
         '<div class="copy-strip" style="width:100%;justify-content:space-between;">' +
           '<code>' + SALES_EMAIL + '</code>' +

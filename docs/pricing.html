@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Pricing &amp; UK Corporate VAT Invoice | OROCHI</title>
-  <meta name="description" content="Free Tier (£0, no expiry), Founding Starter (£29/mo + 20% UK VAT = £34.80/mo, 10x cheaper than NVIDIA NIM), and Founding Team (£99/mo + VAT for 5 endpoints) for 123B, 70B, and 32B models on 1 GPU." />
+  <meta name="description" content="Free Tier (£0, no expiry), Founding Starter (£29/mo + 20% UK VAT = £34.80/mo, 10x cheaper than NVIDIA NIM), and Founding Team (£99/mo + VAT for 5 endpoints) via formal UK corporate VAT invoice." />
   <meta name="color-scheme" content="light dark" />
   <script>(function(){try{var t=localStorage.getItem("orochi_theme_v2");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(_){document.documentElement.setAttribute("data-theme","light");}})();</script>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
@@ -29,9 +29,9 @@
 
       <nav class="nav" aria-label="Primary">
         <a href="./index.html">Overview</a>
-        <a href="./deploy.html">Deploy on HF</a>
+        <a href="./deploy.html">Setup</a>
         <a href="./pricing.html" class="is-active">Pricing</a>
-        <a href="./legal.html">Legal</a>
+        <a href="./legal.html">Trust &amp; Legal</a>
       </nav>
 
       <div class="header-actions">
@@ -48,9 +48,9 @@
     <div class="wrap">
       <div class="page-intro">
         <div class="eyebrow">Founding Offer / First 25 Teams Lock This Rate / Formal UK VAT Invoice or PO</div>
-        <h1>Run 763B on 1 GPU for <span class="nowrap">£29/mo.</span> <span class="tone-muted">10x cheaper than NVIDIA NIM.</span></h1>
+        <h1>Flat pricing from <span class="nowrap">£29/mo.</span> <span class="tone-muted">10x cheaper than NVIDIA NIM.</span></h1>
         <p>
-          Start free on your own Hugging Face GPU with zero card and no expiry. Drop our 52 MB hardened container to serve DeepSeek-V4.1 (763B), 70B, or 32B models on a single GPU with unlimited tokens (£0 per million tokens) and formal UK VAT billing.
+          Start free inside your own Hugging Face account with zero card and no expiry. Serve frontier open models on a single GPU with unlimited tokens (£0 per million tokens) and formal UK corporate billing.
         </p>
       </div>
 
@@ -60,7 +60,7 @@
           <div class="plan-ribbon-spacer" aria-hidden="true"></div>
           <div class="plan-body">
             <div class="plan-top">
-              <h2 class="plan-name">Free Tier</h2>
+              <h2 class="plan-name">Free</h2>
               <span class="tag">No expiry</span>
             </div>
             <div class="plan-price-row">
@@ -69,16 +69,16 @@
             </div>
             <div class="plan-vat">Zero card / unlimited tokens on your own HF GPU</div>
             <p class="plan-desc">
-              Deploy <code class="inline-code">ghcr.io/1picassoai/orochi-serve-public:latest</code> directly inside your own Hugging Face account immediately.
+              Deploy directly inside your own Hugging Face account in three steps.
             </p>
             <ul class="plan-features">
               <li><strong>Unlimited tokens</strong> (£0 per million tokens)</li>
               <li>Up to <strong>2 concurrent users</strong> per endpoint</li>
-              <li>Offline key <code class="inline-code">OROCHI_LICENSE_KEY=trial</code></li>
-              <li>Runs 763B, 70B, and 32B models on 1 GPU</li>
-              <li>Zero bytes leave your Hugging Face VPC</li>
+              <li>Start immediately with key <code class="inline-code">trial</code></li>
+              <li>Works with your standard OpenAI client</li>
+              <li>Your data never leaves your HF account</li>
             </ul>
-            <a class="btn btn-secondary btn-full" href="./deploy.html">Deploy Free on HF</a>
+            <a class="btn btn-secondary btn-full" href="./deploy.html">Start Free on HF</a>
           </div>
         </article>
 
@@ -96,13 +96,13 @@
             </div>
             <div class="plan-vat"><strong>£34.80/mo inc. VAT</strong> (0% reverse-charge non-UK B2B)</div>
             <div class="plan-note">
-              <strong>10x cheaper than NVIDIA NIM</strong> (<span class="nowrap">$375/mo</span>). Replace <span class="nowrap">$25,000+/mo</span> 8x H100 clusters or <span class="nowrap">$1,296 to $3,200/mo</span> HF nodes with <strong>1 single GPU</strong> and <strong>£0 per million tokens</strong>.
+              <strong>10x cheaper than NVIDIA NIM</strong> (<span class="nowrap">$375/mo</span>). Run frontier models on a single GPU inside your Hugging Face account with <strong>£0 per million tokens</strong>.
             </div>
             <ul class="plan-features">
               <li><strong>1 production endpoint</strong> on Hugging Face</li>
               <li>Up to <strong>16 concurrent users</strong> per GPU</li>
-              <li><strong>Unlimited tokens</strong> (£0/1M token tax)</li>
-              <li><strong>Offline signed Ed25519 key</strong> (<code class="inline-code">oro_lic_...</code>)</li>
+              <li><strong>Unlimited tokens</strong> (no per-token fees)</li>
+              <li>Offline license key with zero external calls</li>
               <li>Formal UK corporate 20% VAT invoice or PO</li>
             </ul>
             <a class="btn btn-primary btn-full" href="#request-invoice">Lock £29/mo Founding Rate</a>
@@ -123,13 +123,13 @@
             </div>
             <div class="plan-vat"><strong>£118.80/mo inc. VAT</strong> (0% reverse-charge non-UK B2B)</div>
             <p class="plan-desc">
-              Multi-endpoint licensing for engineering teams scaling dedicated HF Inference Endpoints across environments. First 25 teams lock this rate.
+              Multi-endpoint licensing for engineering teams running dedicated Hugging Face endpoints across environments. First 25 teams lock this rate.
             </p>
             <ul class="plan-features">
               <li>Up to <strong>5 production endpoints</strong> (<span class="nowrap">£19.80/endpoint</span>)</li>
-              <li>Up to <strong>32 concurrent users/GPU</strong></li>
+              <li>Up to <strong>32 concurrent users</strong> per GPU</li>
               <li><strong>Unlimited tokens</strong> across all 5 endpoints</li>
-              <li>Offline signed Ed25519 keys for private &amp; air-gapped VPCs</li>
+              <li>Offline license keys for private environments</li>
               <li>Formal UK corporate VAT invoice / PO + priority support</li>
             </ul>
             <a class="btn btn-secondary btn-full" href="#request-invoice">Lock £99/mo Team Rate</a>
@@ -147,7 +147,7 @@
               <div class="eyebrow">Same-Day UK Billing Desk / Zero Checkout Friction</div>
               <h2 id="pricing-lead-title">Lock Founding Rate &amp; Request UK Invoice</h2>
               <p>
-                Submit your work email, company name, and plan below. Dataverse Consulting Limited issues your formal UK 20% VAT invoice (or 0% reverse-charge non-UK B2B invoice) and offline Ed25519 key today with zero card forms.
+                Submit your work email, company name, and plan below. Dataverse Consulting Limited issues your formal UK 20% VAT invoice (or 0% reverse-charge non-UK B2B invoice) and license key today with zero card forms.
               </p>
               <div class="copy-strip">
                 <code>vinn.joseph@Juvina.onmicrosoft.com</code>
@@ -172,8 +172,8 @@
               <div class="form-field">
                 <label for="pricing-plan">Founding Plan</label>
                 <select id="pricing-plan" name="plan" class="form-select">
-                  <option value="Founding Starter (£29/mo + 20% UK VAT = £34.80/mo, 1 endpoint, up to 16 users)">Founding Starter: £29/mo + VAT (£34.80 inc. VAT)</option>
-                  <option value="Founding Team (£99/mo + 20% UK VAT = £118.80/mo, 5 endpoints, up to 32 users/GPU)">Founding Team: £99/mo + VAT (£118.80 inc. VAT, 5 endpoints)</option>
+                  <option value="Founding Starter (£29/mo + 20% UK VAT = £34.80/mo, 1 endpoint, up to 16 concurrent users)">Founding Starter: £29/mo + VAT (£34.80 inc. VAT)</option>
+                  <option value="Founding Team (£99/mo + 20% UK VAT = £118.80/mo, 5 endpoints, up to 32 concurrent users/GPU)">Founding Team: £99/mo + VAT (£118.80 inc. VAT, 5 endpoints)</option>
                 </select>
               </div>
 
@@ -186,30 +186,30 @@
       </div>
     </section>
 
-    <!-- VERIFIED 2026 HF GPU TIERS & NVIDIA NIM COMPARISON -->
+    <!-- SIMPLE HF GPU SAVINGS & LICENSE COMPARISON -->
     <section class="section" aria-labelledby="benchmarks-title">
       <div class="wrap">
         <div class="section-head">
           <div>
-            <div class="eyebrow">Verified 2026 Market Benchmarks</div>
-            <h2 id="benchmarks-title" class="section-title">HF GPU tiers &amp; container licensing.</h2>
+            <div class="eyebrow">Simple Infrastructure Math</div>
+            <h2 id="benchmarks-title" class="section-title">HF GPU savings &amp; license comparison.</h2>
           </div>
           <p class="section-lead">
-            Published 2026 24/7 Hugging Face Dedicated Endpoint pricing for 123B, 70B, and 32B models alongside NVIDIA NIM enterprise per-GPU licensing.
+            Published 2026 Hugging Face Dedicated Endpoint GPU pricing alongside commercial enterprise container licensing.
           </p>
         </div>
 
         <div class="split-even">
           <div class="card">
-            <h3>Cloud &amp; Hugging Face GPU Tiers (24/7)</h3>
+            <h3>Monthly Dedicated GPU Savings</h3>
             <p>
-              Serve DeepSeek-V4.1 (763B) on 1 single GPU instead of an 8x H100 cluster (<span class="nowrap">$25,000+/mo</span>), plus 70B on 1x L40S and 32B on 1x L4.
+              Serve frontier open models on a single GPU inside your Hugging Face account instead of multi-GPU clusters or larger hardware tiers.
             </p>
             <div class="table-scroll">
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Workload &amp; Tier</th>
+                    <th>Model Class &amp; Setup</th>
                     <th class="num">Monthly Cost</th>
                     <th class="num">Comparison</th>
                   </tr>
@@ -223,7 +223,7 @@
                   <tr class="is-highlight">
                     <td>763B OROCHI (1x Single GPU + £29)</td>
                     <td class="num val-savings">1 GPU + £29/mo</td>
-                    <td class="num val-savings">Vulkan + CPU tiered</td>
+                    <td class="num val-savings">Single GPU</td>
                   </tr>
                   <tr class="is-highlight">
                     <td>70B OROCHI (1x L40S 48 GB + £29)</td>
@@ -241,9 +241,9 @@
           </div>
 
           <div class="card">
-            <h3>Commercial Inference Container Licensing</h3>
+            <h3>Commercial Container Licensing</h3>
             <p>
-              Direct comparison between NVIDIA NIM enterprise container pricing and OROCHI-Serve Founding Offer licenses.
+              Compare NVIDIA NIM enterprise per-GPU licensing directly against OROCHI Founding Offer rates.
             </p>
             <div class="table-scroll">
               <table class="data-table">
@@ -324,7 +324,7 @@
                 </div>
                 <div class="invoice-meta-row">
                   <span>License Delivery</span>
-                  <strong>Offline Ed25519 Key</strong>
+                  <strong>Offline License Key</strong>
                 </div>
               </div>
             </div>
@@ -344,7 +344,7 @@
                   <tr class="is-highlight">
                     <td>
                       OROCHI-Serve Founding Starter License (1 Endpoint / Month)
-                      <span class="invoice-item-sub">1 production Hugging Face endpoint, up to 16 concurrent users, unlimited tokens, offline signed Ed25519 key (standard £49.00/mo, locked Founding Rate)</span>
+                      <span class="invoice-item-sub">1 production Hugging Face endpoint, up to 16 concurrent users, unlimited tokens, offline license key (standard £49.00/mo, locked Founding Rate)</span>
                     </td>
                     <td class="num">1</td>
                     <td class="num">£29.00</td>
@@ -405,10 +405,9 @@
       <div class="footer-bottom">
         <div>© 2026 Dataverse Consulting Limited, 26 Platters Close, Ipswich, IP3 0SG, United Kingdom</div>
         <div class="footer-links">
-          <a href="./deploy.html">Deploy on HF</a>
+          <a href="./deploy.html">Setup</a>
           <a href="./pricing.html">Pricing &amp; Invoice</a>
-          <a href="./legal.html">Security &amp; Legal</a>
-          <a href="https://github.com/1picassoai/orochi-serve-public/actions" target="_blank" rel="noopener noreferrer">Trivy Audits</a>
+          <a href="./legal.html">Trust &amp; Legal</a>
           <a href="./legal.html#contact" data-open-contact>Contact</a>
         </div>
       </div>
