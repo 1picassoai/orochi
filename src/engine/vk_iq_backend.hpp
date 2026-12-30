@@ -47,7 +47,7 @@ struct VkGemvOp {
 
 class VkDsv41Backend {
 public:
-    static constexpr int MAX_SLABS = 48; // 2 dense + 12 VRAM expert + up to 32 zero-copy pinned host-RAM slabs!
+    static constexpr int MAX_SLABS = 128; // dense + up to 48 VRAM expert slabs (96GB+) + up to 64 zero-copy pinned host-RAM slabs!
     static constexpr VkDeviceSize MAX_SLAB_BYTES = (VkDeviceSize)3600ULL * 1024ULL * 1024ULL;
     static constexpr VkDeviceSize STAGING_BYTES  = (VkDeviceSize)128ULL * 1024ULL * 1024ULL;
     static constexpr VkDeviceSize IO_FLOATS      = 4ULL * 1024ULL * 1024ULL; // 16 MB float I/O scratch

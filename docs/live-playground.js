@@ -19,7 +19,7 @@
 
   var SNIPPETS = {
     curl:
-      'curl -sS https://orochi.juvina.ai/api/live-chat -H "Content-Type: application/json" -d \'{"messages":[{"role":"user","content":"Build a React pricing card with Tailwind CSS"}],"max_tokens":256}\'',
+      'curl -sS https://orochi.juvina.ai/api/live-chat -H "Content-Type: application/json" -d \'{"messages":[{"role":"user","content":"Build a React pricing card with Tailwind CSS"}],"max_tokens":1024}\'',
     claude:
       "export ANTHROPIC_BASE_URL=https://orochi.juvina.ai/api ANTHROPIC_API_KEY=orochi && claude --model orochi",
   };
@@ -27,8 +27,8 @@
   var activeController = null;
   var revealTimer = null;
   var lastResponseText = "";
-  var liveModelLabel = "Qwen2.5-Coder-7B-Instruct";
-  var liveGpuLabel = "RTX 4090 24GB";
+  var liveModelLabel = "GLM-5.3-Flash (321B-A18B)";
+  var liveGpuLabel = "RTX PRO 6000 96GB";
   var chatHistory = [];
 
   function stopReveal() {
@@ -252,7 +252,7 @@
       {
         role: "system",
         content:
-          "You are OROCHI, a sharp, modern full-stack software engineering assistant. Give concise, production-ready code with clean fenced code blocks.",
+          "You are OROCHI (GLM-5.3-Flash 321B), a principal full-stack software engineer. Return complete, bug-free, production-ready code in clean fenced code blocks with minimal prose.",
       },
     ];
     var recent = chatHistory.slice(-6);
@@ -269,7 +269,7 @@
       },
       body: JSON.stringify({
         messages: reqMessages,
-        max_tokens: 512,
+        max_tokens: 1536,
         temperature: 0.2,
         stream: true,
       }),
@@ -536,13 +536,11 @@
         if (data.model) liveModelLabel = data.model;
         if (data.gpu) liveGpuLabel = data.gpu;
         if (metaEl) {
-          metaEl.textContent =
-            liveModelLabel +
-            " · " +
-            liveGpuLabel +
-            " · " +
-            (data.slots || 32) +
-            " concurrent users";
+          var slotsSuffix =
+            data.slots && Number(data.slots) > 1
+              ? " · " + data.slots + " concurrent users"
+              : " · " + (data.engine || "Vulkan 1.2") + " · 0% CUDA";
+          metaEl.textContent = liveModelLabel + " · " + liveGpuLabel + slotsSuffix;
         }
         setBadge("Live · Powered by OROCHI · Vulkan 1.2", false);
       })

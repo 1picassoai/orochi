@@ -86,7 +86,7 @@ module.exports = async function (context, req) {
         gpu: cfg.gpu,
         engine: cfg.engine,
         slots: cfg.slots,
-        max_tokens_cap: 768,
+        max_tokens_cap: 1536,
         rate_limit_rpm: 12,
         endpoint: "https://orochi.juvina.ai/api/live-chat",
         anthropic_base_url: "https://orochi.juvina.ai/api",
@@ -161,6 +161,7 @@ module.exports = async function (context, req) {
     messages: validated.messages,
     max_tokens: clampMaxTokens(body.max_tokens),
     temperature: clampTemperature(body.temperature),
+    enable_thinking: Boolean(body.enable_thinking),
     stream: true,
     n: 1,
   };

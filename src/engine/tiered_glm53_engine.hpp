@@ -360,6 +360,7 @@ public:
     std::vector<Glm53Slot> host_slots;
     int vram_protected_cnt = 0;
     int vram_clock_hand = 0;
+    bool all_exps_resident = false;
     int host_clock_hand = 0;
     std::vector<std::vector<int>> exp_vram_slot;
     std::vector<std::vector<int>> exp_host_slot;
@@ -831,57 +832,203 @@ public:
         exp_host_slot.assign(gcfg.n_layer, std::vector<int>(gcfg.n_expert, -1));
         exp_hits.assign(gcfg.n_layer, std::vector<uint32_t>(gcfg.n_expert, 0));
 
-        // Tier-0 Hot Expert VRAM slabs
+        // Tight full-model GPU+HostGPU Preload when VRAM + Pinned HostGPU can hold 100% of all 321B experts!
         uint64_t free_vram = (dense_vram_ceil > vk.allocated_vram_bytes) ? (dense_vram_ceil - vk.allocated_vram_bytes) : 0ULL;
-        while (exp_gpu_bytes > 0 && free_vram >= (uint64_t)exp_gpu_bytes * 8ULL) {
-            VkDeviceSize ssz = std::min<VkDeviceSize>((VkDeviceSize)free_vram, (VkDeviceSize)2048ULL * 1024ULL * 1024ULL);
-            size_t cnt = (size_t)(ssz / exp_gpu_bytes);
-            if (cnt == 0) break;
-            VkDeviceSize alloc_sz = (VkDeviceSize)cnt * exp_gpu_bytes;
-            int sid = vk.alloc_slab(alloc_sz);
-            if (sid < 0) break;
-            for (size_t k = 0; k < cnt; ++k) {
-                Glm53Slot sl;
-                sl.slab_id = sid;
-                sl.off_bytes = (uint64_t)k * exp_gpu_bytes;
-                sl.off_u32 = (uint32_t)(sl.off_bytes >> 2);
-                vram_slots.push_back(sl);
-            }
-            if (free_vram <= alloc_sz) break;
-            free_vram -= alloc_sz;
-        }
-        vram_protected_cnt = (int)((size_t)vram_slots.size() * 60 / 100);
-        vram_clock_hand = vram_protected_cnt;
-
         if (ram_cap_bytes > dense_host_spill_bytes) ram_cap_bytes -= dense_host_spill_bytes;
         else ram_cap_bytes = 0;
 
-        // Tier-1A Zero-Copy Pinned HostGPU Expert Slabs
-        size_t host_budget = std::min<size_t>((size_t)(32ULL << 30), (ram_cap_bytes * 30ULL) / 100ULL);
-        size_t host_alloc = 0;
-        VkDeviceSize h_chunk = (VkDeviceSize)2048ULL * 1024ULL * 1024ULL;
-        while (exp_gpu_bytes > 0 && host_alloc + exp_gpu_bytes * 16ULL <= host_budget) {
-            VkDeviceSize rem = (VkDeviceSize)(host_budget - host_alloc);
-            VkDeviceSize ssz = std::min(rem, h_chunk);
-            size_t cnt = (size_t)(ssz / exp_gpu_bytes);
-            if (cnt == 0) break;
-            VkDeviceSize alloc_sz = (VkDeviceSize)cnt * exp_gpu_bytes;
-            int sid = vk.alloc_host_slab(alloc_sz);
-            if (sid < 0) {
-                h_chunk /= 2;
-                if (h_chunk < (VkDeviceSize)256ULL * 1024ULL * 1024ULL) break;
-                continue;
-            }
-            for (size_t k = 0; k < cnt; ++k) {
-                Glm53Slot sl;
-                sl.slab_id = sid;
-                sl.off_bytes = (uint64_t)k * exp_gpu_bytes;
-                sl.off_u32 = (uint32_t)(sl.off_bytes >> 2);
-                host_slots.push_back(sl);
-            }
-            host_alloc += (size_t)alloc_sz;
+        uint64_t total_exp_gpu_need = 0;
+        for (const auto& L : layers) {
+            if (!L.is_dense_ffn) total_exp_gpu_need += (uint64_t)gcfg.n_expert * (uint64_t)L.gpu_b;
         }
-        if (ram_cap_bytes > host_alloc) ram_cap_bytes -= host_alloc;
+        size_t full_host_budget = std::min<size_t>((size_t)(112ULL << 30), (ram_cap_bytes * 70ULL) / 100ULL);
+        size_t host_alloc = 0;
+        all_exps_resident = false;
+
+        if (!std::getenv("OROCHI_NO_PRELOAD") && total_exp_gpu_need > 0 &&
+            (free_vram + full_host_budget) >= total_exp_gpu_need + (2ULL << 30)) {
+            std::printf("[GLM53 PRELOAD] 100%% Zero-Disk GPU+HostGPU mode (need %.2f GiB <= %.2f GiB VRAM + %.2f GiB HostGPU)...\n",
+                        (double)total_exp_gpu_need / (1024.0 * 1024.0 * 1024.0),
+                        (double)free_vram / (1024.0 * 1024.0 * 1024.0),
+                        (double)full_host_budget / (1024.0 * 1024.0 * 1024.0));
+            std::fflush(stdout);
+
+            int cur_vsid = -1; VkDeviceSize cur_voff = 0, cur_vsz = 0;
+            int cur_hsid = -1; VkDeviceSize cur_hoff = 0, cur_hsz = 0;
+            bool vram_full = false;
+            bool preload_ok = true;
+
+            auto alloc_tight_slot = [&](size_t eb, bool& is_vram, Glm53Slot& out_sl) -> bool {
+                if (!vram_full) {
+                    if (cur_vsid < 0 || cur_voff + eb > cur_vsz) {
+                        VkDeviceSize want = std::min<VkDeviceSize>((VkDeviceSize)free_vram, (VkDeviceSize)2048ULL * 1024ULL * 1024ULL);
+                        want = (want / (64ULL * 1024ULL)) * (64ULL * 1024ULL);
+                        if (want >= eb) {
+                            int sid = vk.alloc_slab(want);
+                            if (sid >= 0) {
+                                cur_vsid = sid; cur_voff = 0; cur_vsz = want;
+                                free_vram = (free_vram > want) ? (free_vram - want) : 0ULL;
+                            } else {
+                                vram_full = true;
+                            }
+                        } else {
+                            vram_full = true;
+                        }
+                    }
+                    if (!vram_full && cur_vsid >= 0 && cur_voff + eb <= cur_vsz) {
+                        is_vram = true;
+                        out_sl.slab_id = cur_vsid;
+                        out_sl.off_bytes = cur_voff;
+                        out_sl.off_u32 = (uint32_t)(cur_voff >> 2);
+                        cur_voff += eb;
+                        return true;
+                    }
+                }
+                if (cur_hsid < 0 || cur_hoff + eb > cur_hsz) {
+                    VkDeviceSize rem = (full_host_budget > host_alloc) ? (VkDeviceSize)(full_host_budget - host_alloc) : 0ULL;
+                    VkDeviceSize want = std::min<VkDeviceSize>(rem, (VkDeviceSize)2048ULL * 1024ULL * 1024ULL);
+                    want = (want / (64ULL * 1024ULL)) * (64ULL * 1024ULL);
+                    int sid = (want >= eb) ? vk.alloc_host_slab(want) : -1;
+                    if (sid < 0) return false;
+                    cur_hsid = sid; cur_hoff = 0; cur_hsz = want;
+                    host_alloc += (size_t)want;
+                }
+                is_vram = false;
+                out_sl.slab_id = cur_hsid;
+                out_sl.off_bytes = cur_hoff;
+                out_sl.off_u32 = (uint32_t)(cur_hoff >> 2);
+                cur_hoff += eb;
+                return true;
+            };
+
+            std::vector<uint8_t> raw_g, raw_u, raw_d;
+            std::vector<uint8_t> packed_batch;
+            for (int il = 0; il < gcfg.n_layer && preload_ok; ++il) {
+                const auto& L = layers[il];
+                if (L.is_dense_ffn) continue;
+                const int NE = gcfg.n_expert;
+                raw_g.resize((size_t)NE * L.gate_raw_b);
+                raw_u.resize((size_t)NE * L.up_raw_b);
+                raw_d.resize((size_t)NE * L.down_raw_b);
+                if (!shards.read_tensor_slice(L.gate_exps, raw_g.data(), 0, raw_g.size()) ||
+                    !shards.read_tensor_slice(L.up_exps,   raw_u.data(), 0, raw_u.size()) ||
+                    !shards.read_tensor_slice(L.down_exps, raw_d.data(), 0, raw_d.size())) {
+                    preload_ok = false; break;
+                }
+                struct SlotAssign { bool is_vram; Glm53Slot sl; };
+                std::vector<SlotAssign> assigns(NE);
+                for (int e = 0; e < NE; ++e) {
+                    if (!alloc_tight_slot(L.gpu_b, assigns[e].is_vram, assigns[e].sl)) { preload_ok = false; break; }
+                    assigns[e].sl.owner_layer = il;
+                    assigns[e].sl.owner_eid   = e;
+                }
+                if (!preload_ok) break;
+
+                // Repack HostGPU experts directly into mapped HostGPU memory; VRAM experts into packed_batch then upload
+                size_t n_vram_l = 0;
+                std::vector<int> vram_e_idx(NE, -1);
+                for (int e = 0; e < NE; ++e) {
+                    if (assigns[e].is_vram) vram_e_idx[e] = (int)(n_vram_l++);
+                }
+                packed_batch.resize(n_vram_l * L.gpu_b);
+                pool.run([&](int tid, int nt) {
+                    for (int e = tid; e < NE; e += nt) {
+                        const uint8_t* gp = raw_g.data() + (size_t)e * L.gate_raw_b;
+                        const uint8_t* up = raw_u.data() + (size_t)e * L.up_raw_b;
+                        const uint8_t* dp = raw_d.data() + (size_t)e * L.down_raw_b;
+                        uint8_t* dst = assigns[e].is_vram
+                            ? (packed_batch.data() + (size_t)vram_e_idx[e] * L.gpu_b)
+                            : ((uint8_t*)vk.slabs[assigns[e].sl.slab_id].mapped + assigns[e].sl.off_bytes);
+                        repack_expert_to_gpu_buf(il, gp, up, dp, dst);
+                    }
+                });
+                // Coalesce contiguous VRAM runs per slab for 40+ GB/s PCIe upload
+                int e = 0;
+                while (e < NE) {
+                    if (!assigns[e].is_vram) { e++; continue; }
+                    int sid = assigns[e].sl.slab_id;
+                    VkDeviceSize dst_off = assigns[e].sl.off_bytes;
+                    int e_end = e + 1;
+                    while (e_end < NE && assigns[e_end].is_vram && assigns[e_end].sl.slab_id == sid &&
+                           assigns[e_end].sl.off_bytes == dst_off + (VkDeviceSize)(e_end - e) * L.gpu_b &&
+                           vram_e_idx[e_end] == vram_e_idx[e] + (e_end - e)) {
+                        e_end++;
+                    }
+                    vk.upload_bytes_to_buf(vk.slabs[sid], dst_off,
+                                           packed_batch.data() + (size_t)vram_e_idx[e] * L.gpu_b,
+                                           (size_t)(e_end - e) * L.gpu_b);
+                    e = e_end;
+                }
+                for (int ee = 0; ee < NE; ++ee) {
+                    if (assigns[ee].is_vram) {
+                        exp_vram_slot[il][ee] = (int)vram_slots.size();
+                        vram_slots.push_back(assigns[ee].sl);
+                    } else {
+                        exp_host_slot[il][ee] = (int)host_slots.size();
+                        host_slots.push_back(assigns[ee].sl);
+                    }
+                }
+                if ((il + 1) % 10 == 0 || il + 1 == gcfg.n_layer) {
+                    std::printf("[GLM53 PRELOAD] Layer %d/%d | Tier-0 VRAM=%zu exps (%.2f GiB) | Tier-1A HostGPU=%zu exps (%.2f GiB)\n",
+                                il + 1, gcfg.n_layer, vram_slots.size(), vram_gib(),
+                                host_slots.size(), (double)host_alloc / (1024.0 * 1024.0 * 1024.0));
+                    std::fflush(stdout);
+                }
+            }
+            if (preload_ok) {
+                all_exps_resident = true;
+                vram_protected_cnt = (int)vram_slots.size();
+                if (ram_cap_bytes > host_alloc) ram_cap_bytes -= host_alloc; else ram_cap_bytes = 0;
+            }
+        }
+
+        if (!all_exps_resident) {
+            // Tier-0 Hot Expert VRAM slabs (adaptive LRU fallback for <= 24 GB GPUs)
+            while (exp_gpu_bytes > 0 && free_vram >= (uint64_t)exp_gpu_bytes * 8ULL) {
+                VkDeviceSize ssz = std::min<VkDeviceSize>((VkDeviceSize)free_vram, (VkDeviceSize)2048ULL * 1024ULL * 1024ULL);
+                size_t cnt = (size_t)(ssz / exp_gpu_bytes);
+                if (cnt == 0) break;
+                VkDeviceSize alloc_sz = (VkDeviceSize)cnt * exp_gpu_bytes;
+                int sid = vk.alloc_slab(alloc_sz);
+                if (sid < 0) break;
+                for (size_t k = 0; k < cnt; ++k) {
+                    Glm53Slot sl;
+                    sl.slab_id = sid;
+                    sl.off_bytes = (uint64_t)k * exp_gpu_bytes;
+                    sl.off_u32 = (uint32_t)(sl.off_bytes >> 2);
+                    vram_slots.push_back(sl);
+                }
+                if (free_vram <= alloc_sz) break;
+                free_vram -= alloc_sz;
+            }
+            vram_protected_cnt = (int)((size_t)vram_slots.size() * 60 / 100);
+            vram_clock_hand = vram_protected_cnt;
+
+            size_t host_budget = std::min<size_t>((size_t)(80ULL << 30), (ram_cap_bytes * 55ULL) / 100ULL);
+            VkDeviceSize h_chunk = (VkDeviceSize)2048ULL * 1024ULL * 1024ULL;
+            while (exp_gpu_bytes > 0 && host_alloc + exp_gpu_bytes * 16ULL <= host_budget) {
+                VkDeviceSize rem = (VkDeviceSize)(host_budget - host_alloc);
+                VkDeviceSize ssz = std::min(rem, h_chunk);
+                size_t cnt = (size_t)(ssz / exp_gpu_bytes);
+                if (cnt == 0) break;
+                VkDeviceSize alloc_sz = (VkDeviceSize)cnt * exp_gpu_bytes;
+                int sid = vk.alloc_host_slab(alloc_sz);
+                if (sid < 0) {
+                    h_chunk /= 2;
+                    if (h_chunk < (VkDeviceSize)256ULL * 1024ULL * 1024ULL) break;
+                    continue;
+                }
+                for (size_t k = 0; k < cnt; ++k) {
+                    Glm53Slot sl;
+                    sl.slab_id = sid;
+                    sl.off_bytes = (uint64_t)k * exp_gpu_bytes;
+                    sl.off_u32 = (uint32_t)(sl.off_bytes >> 2);
+                    host_slots.push_back(sl);
+                }
+                host_alloc += (size_t)alloc_sz;
+            }
+            if (ram_cap_bytes > host_alloc) ram_cap_bytes -= host_alloc;
+        }
 
         double cold_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         std::printf("[GLM53 READY] Cold load=%.2fs | VRAM=%.2f/%.2f GiB | Tier-0 VRAM=%zu experts | Tier-1A HostGPU=%zu experts (%.2f GiB) | Tier-1B RAM cap=%.2f GiB (~%zu experts) | VmRSS=%.2f GiB\n",
@@ -1875,12 +2022,19 @@ public:
     }
 
     void refresh_adaptive_vram(int max_swaps = 256) {
-        if (vram_slots.empty() && host_slots.empty()) return;
+        if (all_exps_resident || (vram_slots.empty() && host_slots.empty())) return;
         struct Cand { uint32_t hits; int il; int eid; };
         std::vector<Cand> cands;
+        // Allow single-hit promotion while free Tier-0 VRAM or Tier-1A HostGPU slots remain unpopulated
+        bool has_free_gpu = false;
+        for (const auto& sl : vram_slots) if (sl.owner_layer < 0) { has_free_gpu = true; break; }
+        if (!has_free_gpu) {
+            for (const auto& hs : host_slots) if (hs.owner_layer < 0) { has_free_gpu = true; break; }
+        }
+        const uint32_t min_hits = has_free_gpu ? 1u : 2u;
         for (int il = gcfg.leading_dense; il < gcfg.n_layer; ++il) {
             for (int e = 0; e < gcfg.n_expert; ++e) {
-                if (exp_hits[il][e] >= 2 && exp_vram_slot[il][e] < 0) {
+                if (exp_hits[il][e] >= min_hits && exp_vram_slot[il][e] < 0) {
                     if (ram_cache.find(ExpertKey{il, e}) != ram_cache.end() || exp_host_slot[il][e] >= 0)
                         cands.push_back({exp_hits[il][e], il, e});
                 }
@@ -1892,25 +2046,36 @@ public:
                           [](const Cand& a, const Cand& b) { return a.hits > b.hits; });
 
         int ci = 0;
-        if ((int)vram_slots.size() > vram_protected_cnt) {
-            int adapt_n = (int)vram_slots.size() - vram_protected_cnt;
-            int n_take = std::min((int)cands.size(), std::min(max_swaps, adapt_n));
+        if (!vram_slots.empty()) {
+            // 1) First fill ANY completely empty VRAM slots (including the 60% protected zone 0..vram_protected_cnt-1!)
             std::vector<std::tuple<int, int, int>> vjobs;
             std::vector<uint8_t> claimed(vram_slots.size(), 0);
-            for (; ci < n_take; ++ci) {
-                int slot_i = -1;
-                for (int tries = 0; tries < adapt_n; ++tries) {
-                    int s = vram_protected_cnt + ((vram_clock_hand - vram_protected_cnt) % adapt_n);
-                    vram_clock_hand = vram_protected_cnt + ((s - vram_protected_cnt + 1) % adapt_n);
-                    if (claimed[s]) continue;
-                    const auto& sl = vram_slots[s];
-                    if (sl.owner_layer >= 0 && exp_hits[sl.owner_layer][sl.owner_eid] >= cands[ci].hits) continue;
-                    slot_i = s;
-                    break;
+            int n_max_v = std::min((int)cands.size(), std::max(max_swaps, 2048));
+            for (int s = 0; s < (int)vram_slots.size() && ci < n_max_v; ++s) {
+                if (vram_slots[s].owner_layer >= 0) continue;
+                claimed[s] = 1;
+                vjobs.emplace_back(cands[ci].il, cands[ci].eid, s);
+                ci++;
+            }
+            // 2) Then clock-evict colder experts in the adaptive zone [vram_protected_cnt .. size)
+            if ((int)vram_slots.size() > vram_protected_cnt && ci < (int)cands.size()) {
+                int adapt_n = (int)vram_slots.size() - vram_protected_cnt;
+                int n_take = std::min((int)cands.size(), ci + std::min(max_swaps, adapt_n));
+                for (; ci < n_take; ++ci) {
+                    int slot_i = -1;
+                    for (int tries = 0; tries < adapt_n; ++tries) {
+                        int s = vram_protected_cnt + ((vram_clock_hand - vram_protected_cnt) % adapt_n);
+                        vram_clock_hand = vram_protected_cnt + ((s - vram_protected_cnt + 1) % adapt_n);
+                        if (claimed[s]) continue;
+                        const auto& sl = vram_slots[s];
+                        if (sl.owner_layer >= 0 && exp_hits[sl.owner_layer][sl.owner_eid] >= cands[ci].hits) continue;
+                        slot_i = s;
+                        break;
+                    }
+                    if (slot_i < 0) continue;
+                    claimed[slot_i] = 1;
+                    vjobs.emplace_back(cands[ci].il, cands[ci].eid, slot_i);
                 }
-                if (slot_i < 0) continue;
-                claimed[slot_i] = 1;
-                vjobs.emplace_back(cands[ci].il, cands[ci].eid, slot_i);
             }
             batch_upload_to_vram(vjobs);
         }
@@ -1918,7 +2083,8 @@ public:
         if (!host_slots.empty()) {
             std::vector<std::tuple<int, int, int>> hjobs;
             int evicts = 0;
-            for (int i = ci; i < n_sort && evicts < 256; ++i) {
+            int max_h = std::max(256, max_swaps);
+            for (int i = ci; i < n_sort && evicts < max_h; ++i) {
                 int il = cands[i].il, e = cands[i].eid;
                 if (exp_vram_slot[il][e] >= 0 || exp_host_slot[il][e] >= 0) continue;
                 if (ram_cache.find(ExpertKey{il, e}) == ram_cache.end()) continue;
@@ -1962,7 +2128,7 @@ public:
         double pf_sec = std::max(1e-6, std::chrono::duration<double>(std::chrono::steady_clock::now() - t_pf0).count());
         pf_tps = (double)n_pf / pf_sec;
 
-        refresh_adaptive_vram(256);
+        refresh_adaptive_vram(1024);
 
         std::mt19937_64 rng(0x474C4D353346ULL ^ (uint64_t)n_pf);
         std::string full_out;
@@ -2000,7 +2166,7 @@ public:
                     tot_e ? 100.0 * (double)stat_ram_hits / tot_e : 0.0,
                     (unsigned long long)stat_nvme_reads, vram_gib(), orochi::tiered::current_rss_gib());
         std::fflush(stdout);
-        if (gen_tok >= 16) refresh_adaptive_vram(128);
+        if (gen_tok >= 16) refresh_adaptive_vram(512);
         return full_out;
     }
 

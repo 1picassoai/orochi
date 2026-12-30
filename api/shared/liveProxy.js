@@ -3,21 +3,21 @@ const https = require("https");
 
 const ALLOWED_ORIGIN = "https://orochi.juvina.ai";
 const MAX_BODY_BYTES = 32 * 1024;
-const MAX_TOKENS_CAP = 768;
-const DEFAULT_MAX_TOKENS = 512;
+const MAX_TOKENS_CAP = 1536;
+const DEFAULT_MAX_TOKENS = 1024;
 const MAX_MESSAGES = 12;
 const MAX_TOTAL_CHARS = 6000;
 const RATE_LIMIT_MAX = 12;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const CONNECT_TIMEOUT_MS = 15_000;
-const TOTAL_TIMEOUT_MS = 45_000;
+const TOTAL_TIMEOUT_MS = 110_000;
 
 // Live verified Vast.ai OROCHI GPU endpoint (env OROCHI_LIVE_UPSTREAM always wins)
 const DEFAULT_LIVE_CONFIG = {
-  upstream: "http://176.188.47.148:50031",
-  model: "Qwen2.5-Coder-7B-Instruct",
-  gpu: "RTX 4090 24GB",
-  slots: 32,
+  upstream: "http://162.157.4.169:40927",
+  model: "GLM-5.3-Flash (321B-A18B)",
+  gpu: "RTX PRO 6000 96GB",
+  slots: 1,
   engine: "Vulkan 1.2",
 };
 
