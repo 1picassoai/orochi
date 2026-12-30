@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Deploy | OROCHI</title>
-  <meta name="description" content="Deploy Kimi-K2 (1T), DeepSeek-V4.1 (763B), GLM-5 (744B), and DeepSeek-R1 (671B) privately inside your own Hugging Face account or from your local CLI." />
+  <meta name="description" content="Deploy Kimi-K2 (1T), DeepSeek-V4.1 (763B), GLM-5 (744B), and DeepSeek-R1 (671B) privately inside your own Hugging Face account with zero terminal setup." />
   <meta name="color-scheme" content="dark light" />
   <script>(function(){try{var t=localStorage.getItem("orochi_theme_v4");document.documentElement.setAttribute("data-theme",t==="light"?"light":"dark");}catch(_){document.documentElement.setAttribute("data-theme","dark");}})();</script>
   <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
@@ -38,135 +38,99 @@
   </header>
 
   <main>
-    <div class="wrap wrap-narrow">
-      <section class="page-head">
-        <div class="section-kicker">
-          <span class="crimson-dot" aria-hidden="true"></span>
-          <span>Zero Credentials Collected on This Site</span>
-        </div>
-        <h1 class="page-title">Deploy in Your Own Account.</h1>
-        <p class="page-sub">
-          We never ask for your Hugging Face credentials on this website. Launch directly inside Hugging Face's official dashboard or from your own machine in one command.
-        </p>
-      </section>
-
-      <section class="section section-tight">
-        <div class="stack-20">
-          <!-- Model Selector -->
-          <div class="glass-card">
-            <div class="card-head">
-              <div>
-                <h2 class="card-title">Select Frontier Architecture</h2>
-                <p class="card-desc">Choose your target model to generate ready-to-paste Hugging Face Endpoint parameters.</p>
-              </div>
-              <span class="tag tag-crimson" id="cfg-model-scale">1T (1,026B)</span>
-            </div>
-
-            <div class="preset-grid" role="group" aria-label="Frontier Model Presets">
-              <button type="button" class="preset-option is-selected" data-preset-id="kimi-k2" aria-pressed="true">
-                <span class="preset-option-name">Kimi-K2 / K2.5</span>
-                <span class="preset-option-meta">1T (1,026B)</span>
-              </button>
-              <button type="button" class="preset-option" data-preset-id="deepseek-v41" aria-pressed="false">
-                <span class="preset-option-name">DeepSeek-V4.1</span>
-                <span class="preset-option-meta">763B</span>
-              </button>
-              <button type="button" class="preset-option" data-preset-id="glm-5" aria-pressed="false">
-                <span class="preset-option-name">GLM-5</span>
-                <span class="preset-option-meta">744B</span>
-              </button>
-              <button type="button" class="preset-option" data-preset-id="deepseek-r1" aria-pressed="false">
-                <span class="preset-option-name">DeepSeek-R1 / V3</span>
-                <span class="preset-option-meta">671B</span>
-              </button>
-            </div>
+    <div class="wrap">
+      <div class="launch-shell">
+        <section class="page-head">
+          <div class="section-kicker">
+            <span class="crimson-dot" aria-hidden="true"></span>
+            <span>Private Hugging Face Deployment</span>
           </div>
+          <h1 class="page-title">Launch in Your Account.</h1>
+          <p class="page-sub">
+            Pick a frontier model, copy the container settings below, and deploy directly inside Hugging Face. Zero credentials shared with this website.
+          </p>
+        </section>
 
-          <!-- Two Clean Launch Paths -->
-          <div class="grid-2">
-            <!-- Path 1: Official Hugging Face Dashboard -->
-            <div class="glass-card stack-20" style="gap: 16px;">
-              <div class="card-head" style="margin-bottom: 0;">
+        <section class="section section-tight" style="padding-top: 0;">
+          <div class="glass-card launch-card">
+            <!-- Step 1: Pick Frontier Model -->
+            <div>
+              <div class="card-head" style="margin-bottom: 14px;">
                 <div>
-                  <h2 class="card-title">Option 1: Hugging Face Dashboard</h2>
-                  <p class="card-desc">Open Hugging Face directly, select Custom Container Image, and paste the values below.</p>
+                  <h2 class="card-title">1. Pick Your Frontier Model</h2>
+                  <p class="card-desc" id="cfg-model-summary">Kimi-K2 / K2.5 · 1T (1,026B) · Recommended: 1x NVIDIA H100 (80 GB)</p>
                 </div>
-                <span class="tag">Official HF UI</span>
+                <a class="text-link" id="cfg-model-card" href="https://huggingface.co/moonshotai/Kimi-K2-Instruct" target="_blank" rel="noopener noreferrer">Model Card &rarr;</a>
               </div>
 
-              <div class="cli-bar">
-                <code id="cfg-container-image">ghcr.io/1picassoai/orochi-serve-public:latest</code>
-                <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
-              </div>
-
-              <div class="spec-rows">
-                <div class="spec-row">
-                  <span class="spec-key">Model Repository</span>
-                  <span class="spec-val mono" id="cfg-model-repo">moonshotai/Kimi-K2-Instruct</span>
-                </div>
-                <div class="spec-row">
-                  <span class="spec-key">Recommended GPU</span>
-                  <span class="spec-val mono" id="cfg-model-gpu">1x NVIDIA H100 (80 GB)</span>
-                </div>
-                <div class="spec-row">
-                  <span class="spec-key">Container Port</span>
-                  <span class="spec-val mono">8000</span>
-                </div>
-              </div>
-
-              <div class="code-block">
-                <div class="code-block-head">
-                  <span>Environment Variables</span>
-                  <button type="button" class="copy-btn" id="cfg-env-copy" data-copy="OROCHI_MODEL=moonshotai/Kimi-K2-Instruct&#10;OROCHI_LICENSE_KEY=trial&#10;PORT=8000">Copy</button>
-                </div>
-<pre id="cfg-env-pre">OROCHI_MODEL=moonshotai/Kimi-K2-Instruct
-OROCHI_LICENSE_KEY=trial
-PORT=8000</pre>
-              </div>
-
-              <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: auto;">
-                <a class="btn btn-primary btn-sm" style="flex: 1 1 200px;" href="https://ui.endpoints.huggingface.co/new" target="_blank" rel="noopener noreferrer">Open Hugging Face Dashboard</a>
-                <a class="btn btn-secondary btn-sm" id="cfg-model-card" href="https://huggingface.co/moonshotai/Kimi-K2-Instruct" target="_blank" rel="noopener noreferrer">Model Card</a>
+              <div class="preset-grid" role="group" aria-label="Frontier Model Presets">
+                <button type="button" class="preset-option is-selected" data-preset-id="kimi-k2" aria-pressed="true">
+                  <span class="preset-option-name">Kimi-K2</span>
+                  <span class="preset-option-meta">1T</span>
+                </button>
+                <button type="button" class="preset-option" data-preset-id="deepseek-v41" aria-pressed="false">
+                  <span class="preset-option-name">DeepSeek-V4.1</span>
+                  <span class="preset-option-meta">763B</span>
+                </button>
+                <button type="button" class="preset-option" data-preset-id="glm-5" aria-pressed="false">
+                  <span class="preset-option-name">GLM-5</span>
+                  <span class="preset-option-meta">744B</span>
+                </button>
+                <button type="button" class="preset-option" data-preset-id="deepseek-r1" aria-pressed="false">
+                  <span class="preset-option-name">DeepSeek-R1</span>
+                  <span class="preset-option-meta">671B</span>
+                </button>
               </div>
             </div>
 
-            <!-- Path 2: Local Machine CLI -->
-            <div class="glass-card stack-20" style="gap: 16px;">
-              <div class="card-head" style="margin-bottom: 0;">
-                <div>
-                  <h2 class="card-title">Option 2: 1-Line Local CLI</h2>
-                  <p class="card-desc">Runs strictly on your own machine. Prompts locally and prints your private OpenAI-compatible URL.</p>
+            <!-- Step 2: 3 Clean Copy Rows -->
+            <div>
+              <h2 class="card-title" style="margin-bottom: 12px;">2. Paste Into Hugging Face Endpoints</h2>
+              <div class="copy-rows">
+                <div class="copy-row">
+                  <div class="copy-row-main">
+                    <span class="copy-row-label">Container Image</span>
+                    <span class="copy-row-value mono" id="cfg-container-image">ghcr.io/1picassoai/orochi-serve-public:latest</span>
+                  </div>
+                  <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
                 </div>
-                <span class="tag">macOS · Linux</span>
-              </div>
 
-              <div class="cli-bar">
-                <code>curl -fsSL https://orochi.juvina.ai/install.sh | sh</code>
-                <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy</button>
-              </div>
-
-              <div class="code-block">
-                <div class="code-block-head">
-                  <span>Call your private endpoint</span>
-                  <button
-                    type="button"
-                    class="copy-btn"
-                    data-copy="curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions -H &quot;Authorization: Bearer $HF_TOKEN&quot; -H &quot;Content-Type: application/json&quot; -d '{&quot;model&quot;:&quot;default&quot;,&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello from OROCHI.&quot;}]}'"
-                  >Copy</button>
+                <div class="copy-row">
+                  <div class="copy-row-main">
+                    <span class="copy-row-label">Container Port &amp; Health</span>
+                    <span class="copy-row-value mono">8000 · /health</span>
+                  </div>
                 </div>
-<pre>curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions \
-  -H "Authorization: Bearer $HF_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"default","messages":[{"role":"user","content":"Hello from OROCHI."}]}'</pre>
-              </div>
 
-              <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: auto;">
-                <a class="btn btn-secondary btn-sm" style="flex: 1 1 200px;" href="/console#billing">Manage License &amp; UK VAT Invoice</a>
+                <div class="copy-row">
+                  <div class="copy-row-main">
+                    <span class="copy-row-label">License Key</span>
+                    <span class="copy-row-value mono">trial<span class="copy-row-hint">(or your Starter/Team key)</span></span>
+                  </div>
+                  <button type="button" class="copy-btn" data-copy="trial">Copy</button>
+                </div>
               </div>
             </div>
+
+            <!-- Step 3: Primary CTA -->
+            <div class="launch-cta-row">
+              <a class="btn btn-primary" href="https://ui.endpoints.huggingface.co/new" target="_blank" rel="noopener noreferrer">Open Hugging Face Endpoints &rarr;</a>
+              <a class="btn btn-secondary" href="/console#billing">Billing &amp; UK VAT Invoice</a>
+            </div>
+
+            <!-- Collapsed CLI Disclosure (Hidden by default) -->
+            <details class="cli-disclosure">
+              <summary>For terminal users: view CLI command</summary>
+              <div class="cli-disclosure-body">
+                <div class="cli-bar">
+                  <code>curl -fsSL https://orochi.juvina.ai/install.sh | sh</code>
+                  <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy</button>
+                </div>
+              </div>
+            </details>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   </main>
 

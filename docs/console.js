@@ -141,26 +141,13 @@
       opts[i].setAttribute("aria-pressed", active ? "true" : "false");
     }
 
-    var elRepo = byId("cfg-model-repo");
-    var elScale = byId("cfg-model-scale");
-    var elGpu = byId("cfg-model-gpu");
+    var elSummary = byId("cfg-model-summary");
     var elCardLink = byId("cfg-model-card");
-    var elEnvPre = byId("cfg-env-pre");
-    var elEnvCopy = byId("cfg-env-copy");
-    var elRepoCopy = byId("cfg-repo-copy");
 
-    var envText =
-      "OROCHI_MODEL=" + meta.repo + "\n" +
-      "OROCHI_LICENSE_KEY=trial\n" +
-      "PORT=8000";
-
-    if (elRepo) elRepo.textContent = meta.repo;
-    if (elScale) elScale.textContent = meta.scale;
-    if (elGpu) elGpu.textContent = meta.gpu;
+    if (elSummary) {
+      elSummary.textContent = meta.name + " · " + meta.scale + " · Recommended: " + meta.gpu;
+    }
     if (elCardLink) elCardLink.href = meta.cardUrl;
-    if (elEnvPre) elEnvPre.textContent = envText;
-    if (elEnvCopy) elEnvCopy.setAttribute("data-copy", envText);
-    if (elRepoCopy) elRepoCopy.setAttribute("data-copy", meta.repo);
   }
 
   // --------------------------------------------------------------------------
