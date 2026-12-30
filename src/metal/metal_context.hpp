@@ -188,6 +188,13 @@ struct KvCompactTreePC {
     uint32_t kept_nodes[16];
 };
 
+struct MultiSlotPC {
+    uint64_t slot_stride_i8;
+    uint64_t slot_stride_sc;
+    uint32_t slot_ids[16];
+    uint32_t slot_pos[16];
+};
+
 struct MetalContext {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
@@ -228,6 +235,9 @@ struct MetalContext {
     id<MTLComputePipelineState> pso_attn_gqa_shared_kv_b16 = nil;
     id<MTLComputePipelineState> pso_attn_gqa_shared_kv_red = nil;
     id<MTLComputePipelineState> pso_kv_compact_tree  = nil;
+    id<MTLComputePipelineState> pso_kv_write_slots   = nil;
+    id<MTLComputePipelineState> pso_attn_gqa_slots_4q = nil;
+    id<MTLComputePipelineState> pso_attn_gqa_slots_1q = nil;
     id<MTLComputePipelineState> pso_gemm_s3_pf64     = nil;
     id<MTLComputePipelineState> pso_gemm_q4_pf64     = nil;
     id<MTLComputePipelineState> pso_gemm_s3_down_t_pf64 = nil;
@@ -419,6 +429,9 @@ struct MetalContext {
         pso_attn_gqa_shared_kv_b16 = mk("attn_gqa_shared_kv_b16");
         pso_attn_gqa_shared_kv_red = mk("attn_gqa_shared_kv_red");
         pso_kv_compact_tree      = mk("kv_compact_tree");
+        pso_kv_write_slots       = mk("kv_write_norm_rope_slots");
+        pso_attn_gqa_slots_4q    = mk("attn_gqa_slots_4q");
+        pso_attn_gqa_slots_1q    = mk("attn_gqa_slots_1q");
         pso_gemm_s3_pf64         = mk("gemm_s3_g128_pf64");
         pso_gemm_q4_pf64         = mk("gemm_q4_g64_pf64");
         pso_gemm_s3_down_t_pf64  = mk("gemm_s3_down_T_pf64");
@@ -433,7 +446,7 @@ struct MetalContext {
             !pso_ema_dense_1tg || !pso_reduce_fwht128_batch || !pso_topk_union_u_1tg ||
             !pso_topk_union_h_1tg || !pso_kv_write_tree || !pso_attn_gqa_tree ||
             !pso_attn_gqa_batch_4q || !pso_attn_gqa_shared_kv_b16 || !pso_attn_gqa_shared_kv_red ||
-            !pso_kv_compact_tree ||
+            !pso_kv_compact_tree || !pso_kv_write_slots || !pso_attn_gqa_slots_4q || !pso_attn_gqa_slots_1q ||
             !pso_gemm_s3_pf64 || !pso_gemm_q4_pf64 || !pso_gemm_s3_down_t_pf64) {
             return false;
         }

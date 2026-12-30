@@ -11,6 +11,7 @@
 //   POST /v1/chat/completions  — OpenAI-compatible Chat Completions (SSE streaming & non-streaming!)
 //   POST /v1/messages          — Anthropic-compatible Messages API (Claude Code / OpenCode / SSE & JSON!)
 #include "metal_engine.hpp"
+#include "../engine/batch_scheduler.hpp"
 #include "../server/orochi_studio_ui.hpp"
 #include "../server/patch_loop.hpp"
 #include "../server/prompt_chunker.hpp"
@@ -23,11 +24,15 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -485,6 +490,152 @@ public:
     // Exact string-to-token prefix cache (eliminates BPE re-encode drift across multi-turn Think:ON/OFF!)
     std::string cached_text_prefix;
 
+    // Continuous-batching multi-slot scheduler (active whenever eng.num_slots() > 1)
+    orochi::BatchScheduler    batch_sched;
+    std::vector<TokenSampler> slot_samplers;
+    std::vector<LoopGuard>    slot_guards;
+
+    struct StreamChannel {
+        std::mutex                         mu;
+        std::condition_variable            cv;
+        std::deque<std::string>            pieces;
+        bool                               heartbeat_pending = false;
+        bool                               done              = false;
+        orochi::SlotMetrics                metrics{};
+        std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
+    };
+
+    bool use_batch_scheduler() const {
+        return eng.num_slots() > 1 && batch_sched.is_running();
+    }
+
+    static bool socket_is_closed(int fd) {
+        char peek_byte = 0;
+        ssize_t r = ::recv(fd, &peek_byte, 1, MSG_PEEK | MSG_DONTWAIT);
+        if (r == 0) return true; // peer closed write side / disconnected
+        if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return true;
+        return false;
+    }
+
+    void start_batch_scheduler_if_needed() {
+        if (eng.num_slots() <= 1) return;
+        const int n_slots = eng.num_slots();
+        slot_samplers.assign((size_t)n_slots, TokenSampler{});
+        slot_guards.assign((size_t)n_slots, LoopGuard{});
+        const int eot_id = tok.token_to_id("<|eot|>");
+        const int eom_id = tok.token_to_id("<|eom|>");
+
+        orochi::BatchBackend backend;
+        backend.max_decode_batch   = METAL_MAX_B;
+        backend.prefill_chunk_size = (eng.model.down_is_transposed && eng.model.warm_mode_used == 3)
+                                   ? METAL_MAX_PF_B
+                                   : METAL_MAX_B;
+
+        backend.prefill_chunk = [this](int slot_id, const int* tok_ids, int n_toks, int pos0) {
+            eng.forward_slot_prefill_chunk(slot_id, tok_ids, n_toks, pos0);
+        };
+
+        backend.prefill_last_and_sample = [this](orochi::KvSlot& sl, int last_tok, int pos) -> int {
+            auto& smp = slot_samplers[(size_t)sl.slot_id];
+            auto& lg  = slot_guards[(size_t)sl.slot_id];
+            GenOptions gopt{};
+            gopt.temp           = sl.sampling.temp;
+            gopt.top_p          = sl.sampling.top_p;
+            gopt.top_k          = sl.sampling.top_k;
+            gopt.repeat_penalty = sl.sampling.repeat_penalty;
+            smp.configure(gopt, false);
+            smp.rng_state = sl.sampling.seed ^ (uint64_t)(sl.request_id * 0x9E3779B97F4A7C15ULL + (uint64_t)sl.slot_id + 1ULL);
+            lg.reset(sl.sampling.repeat_penalty);
+            TargetDist d = eng.forward_slot_prefill_last(sl.slot_id, last_tok, pos, smp, smp.is_greedy());
+            return smp.pick_token(d, smp.is_greedy());
+        };
+
+        backend.decode_batch_and_sample = [this](orochi::KvSlot* const*,
+                                                 const int* tok_ids,
+                                                 const int* slot_ids,
+                                                 const int* slot_pos,
+                                                 int B,
+                                                 int* out_next_toks) {
+            const TokenSampler* smps[METAL_MAX_B];
+            TargetDist dists[METAL_MAX_B];
+            for (int b = 0; b < B; ++b) {
+                smps[b] = &slot_samplers[(size_t)slot_ids[b]];
+            }
+            eng.forward_decode_batch(tok_ids, slot_ids, slot_pos, B, smps, dists, false);
+            for (int b = 0; b < B; ++b) {
+                auto& smp = slot_samplers[(size_t)slot_ids[b]];
+                out_next_toks[b] = smp.pick_token(dists[b], smp.is_greedy());
+            }
+        };
+
+        backend.decode_token = [this](int tok_id) -> std::string {
+            return tok.decode_token(tok_id);
+        };
+
+        backend.is_stop_token = [this, eot_id, eom_id](int tok_id, const orochi::KvSlot& sl) -> bool {
+            if (!orochi::is_eos(eng.model.cfg, tok_id)) return false;
+            if (sl.sampling.enable_thinking && (tok_id == eot_id || (eom_id >= 0 && tok_id == eom_id)) &&
+                sl.full_text.find("<|start|>assistant to=user<|message|>") == std::string::npos) {
+                return false;
+            }
+            return true;
+        };
+
+        backend.on_slot_emit = [this](orochi::KvSlot& sl, int emitted_tok) {
+            auto& smp = slot_samplers[(size_t)sl.slot_id];
+            auto& lg  = slot_guards[(size_t)sl.slot_id];
+            smp.push_token(emitted_tok);
+            lg.step(smp.recent_toks, sl.sampling.repeat_penalty);
+            smp.sync_loop_guard(lg);
+        };
+
+        batch_sched.start(n_slots, eng.max_ctx_per_slot(), std::move(backend));
+    }
+
+    std::shared_ptr<StreamChannel> submit_to_batch_scheduler(std::vector<int> ids, const GenOptions& gopt) {
+        auto chan = std::make_shared<StreamChannel>();
+        orochi::BatchRequest req;
+        req.prompt_tokens            = std::move(ids);
+        req.max_tokens               = gopt.max_tokens;
+        req.sampling.temp            = gopt.temp;
+        req.sampling.top_p           = gopt.top_p;
+        req.sampling.top_k           = gopt.top_k;
+        req.sampling.repeat_penalty  = gopt.repeat_penalty;
+        req.sampling.enable_thinking = gopt.enable_thinking;
+        req.sampling.think_budget    = gopt.think_budget;
+        req.sampling.cascade_pct     = gopt.cascade_pct;
+        req.sampling.enable_spec     = false;
+        req.cancel_flag              = chan->cancel;
+
+        req.on_token = [chan](const std::string& piece, int, int, double) -> bool {
+            if (chan->cancel->load(std::memory_order_acquire)) return false;
+            {
+                std::lock_guard<std::mutex> lk(chan->mu);
+                chan->pieces.push_back(piece);
+            }
+            chan->cv.notify_one();
+            return true;
+        };
+        req.on_heartbeat = [chan]() {
+            {
+                std::lock_guard<std::mutex> lk(chan->mu);
+                chan->heartbeat_pending = true;
+            }
+            chan->cv.notify_one();
+        };
+        req.on_done = [chan](const orochi::SlotMetrics& m) {
+            {
+                std::lock_guard<std::mutex> lk(chan->mu);
+                chan->metrics = m;
+                chan->done    = true;
+            }
+            chan->cv.notify_one();
+        };
+
+        batch_sched.submit(std::move(req));
+        return chan;
+    }
+
     std::vector<std::pair<std::string, std::string>> apply_prompt_chunking(
         std::vector<std::pair<std::string, std::string>> msgs,
         const orochi::ChunkConfig& ccfg,
@@ -609,7 +760,10 @@ public:
     MetalHttpServer(MetalEngine& e, const orochi::BpeTokenizer& t, std::string mname)
         : eng(e), tok(t), model_name(std::move(mname)) {}
 
-    ~MetalHttpServer() { stop_and_join_job(); }
+    ~MetalHttpServer() {
+        stop_and_join_job();
+        batch_sched.stop();
+    }
 
     void stop_and_join_job() {
         job_cancel.store(true, std::memory_order_release);
@@ -734,6 +888,60 @@ public:
         job_cancel.store(false, std::memory_order_release);
 
         job_thread = std::thread([this, msgs, gopt, enable_verify, ccfg]() mutable {
+            if (use_batch_scheduler()) {
+                auto t_req = std::chrono::steady_clock::now();
+                {
+                    std::lock_guard<std::mutex> lk(job_mu);
+                    job_t0 = t_req;
+                }
+                std::string formatted = orochi::format_chat_msgs(tok, eng.model.cfg, msgs, gopt.enable_thinking);
+                std::vector<int> ids = tok.encode(formatted);
+                auto chan = submit_to_batch_scheduler(std::move(ids), gopt);
+                while (true) {
+                    if (job_cancel.load(std::memory_order_acquire)) {
+                        chan->cancel->store(true, std::memory_order_release);
+                    }
+                    std::deque<std::string> local_pieces;
+                    bool is_done = false;
+                    {
+                        std::unique_lock<std::mutex> lk(chan->mu);
+                        chan->cv.wait_for(lk, std::chrono::milliseconds(50), [&]() {
+                            return !chan->pieces.empty() || chan->done || job_cancel.load(std::memory_order_acquire);
+                        });
+                        local_pieces.swap(chan->pieces);
+                        is_done = chan->done;
+                    }
+                    if (!local_pieces.empty()) {
+                        std::lock_guard<std::mutex> lk(job_mu);
+                        if (job_ttft_ms <= 0.0) {
+                            job_ttft_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_req).count();
+                        }
+                        for (const auto& p : local_pieces) {
+                            job_out += p;
+                            job_tokens++;
+                        }
+                        double dt = std::max(1e-6, std::chrono::duration<double>(std::chrono::steady_clock::now() - t_req).count());
+                        job_tps = (double)job_tokens / dt;
+                    }
+                    if (is_done) {
+                        orochi::SlotMetrics m{};
+                        {
+                            std::lock_guard<std::mutex> lk(chan->mu);
+                            m = chan->metrics;
+                        }
+                        std::lock_guard<std::mutex> lk(job_mu);
+                        job_tokens = m.gen_toks;
+                        job_tps = m.dec_tps;
+                        job_pf_tps = m.pf_tps;
+                        job_ctx_used = m.ctx_used;
+                        job_ttft_ms = m.ttft_ms;
+                        job_done = true;
+                        break;
+                    }
+                }
+                return;
+            }
+
             std::lock_guard<std::mutex> glk(gpu_mu);
             auto t_req = std::chrono::steady_clock::now();
             {
@@ -947,6 +1155,177 @@ public:
         ccfg.peel_pct = std::clamp(parse_int_field(body, "chunk_pct", 20), 10, 50);
 
         std::thread([this, cfd, msgs = std::move(msgs), tools = std::move(tools), gopt, stream, do_verify, vcfg, ccfg]() mutable {
+            if (use_batch_scheduler()) {
+                long long ts = (long long)std::time(nullptr);
+                std::string cid = "chatcmpl-orochi-" + std::to_string(ts);
+                std::string m_esc = orochi::json_escape(model_name);
+
+                orochi::ChunkResult cres;
+                if (ccfg.enabled) {
+                    msgs = apply_prompt_chunking(std::move(msgs), ccfg, gopt.cascade_pct, false, cres, nullptr, nullptr);
+                }
+
+                std::string formatted = orochi::format_chat_msgs(tok, eng.model.cfg, msgs, gopt.enable_thinking, tools);
+                const bool is_harmony = orochi::is_harmony_tokenizer(tok);
+                const bool start_in_reasoning = orochi::prompt_starts_in_reasoning(formatted);
+                std::vector<int> ids = tok.encode(formatted);
+                auto chan = submit_to_batch_scheduler(std::move(ids), gopt);
+
+                if (stream) {
+                    const char* sse_hdr =
+                        "HTTP/1.1 200 OK\r\n"
+                        "Content-Type: text/event-stream\r\n"
+                        "Cache-Control: no-cache\r\n"
+                        "Access-Control-Allow-Origin: *\r\n"
+                        "Connection: close\r\n\r\n";
+                    if (!send_str(cfd, sse_hdr)) {
+                        chan->cancel->store(true, std::memory_order_release);
+                        ::close(cfd);
+                        return;
+                    }
+                    std::string role_chunk = "data: {\"id\":\"" + cid + "\",\"object\":\"chat.completion.chunk\",\"created\":"
+                                           + std::to_string(ts) + ",\"model\":\"" + m_esc
+                                           + "\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n";
+                    if (!send_str(cfd, role_chunk)) {
+                        chan->cancel->store(true, std::memory_order_release);
+                        ::close(cfd);
+                        return;
+                    }
+
+                    orochi::StreamChannelSplitter splitter(start_in_reasoning, is_harmony);
+                    bool conn_broken = false;
+                    auto emit_delta = [&](const char* field_name, const std::string& chunk_txt) {
+                        if (chunk_txt.empty() || conn_broken) return;
+                        std::string chunk = "data: {\"id\":\"" + cid + "\",\"object\":\"chat.completion.chunk\",\"created\":"
+                                          + std::to_string(ts) + ",\"model\":\"" + m_esc
+                                          + "\",\"choices\":[{\"index\":0,\"delta\":{\"" + std::string(field_name) + "\":\""
+                                          + orochi::json_escape(chunk_txt) + "\"},\"finish_reason\":null}]}\n\n";
+                        if (!send_str(cfd, chunk)) {
+                            conn_broken = true;
+                            chan->cancel->store(true, std::memory_order_release);
+                        }
+                    };
+
+                    auto last_io = std::chrono::steady_clock::now();
+                    while (!conn_broken) {
+                        std::deque<std::string> local_pieces;
+                        bool send_hb = false;
+                        bool is_done = false;
+                        {
+                            std::unique_lock<std::mutex> lk(chan->mu);
+                            chan->cv.wait_for(lk, std::chrono::milliseconds(100), [&]() {
+                                return !chan->pieces.empty() || chan->heartbeat_pending || chan->done;
+                            });
+                            local_pieces.swap(chan->pieces);
+                            send_hb = chan->heartbeat_pending;
+                            chan->heartbeat_pending = false;
+                            is_done = chan->done;
+                        }
+
+                        if (socket_is_closed(cfd)) {
+                            conn_broken = true;
+                            chan->cancel->store(true, std::memory_order_release);
+                            break;
+                        }
+
+                        for (const auto& piece : local_pieces) {
+                            std::string out_r, out_c;
+                            splitter.push(piece, out_r, out_c);
+                            if (!out_r.empty()) emit_delta("reasoning_content", out_r);
+                            if (!out_c.empty()) emit_delta("content", out_c);
+                            if (conn_broken) break;
+                            last_io = std::chrono::steady_clock::now();
+                        }
+                        if (conn_broken) break;
+
+                        if (is_done) break;
+
+                        auto now = std::chrono::steady_clock::now();
+                        if (send_hb || std::chrono::duration<double, std::milli>(now - last_io).count() >= 1500.0) {
+                            if (!send_str(cfd, ": keep-alive\n\n")) {
+                                conn_broken = true;
+                                chan->cancel->store(true, std::memory_order_release);
+                                break;
+                            }
+                            last_io = now;
+                        }
+                    }
+
+                    orochi::SlotMetrics m{};
+                    {
+                        std::lock_guard<std::mutex> lk(chan->mu);
+                        m = chan->metrics;
+                    }
+                    if (!conn_broken) {
+                        std::string out_r, out_c;
+                        splitter.flush(out_r, out_c);
+                        if (!out_r.empty()) emit_delta("reasoning_content", out_r);
+                        if (!out_c.empty()) emit_delta("content", out_c);
+                    }
+                    if (!conn_broken) {
+                        const char* fr = m.hit_eos ? "stop" : "length";
+                        std::string fin = "data: {\"id\":\"" + cid + "\",\"object\":\"chat.completion.chunk\",\"created\":"
+                                        + std::to_string(ts) + ",\"model\":\"" + m_esc
+                                        + "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"" + fr
+                                        + "\"}],\"usage\":{\"prompt_tokens\":" + std::to_string(m.prompt_toks)
+                                        + ",\"completion_tokens\":" + std::to_string(m.gen_toks)
+                                        + ",\"total_tokens\":" + std::to_string(m.prompt_toks + m.gen_toks)
+                                        + "}}\n\ndata: [DONE]\n\n";
+                        send_str(cfd, fin);
+                    }
+                    printf("[OROCHI METAL /v1 slot=%d] stream=true pf=%d (%.1f t/s) ttft=%.0fms | gen=%d tok @ %.2f tok/s%s\n",
+                           m.slot_id, m.prompt_toks, m.pf_tps, m.ttft_ms, m.gen_toks, m.dec_tps,
+                           conn_broken ? " [CANCELLED]" : "");
+                    fflush(stdout);
+                } else {
+                    while (true) {
+                        bool is_done = false;
+                        {
+                            std::unique_lock<std::mutex> lk(chan->mu);
+                            chan->cv.wait_for(lk, std::chrono::milliseconds(150), [&]() { return chan->done; });
+                            is_done = chan->done;
+                        }
+                        if (is_done) break;
+                        if (socket_is_closed(cfd)) {
+                            chan->cancel->store(true, std::memory_order_release);
+                            ::close(cfd);
+                            return;
+                        }
+                    }
+                    orochi::SlotMetrics m{};
+                    {
+                        std::lock_guard<std::mutex> lk(chan->mu);
+                        m = chan->metrics;
+                    }
+                    std::string reasoning_out, content_out;
+                    orochi::split_reasoning_and_content(m.full_text, start_in_reasoning, is_harmony, reasoning_out, content_out);
+                    std::string msg_json = "{\"role\":\"assistant\",\"content\":\"" + orochi::json_escape(content_out) + "\"";
+                    if (!reasoning_out.empty()) {
+                        msg_json += ",\"reasoning_content\":\"" + orochi::json_escape(reasoning_out) + "\"";
+                    }
+                    msg_json += "}";
+                    const char* fr = m.hit_eos ? "stop" : "length";
+                    char stats_buf[256];
+                    std::snprintf(stats_buf, sizeof(stats_buf),
+                        ",\"timings\":{\"prompt_per_second\":%.2f,\"predicted_per_second\":%.2f,\"ttft_ms\":%.1f,\"slot_id\":%d}",
+                        m.pf_tps, m.dec_tps, m.ttft_ms, m.slot_id);
+                    std::string js = "{\"id\":\"" + cid + "\",\"object\":\"chat.completion\",\"created\":"
+                                   + std::to_string(ts) + ",\"model\":\"" + m_esc
+                                   + "\",\"choices\":[{\"index\":0,\"message\":" + msg_json
+                                   + ",\"finish_reason\":\"" + fr
+                                   + "\"}],\"usage\":{\"prompt_tokens\":" + std::to_string(m.prompt_toks)
+                                   + ",\"completion_tokens\":" + std::to_string(m.gen_toks)
+                                   + ",\"total_tokens\":" + std::to_string(m.prompt_toks + m.gen_toks)
+                                   + "}" + stats_buf + "}";
+                    send_json(cfd, js);
+                    printf("[OROCHI METAL /v1 slot=%d] stream=false pf=%d (%.1f t/s) ttft=%.0fms | gen=%d tok @ %.2f tok/s\n",
+                           m.slot_id, m.prompt_toks, m.pf_tps, m.ttft_ms, m.gen_toks, m.dec_tps);
+                    fflush(stdout);
+                }
+                ::close(cfd);
+                return;
+            }
+
             stop_and_join_job();
             std::lock_guard<std::mutex> glk(gpu_mu);
 
@@ -1156,6 +1535,146 @@ public:
         bool stream = parse_bool_field(body, "stream", false);
 
         std::thread([this, cfd, msgs = std::move(msgs), tools = std::move(tools), gopt, stream]() {
+            if (use_batch_scheduler()) {
+                long long ts = (long long)std::time(nullptr);
+                std::string mid = "msg_orochi_" + std::to_string(ts);
+                std::string m_esc = orochi::json_escape(model_name);
+
+                std::string formatted = orochi::format_chat_msgs(tok, eng.model.cfg, msgs, gopt.enable_thinking, tools);
+                const bool is_harmony = orochi::is_harmony_tokenizer(tok);
+                const bool start_in_reasoning = orochi::prompt_starts_in_reasoning(formatted);
+                std::vector<int> ids = tok.encode(formatted);
+                int prompt_toks = (int)ids.size();
+                auto chan = submit_to_batch_scheduler(std::move(ids), gopt);
+
+                if (stream) {
+                    const char* sse_hdr =
+                        "HTTP/1.1 200 OK\r\n"
+                        "Content-Type: text/event-stream\r\n"
+                        "Cache-Control: no-cache\r\n"
+                        "Access-Control-Allow-Origin: *\r\n"
+                        "Connection: close\r\n\r\n";
+                    if (!send_str(cfd, sse_hdr)) {
+                        chan->cancel->store(true, std::memory_order_release);
+                        ::close(cfd);
+                        return;
+                    }
+                    std::string ev0 =
+                        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"" + mid
+                        + "\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"" + m_esc
+                        + "\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":"
+                        + std::to_string(prompt_toks) + ",\"output_tokens\":0}}}\n\n"
+                        + "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n";
+                    if (!send_str(cfd, ev0)) {
+                        chan->cancel->store(true, std::memory_order_release);
+                        ::close(cfd);
+                        return;
+                    }
+
+                    orochi::StreamChannelSplitter splitter(start_in_reasoning, is_harmony);
+                    bool conn_broken = false;
+                    auto emit_text = [&](const std::string& txt) {
+                        if (txt.empty() || conn_broken) return;
+                        std::string ev =
+                            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\""
+                            + orochi::json_escape(txt) + "\"}}\n\n";
+                        if (!send_str(cfd, ev)) {
+                            conn_broken = true;
+                            chan->cancel->store(true, std::memory_order_release);
+                        }
+                    };
+
+                    auto last_io = std::chrono::steady_clock::now();
+                    while (!conn_broken) {
+                        std::deque<std::string> local_pieces;
+                        bool send_hb = false;
+                        bool is_done = false;
+                        {
+                            std::unique_lock<std::mutex> lk(chan->mu);
+                            chan->cv.wait_for(lk, std::chrono::milliseconds(100), [&]() {
+                                return !chan->pieces.empty() || chan->heartbeat_pending || chan->done;
+                            });
+                            local_pieces.swap(chan->pieces);
+                            send_hb = chan->heartbeat_pending;
+                            chan->heartbeat_pending = false;
+                            is_done = chan->done;
+                        }
+                        if (socket_is_closed(cfd)) {
+                            conn_broken = true;
+                            chan->cancel->store(true, std::memory_order_release);
+                            break;
+                        }
+                        for (const auto& piece : local_pieces) {
+                            std::string out_r, out_c;
+                            splitter.push(piece, out_r, out_c);
+                            if (!out_c.empty()) emit_text(out_c);
+                            if (conn_broken) break;
+                            last_io = std::chrono::steady_clock::now();
+                        }
+                        if (conn_broken || is_done) break;
+                        auto now = std::chrono::steady_clock::now();
+                        if (send_hb || std::chrono::duration<double, std::milli>(now - last_io).count() >= 1500.0) {
+                            if (!send_str(cfd, ": keep-alive\n\n")) {
+                                conn_broken = true;
+                                chan->cancel->store(true, std::memory_order_release);
+                                break;
+                            }
+                            last_io = now;
+                        }
+                    }
+
+                    orochi::SlotMetrics m{};
+                    {
+                        std::lock_guard<std::mutex> lk(chan->mu);
+                        m = chan->metrics;
+                    }
+                    if (!conn_broken) {
+                        std::string out_r, out_c;
+                        splitter.flush(out_r, out_c);
+                        if (!out_c.empty()) emit_text(out_c);
+                        const char* sr = m.hit_eos ? "end_turn" : "max_tokens";
+                        std::string fin =
+                            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+                            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"" + std::string(sr)
+                            + "\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":" + std::to_string(m.gen_toks) + "}}\n\n"
+                            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+                        send_str(cfd, fin);
+                    }
+                    ::close(cfd);
+                    return;
+                } else {
+                    while (true) {
+                        bool is_done = false;
+                        {
+                            std::unique_lock<std::mutex> lk(chan->mu);
+                            chan->cv.wait_for(lk, std::chrono::milliseconds(150), [&]() { return chan->done; });
+                            is_done = chan->done;
+                        }
+                        if (is_done) break;
+                        if (socket_is_closed(cfd)) {
+                            chan->cancel->store(true, std::memory_order_release);
+                            ::close(cfd);
+                            return;
+                        }
+                    }
+                    orochi::SlotMetrics m{};
+                    {
+                        std::lock_guard<std::mutex> lk(chan->mu);
+                        m = chan->metrics;
+                    }
+                    std::string reasoning_out, content_out;
+                    orochi::split_reasoning_and_content(m.full_text, start_in_reasoning, is_harmony, reasoning_out, content_out);
+                    const char* sr = m.hit_eos ? "end_turn" : "max_tokens";
+                    std::string js = "{\"id\":\"" + mid + "\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"" + m_esc
+                                   + "\",\"content\":[{\"type\":\"text\",\"text\":\"" + orochi::json_escape(content_out)
+                                   + "\"}],\"stop_reason\":\"" + sr + "\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":"
+                                   + std::to_string(m.prompt_toks) + ",\"output_tokens\":" + std::to_string(m.gen_toks) + "}}";
+                    send_json(cfd, js);
+                    ::close(cfd);
+                    return;
+                }
+            }
+
             stop_and_join_job();
             std::lock_guard<std::mutex> glk(gpu_mu);
 
@@ -1252,7 +1771,7 @@ public:
         addr.sin_addr.s_addr = (host.empty() || host == "0.0.0.0") ? INADDR_ANY : ::inet_addr(host.c_str());
         addr.sin_port = htons((uint16_t)port);
         if (::bind(srv, (sockaddr*)&addr, sizeof(addr)) < 0) { perror("bind"); ::close(srv); return -1; }
-        if (::listen(srv, 32) < 0) { perror("listen"); ::close(srv); return -1; }
+        if (::listen(srv, 128) < 0) { perror("listen"); ::close(srv); return -1; }
         return srv;
     }
 
@@ -1261,12 +1780,18 @@ public:
         int srv = (prebound_srv >= 0) ? prebound_srv : bind_listen_socket(host, port);
         if (srv < 0) return 1;
 
+        start_batch_scheduler_if_needed();
+
         double gpu_gib = (double)eng.total_gpu_bytes() / 1073741824.0;
         const char* spec_mode_str = eng.has_dflash ? "DFlash-2 + SAM" : "SAM B=16";
         printf("\n================================================================\n");
         printf("  OROCHI-Metal v%s Live Server: http://%s:%d\n", OROCHI_VERSION, host.empty() ? "127.0.0.1" : host.c_str(), port);
         printf("  OpenAI API    : POST /v1/chat/completions  |  GET /v1/models\n");
         printf("  Anthropic API : POST /v1/messages (Claude Code / OpenCode ready)\n");
+        if (eng.num_slots() > 1) {
+            printf("  Batching   : Continuous Batching ACTIVE (slots=%d x ctx=%d | MaxB=%d | 1-CB Batched Decode)\n",
+                   eng.num_slots(), eng.max_ctx_per_slot(), METAL_MAX_B);
+        }
         printf("  GPU        : %s · %.2f GiB Unified GPU · ctx=%d · %s (B=%d) · Cascade=%d%%\n",
                eng.mctx.gpu_name.c_str(), gpu_gib, eng.max_ctx(),
                spec_mode_str, eng.effective_dflash_block_size(), eng.default_cascade_pct);
@@ -1307,19 +1832,36 @@ public:
                         html.size());
                     send_str(cfd, hdr); send_str(cfd, html);
                 } else if (method == "GET" && (path == "/health" || path == "/v1/status")) {
-                    char js[896];
+                    orochi::SchedulerStatus ss{};
+                    if (use_batch_scheduler()) {
+                        ss = batch_sched.status();
+                    } else {
+                        ss.total_slots      = eng.num_slots();
+                        ss.active_slots     = job_done ? 0 : 1;
+                        ss.free_slots       = std::max(0, ss.total_slots - ss.active_slots);
+                        ss.prefill_slots    = 0;
+                        ss.decode_slots     = ss.active_slots;
+                        ss.queued_requests  = 0;
+                        ss.max_ctx_per_slot = eng.max_ctx_per_slot();
+                    }
+                    char js[1280];
                     std::snprintf(js, sizeof(js),
                         "{\"status\":\"ok\",\"version\":\"%s\",\"engine\":\"OROCHI-Metal\",\"gpu\":\"%s\",\"gpu_gib\":\"%.2f\","
                         "\"ctx_limit\":%d,\"ctx_used\":%zu,\"model\":\"%s\",\"k_hot\":%d,\"warm_mode\":%d,"
                         "\"max_b\":%d,\"has_dflash\":%s,\"spec_mode\":\"%s\",\"dflash_b\":%d,"
-                        "\"cascade_pct\":%d,\"down_transposed\":%s}",
+                        "\"cascade_pct\":%d,\"down_transposed\":%s,"
+                        "\"batch_mode\":\"%s\",\"total_slots\":%d,\"active_slots\":%d,\"free_slots\":%d,"
+                        "\"prefill_slots\":%d,\"decode_slots\":%d,\"queued_requests\":%d,\"max_ctx_per_slot\":%d}",
                         OROCHI_VERSION,
                         orochi::json_escape(eng.mctx.gpu_name).c_str(), gpu_gib,
                         eng.max_ctx(), eng.kv.cached_toks.size(), orochi::json_escape(model_name).c_str(),
                         eng.model.k_hot_used, eng.model.warm_mode_used, METAL_MAX_B,
                         eng.has_dflash ? "true" : "false", spec_mode_str,
                         eng.effective_dflash_block_size(),
-                        eng.default_cascade_pct, eng.model.down_is_transposed ? "true" : "false");
+                        eng.default_cascade_pct, eng.model.down_is_transposed ? "true" : "false",
+                        use_batch_scheduler() ? "continuous" : "single",
+                        ss.total_slots, ss.active_slots, ss.free_slots,
+                        ss.prefill_slots, ss.decode_slots, ss.queued_requests, ss.max_ctx_per_slot);
                     send_json(cfd, js);
                 } else if (method == "GET" && (path == "/v1/models" || path == "/models")) {
                     handle_v1_models(cfd);
@@ -1330,11 +1872,16 @@ public:
                     handle_v1_messages(cfd, std::move(body));
                     handed_off = true;
                 } else if (method == "POST" && (path == "/api/reset" || path == "/api/brain/reset")) {
-                    stop_and_join_job();
-                    std::lock_guard<std::mutex> glk(gpu_mu);
-                    eng.reset_state();
-                    cached_text_prefix.clear();
-                    send_json(cfd, "{\"ok\":true}");
+                    if (use_batch_scheduler()) {
+                        batch_sched.cancel_all();
+                        send_json(cfd, "{\"ok\":true}");
+                    } else {
+                        stop_and_join_job();
+                        std::lock_guard<std::mutex> glk(gpu_mu);
+                        eng.reset_state();
+                        cached_text_prefix.clear();
+                        send_json(cfd, "{\"ok\":true}");
+                    }
                 } else if (method == "POST" && path == "/api/chat_start") {
                     handle_chat_start(cfd, body);
                 } else if (method == "GET" && path.rfind("/api/chat_poll", 0) == 0) {

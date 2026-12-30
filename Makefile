@@ -8,7 +8,7 @@ OBJ := $(BUILD)/obj_metal
 METAL_CXXFLAGS := -O3 -std=c++17 -fno-rtti -DOROCHI_METAL -Isrc -pthread -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-function
 METAL_OBJCXXFLAGS := $(METAL_CXXFLAGS) -ObjC++ -fobjc-arc
 METAL_LDFLAGS := -framework Metal -framework Foundation -lpthread
-METAL_HDRS := $(wildcard src/metal/*.hpp) $(wildcard src/metal/shaders/*.hpp) $(wildcard src/server/*.hpp) src/cli_dispatch.hpp src/bpe_tokenizer.hpp src/model_config.hpp src/gguf_jit.hpp src/safetensors_jit.hpp
+METAL_HDRS := $(wildcard src/metal/*.hpp) $(wildcard src/metal/shaders/*.hpp) $(wildcard src/server/*.hpp) src/engine/slot_kv_pool.hpp src/engine/batch_scheduler.hpp src/cli_dispatch.hpp src/bpe_tokenizer.hpp src/model_config.hpp src/gguf_jit.hpp src/safetensors_jit.hpp
 
 all: $(BUILD)/orochi
 
@@ -39,7 +39,7 @@ BUILD := build
 OBJ   := $(BUILD)/obj
 SPVS  := $(BUILD)/gemv_s4_off.spv $(BUILD)/gemv_s4_swiglu.spv $(BUILD)/gemv_s2_off.spv $(BUILD)/gemv_s2_dp4a.spv $(BUILD)/gemv_s2_q8_dp4a.spv $(BUILD)/gemv_s2_swiglu.spv $(BUILD)/gemv_s2_swiglu_dp4a.spv $(BUILD)/gemv_s2_swiglu_q8_dp4a.spv $(BUILD)/gemm_s2_batch.spv $(BUILD)/gemm_s3_batch.spv $(BUILD)/gemv_s3_off.spv $(BUILD)/gemv_s3_dp4a.spv $(BUILD)/gemv_s3_q8_dp4a.spv $(BUILD)/gemv_s3_swiglu_q8_dp4a.spv $(BUILD)/fwht128_vec.spv $(BUILD)/fwht128_q8.spv $(BUILD)/swiglu_fwht128.spv $(BUILD)/gemm_s4_batch.spv $(BUILD)/gemm_s4_spec8.spv $(BUILD)/gemm_s4_tiled.spv $(BUILD)/gemm_s4_dp4a.spv $(BUILD)/gemv_s4_trans_off.spv \
          $(BUILD)/bw_probe.spv $(BUILD)/router_fp32.spv \
-         $(BUILD)/rmsnorm.spv $(BUILD)/add_rmsnorm.spv $(BUILD)/post_norm_add_norm.spv $(BUILD)/attn_gqa_step.spv $(BUILD)/attn_gqa_prefill.spv $(BUILD)/attn_bidir.spv $(BUILD)/vec_ops.spv \
+         $(BUILD)/rmsnorm.spv $(BUILD)/add_rmsnorm.spv $(BUILD)/post_norm_add_norm.spv $(BUILD)/attn_gqa_step.spv $(BUILD)/attn_gqa_prefill.spv $(BUILD)/attn_gqa_batch_slots.spv $(BUILD)/attn_bidir.spv $(BUILD)/vec_ops.spv \
          $(BUILD)/deltanet_off.spv $(BUILD)/deltanet_batch.spv $(BUILD)/conv1d_batch.spv $(BUILD)/conv1d_silu.spv $(BUILD)/simhash_1b_gate.spv \
          $(BUILD)/iq_gemv_q5k.spv $(BUILD)/iq_gemv_dense.spv $(BUILD)/iq_gemv_q1_0.spv $(BUILD)/iq_gemv_iq1_s.spv $(BUILD)/iq_elem.spv $(BUILD)/iq_mla_attn.spv $(BUILD)/iq_gemv_q4.spv $(BUILD)/iq_gemv_iq_ext.spv $(BUILD)/iq_mhc.spv $(BUILD)/iq_gemm_q4.spv $(BUILD)/iq_gemm_dense.spv $(BUILD)/iq_gemm_iq.spv $(BUILD)/iq_qwen35_ops.spv \
          $(BUILD)/iq_gemv_q2k.spv $(BUILD)/iq_gemv_q3k.spv $(BUILD)/iq_gemm_q2k.spv $(BUILD)/iq_gemm_q3k.spv \

@@ -21,6 +21,8 @@
 #include "engine/kv_vault.hpp"
 #include "engine/kv_brain.hpp"
 #include "engine/vram_budget.hpp"
+#include "engine/slot_kv_pool.hpp"
+#include "engine/kv_layout.hpp"
 #include "ouro/ephemeral_ttt.hpp"
 
 namespace orochi {
@@ -58,11 +60,19 @@ public:
     VkShaderStageFlags required_subgroup_size_stages = 0;
     bool enable_ngram_spec = false; // Zero-tax lossless suffix N-gram speculative decode (--spec)
     static constexpr int MAX_PREFILL_B = 1024;
+    static constexpr int MAX_KV_SLABS = KvLayoutPlan::MAX_KV_SLABS;
+    static constexpr uint32_t MAX_BATCH_ATTN_SPLITS = 16u;
     int batch_cap_b = 16;
+    int requested_slots = 1; // Requested concurrent slots (--slots N / OROCHI_SLOTS, 1..32)
+    int num_slots = 1;       // Active concurrent slots allocated in KV cache (1 = bit-identical legacy mode)
+    int num_kv_slabs = 1;    // 1 normally; 2 when 2-slab KV guard splits KV across b_kcache + b_kcache_slab1
+    int lm_batch_cap = 8;    // Batched GPU LM head token capacity (>= max(8, num_slots))
+    int cpu_batch_cap = 16;  // Batched CPU/PCIe scratch token capacity (>= max(16, num_slots))
+    uint32_t attn_split_cap_slots = MAX_ATTN_SPLITS;
 
     // GPU buffers (4-bit S4 + 3-Tier GPU 2-bit OLS across 2 slabs!)
     static constexpr int MAX_S2_SLABS = 3;
-    VkBuf b_slab0, b_slab1, b_slab2, b_slab3, b_slab_s2[MAX_S2_SLABS], b_misc, b_kcache, b_vcache, b_state, b_conv, b_state_snap, b_conv_snap;
+    VkBuf b_slab0, b_slab1, b_slab2, b_slab3, b_slab_s2[MAX_S2_SLABS], b_misc, b_kcache, b_vcache, b_kcache_slab1, b_vcache_slab1, b_slot_meta, b_state, b_conv, b_state_snap, b_conv_snap;
     VkBuf b_x, b_xn, b_q, b_k, b_v, b_qrot, b_qkv, b_qkv_act, b_z;
     VkBuf b_aout, b_sub, b_gate, b_up, b_h, b_io, b_rb, b_simhash, b_attn_split, b_step_dyn;
     // True Parallel Batched Vulkan GEMM buffers (B = 1..16, ~4 MB total VRAM!)
@@ -80,8 +90,9 @@ public:
     // MoE pipelines (router + batched GPU hot experts across 4 slabs)
     VkPipe p_router, p_sl_eg[4], p_sl_eu[4], p_sl_ed[4], p_s0_eg, p_s0_eu, p_s0_ed, p_s1_eg, p_s1_eu, p_s1_ed, p_eswiglu, p_ered;
     // Core ops
-    VkPipe p_rmsnorm, p_rmsnorm_sub, p_add_rmsnorm, p_post_norm_add_norm, p_attn, p_attn_prefill, p_conv1d, p_deltanet, p_swiglu, p_add_sub, p_add_xn, p_add_io, p_add_io_sub, p_scale_x, p_simhash;
-    std::vector<uint32_t> kv_layer_base_u32, kv_layer_max_slots;
+    VkPipe p_rmsnorm, p_rmsnorm_sub, p_add_rmsnorm, p_post_norm_add_norm, p_attn, p_attn_slab1, p_attn_prefill, p_attn_prefill_slab1, p_attn_slots[MAX_KV_SLABS], p_conv1d, p_deltanet, p_swiglu, p_add_sub, p_add_xn, p_add_io, p_add_io_sub, p_scale_x, p_simhash;
+    std::vector<uint32_t> kv_layer_base_u32, kv_layer_max_slots, kv_slot_layer_stride_u32;
+    std::vector<int> kv_layer_slab;
     // Bidirectional Decision-Model Engine (lazy-allocated only when forward_bidir_hidden() is used!)
     int bidir_cap_t = 0, bidir_mlp_cap = 0;
     float bidir_rope_mscale = 1.0f;
@@ -134,7 +145,7 @@ public:
     bool gpu_lm_is_s2  = false;
     bool lm_s2_g256    = false;
     VkBuf b_lm_s4, b_lm_s2, b_lm_out, b_lm_rb, b_lm_out_b, b_lm_rb_b;
-    VkPipe p_lm_s4, p_lm_s4_b, p_lm_s2;
+    VkPipe p_lm_s4, p_lm_s4_b, p_lm_s4_tl_b, p_lm_s2, p_lm_s2_b;
     S4Matrix lm_s4_mat{};
     S2Matrix lm_s2_mat{};
 
@@ -370,7 +381,26 @@ public:
     std::unordered_map<std::string, XrayProfile> xray_profiles;
 
     inline int prefill_batch_size() const { return (all_gpu_batch_active || all_s2_zero_tail) ? batch_cap_b : MAX_SPEC_B; }
-    inline bool spec_enabled() const { return !jit_active() && !lora_active() && (enable_ngram_spec || (dual_brain_active && spec_k > 0)); }
+    inline int max_decode_batch_size() const {
+        int cap = (all_gpu_batch_active || all_s2_zero_tail) ? std::min(batch_cap_b, MAX_BATCH_SLOTS) : MAX_SPEC_B;
+        return std::max(1, std::min(num_slots, cap));
+    }
+    inline bool spec_enabled() const { return num_slots == 1 && !jit_active() && !lora_active() && (enable_ngram_spec || (dual_brain_active && spec_k > 0)); }
+    inline int active_num_slots() const { return num_slots; }
+    inline int max_ctx_per_slot() const { return max_ctx; }
+    inline uint32_t kv_slot_base_u32(int li, int slot_id) const {
+        return kv_layer_base_u32[(size_t)li] + (uint32_t)slot_id * (li < (int)kv_slot_layer_stride_u32.size() ? kv_slot_layer_stride_u32[(size_t)li] : 0u);
+    }
+    inline const VkPipe& attn_pipe_for_layer(int li) const {
+        return (li < (int)kv_layer_slab.size() && kv_layer_slab[(size_t)li] == 1 && p_attn_slab1.pipe != VK_NULL_HANDLE) ? p_attn_slab1 : p_attn;
+    }
+    inline const VkPipe& attn_prefill_pipe_for_layer(int li) const {
+        return (li < (int)kv_layer_slab.size() && kv_layer_slab[(size_t)li] == 1 && p_attn_prefill_slab1.pipe != VK_NULL_HANDLE) ? p_attn_prefill_slab1 : p_attn_prefill;
+    }
+    inline const VkPipe& attn_slots_pipe_for_layer(int li) const {
+        int s = (li < (int)kv_layer_slab.size()) ? kv_layer_slab[(size_t)li] : 0;
+        return (s == 1 && p_attn_slots[1].pipe != VK_NULL_HANDLE) ? p_attn_slots[1] : p_attn_slots[0];
+    }
 
     // Modular engine implementation units (zero virtual-call overhead)
     #include "engine/vk_context.inc"

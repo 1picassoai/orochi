@@ -40,6 +40,8 @@ struct MetalEngine {
     int              default_cascade_pct = 20;
 
     int max_ctx() const { return kv.max_ctx; }
+    int num_slots() const { return kv.num_slots; }
+    int max_ctx_per_slot() const { return kv.max_ctx; }
 
     uint64_t total_gpu_bytes() const {
         return model.total_gpu_bytes + kv.total_kv_bytes + (has_dflash ? dflash.total_gpu_bytes : 0ULL);
@@ -75,7 +77,7 @@ struct MetalEngine {
 
     bool load(const std::string& gguf_path, orochi::BpeTokenizer& tok,
               int ctx_limit = 16384, int req_hot = 512, int req_warm_mode = 3, bool use_cache = true,
-              uint64_t reserve_gpu_bytes = 0) {
+              uint64_t reserve_gpu_bytes = 0, int req_slots = 1, bool ctx_explicit = false) {
         if (!mctx.init()) return false;
         if (!orochi::gguf::load_tokenizer_from_gguf(gguf_path, tok)) return false;
         if (!model.load_gguf(gguf_path, mctx, req_hot, req_warm_mode, use_cache, reserve_gpu_bytes)) return false;
@@ -87,7 +89,7 @@ struct MetalEngine {
             }
         }
 
-        if (!kv.init(mctx, model, ctx_limit)) return false;
+        if (!kv.init(mctx, model, ctx_limit, req_slots, ctx_explicit)) return false;
         return fwd.init(mctx, model, kv);
     }
 
@@ -139,9 +141,35 @@ struct MetalEngine {
     void forward_batch_dists(const int* tok_ids, int B, int pos0, bool skip_lm,
                              TargetDist* out_dists, bool force_greedy = false,
                              const HiddenTapSpec* tap = nullptr,
-                             const TreeSpecPC* tree_pc = nullptr) {
+                             const TreeSpecPC* tree_pc = nullptr,
+                             int slot_id = 0) {
         fwd.forward_batch_dists(mctx, model, kv, sampler, has_dflash,
-                                tok_ids, B, pos0, skip_lm, out_dists, force_greedy, tap, tree_pc);
+                                tok_ids, B, pos0, skip_lm, out_dists, force_greedy, tap, tree_pc, slot_id);
+    }
+
+    // Multi-slot prefill chunk (skip_lm=true) strictly isolated to slot_id's KV slab
+    void forward_slot_prefill_chunk(int slot_id, const int* tok_ids, int B, int pos0) {
+        fwd.active_cascade_pct = 100;
+        fwd.forward_batch_dists(mctx, model, kv, sampler, false,
+                                tok_ids, B, pos0, true, nullptr, false, nullptr, nullptr, slot_id);
+    }
+
+    // Multi-slot final prompt token prefill + TargetDist using that slot's independent TokenSampler
+    TargetDist forward_slot_prefill_last(int slot_id, int tok_id, int pos,
+                                         const TokenSampler& slot_sampler, bool force_greedy = false) {
+        fwd.active_cascade_pct = 100;
+        TargetDist dist{};
+        fwd.forward_batch_dists(mctx, model, kv, slot_sampler, false,
+                                &tok_id, 1, pos, false, &dist, force_greedy, nullptr, nullptr, slot_id);
+        return dist;
+    }
+
+    // TRUE batched multi-user GPU decode across B independent slots in ONE Metal command buffer
+    void forward_decode_batch(const int* tok_ids, const int* slot_ids, const int* slot_pos, int B,
+                              const TokenSampler* const* slot_samplers,
+                              TargetDist* out_dists, bool force_greedy = false) {
+        fwd.forward_decode_batch(mctx, model, kv, tok_ids, slot_ids, slot_pos, B,
+                                 slot_samplers, out_dists, force_greedy);
     }
 
     void forward_batch(const int* tok_ids, int B, int pos0, bool skip_lm,

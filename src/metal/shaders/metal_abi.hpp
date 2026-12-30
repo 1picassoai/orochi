@@ -230,6 +230,13 @@ struct KvCompactTreePC {
     uint32_t kept_nodes[16];
 };
 
+struct MultiSlotPC {
+    uint64_t slot_stride_i8;
+    uint64_t slot_stride_sc;
+    uint32_t slot_ids[16];
+    uint32_t slot_pos[16];
+};
+
 } // namespace abi
 
 static constexpr const char* OROCHI_MSL_PRELUDE = R"MSL(
@@ -464,6 +471,13 @@ struct KvCompactTreePC {
     uint32_t n_keep;
     uint32_t max_n_kv;
     uint32_t kept_nodes[16];
+};
+
+struct MultiSlotPC {
+    uint64_t slot_stride_i8;
+    uint64_t slot_stride_sc;
+    uint32_t slot_ids[16];
+    uint32_t slot_pos[16];
 };
 
 // ============================================================================

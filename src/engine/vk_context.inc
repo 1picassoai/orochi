@@ -331,7 +331,9 @@
             free_pipe(p_sl_eg[s]); free_pipe(p_sl_eu[s]); free_pipe(p_sl_ed[s]);
         }
         free_pipe(p_router); free_pipe(p_eswiglu); free_pipe(p_ered);
-        free_pipe(p_rmsnorm); free_pipe(p_rmsnorm_sub); free_pipe(p_add_rmsnorm); free_pipe(p_post_norm_add_norm); free_pipe(p_attn); free_pipe(p_attn_prefill);
+        free_pipe(p_rmsnorm); free_pipe(p_rmsnorm_sub); free_pipe(p_add_rmsnorm); free_pipe(p_post_norm_add_norm);
+        free_pipe(p_attn); free_pipe(p_attn_slab1); free_pipe(p_attn_prefill); free_pipe(p_attn_prefill_slab1);
+        for (int ks = 0; ks < MAX_KV_SLABS; ++ks) free_pipe(p_attn_slots[ks]);
         free_pipe(p_conv1d); free_pipe(p_deltanet); free_pipe(p_swiglu);
         free_pipe(p_add_sub); free_pipe(p_add_xn); free_pipe(p_add_io); free_pipe(p_add_io_sub);
         free_pipe(p_scale_x); free_pipe(p_simhash);
@@ -346,7 +348,7 @@
         free_pipe(p_swiglu_s2_b); free_pipe(p_fwht128_s2_hb);
         free_pipe(p_fwht128_xn); free_pipe(p_fwht128_xnb); free_pipe(p_fwht128_h); free_pipe(p_fwht128_g2h); free_pipe(p_swiglu_fwht128);
         all_s2_zero_tail = false;
-        free_pipe(p_lm_s4); free_pipe(p_lm_s4_b); free_pipe(p_lm_s2);
+        free_pipe(p_lm_s4); free_pipe(p_lm_s4_b); free_pipe(p_lm_s4_tl_b); free_pipe(p_lm_s2); free_pipe(p_lm_s2_b);
         free_pipe(p_s3_q); free_pipe(p_s3_o); free_pipe(p_s3_qb); free_pipe(p_s3_ob); free_pipe(p_s3_q_gemm); free_pipe(p_s3_o_gemm);
         free_pipe(p_fwht128_aout); free_pipe(p_fwht128_aoutb);
         free_pipe(p_fwht128_q8_xn); free_pipe(p_fwht128_q8_h); free_pipe(p_fwht128_q8_g2h); free_pipe(p_fwht128_q8_aout);
@@ -363,7 +365,7 @@
         // 2. Free every GPU & host-pinned VkBuffer
         free_buf(b_slab0); free_buf(b_slab1); free_buf(b_slab2); free_buf(b_slab3);
         for (int s = 0; s < MAX_S2_SLABS; ++s) free_buf(b_slab_s2[s]);
-        free_buf(b_misc); free_buf(b_kcache); free_buf(b_vcache);
+        free_buf(b_misc); free_buf(b_kcache); free_buf(b_vcache); free_buf(b_kcache_slab1); free_buf(b_vcache_slab1); free_buf(b_slot_meta);
         free_buf(b_state); free_buf(b_conv); free_buf(b_state_snap); free_buf(b_conv_snap);
         free_buf(b_x); free_buf(b_xn); free_buf(b_q); free_buf(b_k); free_buf(b_v); free_buf(b_qrot);
         free_buf(b_qkv); free_buf(b_qkv_act); free_buf(b_z); free_buf(b_aout); free_buf(b_sub);
@@ -401,7 +403,7 @@
         kv_vault.layers.clear();
         kv_vault.layer_to_vault.clear();
         model = JitPackedModel{};
-        kv_layer_base_u32.clear(); kv_layer_max_slots.clear();
+        kv_layer_base_u32.clear(); kv_layer_max_slots.clear(); kv_slot_layer_stride_u32.clear(); kv_layer_slab.clear();
         kv_tok_ids.clear(); recent_toks.clear(); lm_pinned_ids.clear();
         gpu_s2_gate.clear(); gpu_s2_up.clear(); gpu_s2_down.clear(); gpu_s2_k.clear();
         gpu_s3_wq.clear(); gpu_s3_wo.clear();
@@ -422,6 +424,7 @@
         prompt_recycled_once = false; probe_prompt_hm = false; prompt_hm_toks = 0;
         bidir_cap_t = 0; bidir_mlp_cap = 0; bidir_ws_gib = 0.0;
         batch_cap_b = MAX_SPEC_B;
+        num_slots = 1; num_kv_slabs = 1; lm_batch_cap = 8; cpu_batch_cap = MAX_SPEC_B; attn_split_cap_slots = MAX_ATTN_SPLITS;
         spec_draft_tot = 0; spec_accept_tot = 0; spec_cycles = 0;
         spec_ngram_hits = 0; spec_ngram_acc = 0; spec_ngram_miss_streak = 0;
         vram_used_gib = 0.0;
@@ -564,6 +567,13 @@
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, 1, &p.dset, 0, nullptr);
         vkCmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sz, pc);
         vkCmdDispatch(cmd, gx, gy, 1);
+    }
+
+    inline void dispatch3d(const VkPipe& p, const void* pc, uint32_t sz, uint32_t gx, uint32_t gy, uint32_t gz) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipe);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, 1, &p.dset, 0, nullptr);
+        vkCmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sz, pc);
+        vkCmdDispatch(cmd, gx, gy, gz);
     }
 
     void begin_cmd() {

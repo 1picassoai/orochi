@@ -113,18 +113,42 @@ int run_dense(const CliOptions& opt) {
         }
     }
 
+    int serve_port = (opt.port > 0) ? opt.port : (opt.is_serve_cmd ? 8080 : 0);
+    oro_sock_t prebound_fd = ORO_INVALID_SOCK;
+    EarlyReadinessGate readiness_gate;
+    if (serve_port > 0) {
+        prebound_fd = oro_bind_listen_socket(opt.host, serve_port);
+        if (prebound_fd == ORO_INVALID_SOCK) {
+            std::fprintf(stderr, "[OROCHI ERR] Cannot bind %s:%d — aborting before model load.\n", opt.host.c_str(), serve_port);
+            return 1;
+        }
+        readiness_gate.start(prebound_fd, display_name_for_spec(opt.spec));
+        std::printf("[OROCHI READY-GATE] Listening on http://%s:%d (GET /health -> 503 while model loads)\n",
+                    (opt.host == "0.0.0.0") ? "127.0.0.1" : opt.host.c_str(), serve_port);
+        std::fflush(stdout);
+    }
+
+    auto cleanup_prebound = [&]() {
+        readiness_gate.stop();
+        if (prebound_fd != ORO_INVALID_SOCK) {
+            oro_close_sock(prebound_fd);
+            prebound_fd = ORO_INVALID_SOCK;
+        }
+    };
+
     std::string hf_repo;
     std::string model_dir;
     BpeTokenizer tok;
     if (gguf::is_gguf_spec(opt.spec)) {
         model_dir = opt.spec;
-        if (!gguf::load_tokenizer_from_gguf(opt.spec, tok)) return 1;
+        if (!gguf::load_tokenizer_from_gguf(opt.spec, tok)) { cleanup_prebound(); return 1; }
     } else {
         model_dir = ensure_hf_meta(opt.spec, hf_repo);
-        if (!tok.load(model_dir)) return 1;
+        if (!tok.load(model_dir)) { cleanup_prebound(); return 1; }
     }
 
     DenseVulkanEngine eng;
+    eng.requested_slots = std::clamp(opt.slots, 1, MAX_BATCH_SLOTS);
     eng.enable_ngram_spec = opt.enable_spec;
     {
         double vram_res_gb = resolve_vram_reserve_gb(opt.vram_reserve_gb);
@@ -132,7 +156,7 @@ int run_dense(const CliOptions& opt) {
             eng.vram_reserve_bytes = (uint64_t)(vram_res_gb * 1073741824.0);
         }
     }
-    if (!eng.load_model(model_dir, hf_repo, ctx, opt.threads, opt.use_cache)) return 1;
+    if (!eng.load_model(model_dir, hf_repo, ctx, opt.threads, opt.use_cache)) { cleanup_prebound(); return 1; }
     pin_core_lm_tokens(eng, tok);
 
     if (opt.is_pack_cmd) {
@@ -268,9 +292,10 @@ int run_dense(const CliOptions& opt) {
         }
     }
 
-    if (opt.port > 0) {
+    if (serve_port > 0) {
+        readiness_gate.stop();
         ServerConfig scfg;
-        scfg.port = opt.port;
+        scfg.port = serve_port;
         scfg.host = opt.host;
         scfg.initial_spec = model_dir;
         scfg.model_name = display_name_for_spec(opt.spec);
@@ -280,6 +305,8 @@ int run_dense(const CliOptions& opt) {
         scfg.default_ctx = ctx;
         scfg.threads = opt.threads;
         scfg.use_cache = opt.use_cache;
+        scfg.slots = eng.active_num_slots();
+        scfg.prebound_fd = prebound_fd;
         run_http_server(eng, tok, scfg);
         return 0;
     }

@@ -41,10 +41,12 @@ inline bool oro_client_disconnected(oro_sock_t fd) {
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
 
 namespace orochi {
 
@@ -65,6 +67,135 @@ inline bool send_all(oro_sock_t fd, const char* data, size_t len) {
     }
     return true;
 }
+
+inline oro_sock_t oro_bind_listen_socket(const std::string& host, int port, int backlog = 128) {
+#ifdef _WIN32
+    static bool wsa_started = false;
+    if (!wsa_started) {
+        WSADATA wsa{};
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return ORO_INVALID_SOCK;
+        wsa_started = true;
+    }
+#else
+    signal(SIGPIPE, SIG_IGN);
+#endif
+    oro_sock_t srv = socket(AF_INET, SOCK_STREAM, 0);
+    if (srv == ORO_INVALID_SOCK) return ORO_INVALID_SOCK;
+    int one = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, (const char*)&one, sizeof(one));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    if (host.empty() || host == "0.0.0.0") {
+        addr.sin_addr.s_addr = INADDR_ANY;
+    } else if (host == "127.0.0.1" || host == "localhost") {
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    } else {
+        in_addr ina{};
+        if (inet_pton(AF_INET, host.c_str(), &ina) == 1) addr.sin_addr = ina;
+        else addr.sin_addr.s_addr = INADDR_ANY;
+    }
+    addr.sin_port = htons((uint16_t)port);
+    if (bind(srv, (sockaddr*)&addr, sizeof(addr)) != 0 || listen(srv, backlog) != 0) {
+        oro_close_sock(srv);
+        return ORO_INVALID_SOCK;
+    }
+    return srv;
+}
+
+// HF Endpoints Readiness Gate: serves HTTP 503 Service Unavailable on /health (and any route)
+// while the model is still downloading/compressing/uploading, then hands the exact same bound
+// listening socket cleanly to the live HTTP server for seamless 503 -> 200 transition!
+class EarlyReadinessGate {
+public:
+    EarlyReadinessGate() = default;
+    ~EarlyReadinessGate() { stop(); }
+
+    EarlyReadinessGate(const EarlyReadinessGate&) = delete;
+    EarlyReadinessGate& operator=(const EarlyReadinessGate&) = delete;
+
+    void start(oro_sock_t listen_fd, std::string model_label) {
+        stop();
+        if (listen_fd == ORO_INVALID_SOCK) return;
+        listen_fd_   = listen_fd;
+        model_label_ = std::move(model_label);
+        stop_flag_.store(false, std::memory_order_release);
+        th_ = std::thread([this]() { serve_loading_loop(); });
+    }
+
+    void stop() {
+        stop_flag_.store(true, std::memory_order_release);
+        if (th_.joinable()) th_.join();
+        listen_fd_ = ORO_INVALID_SOCK;
+    }
+
+private:
+    oro_sock_t        listen_fd_ = ORO_INVALID_SOCK;
+    std::string       model_label_;
+    std::atomic<bool> stop_flag_{false};
+    std::thread       th_;
+
+    static std::string escape_basic(const std::string& s) {
+        std::string o;
+        o.reserve(s.size() + 8);
+        for (char c : s) {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back(c); }
+            else if ((unsigned char)c >= 0x20) o.push_back(c);
+        }
+        return o;
+    }
+
+    void serve_loading_loop() {
+        const std::string body =
+            "{\"status\":\"loading\",\"ok\":false,\"ready\":false,\"model\":\"" +
+            escape_basic(model_label_) + "\"}";
+        const std::string resp503 =
+            "HTTP/1.1 503 Service Unavailable\r\n"
+            "Content-Type: application/json\r\n"
+            "Retry-After: 2\r\n"
+            "Cache-Control: no-store\r\n"
+            "Access-Control-Allow-Origin: *\r\n"
+            "Content-Length: " + std::to_string(body.size()) + "\r\n"
+            "Connection: close\r\n\r\n" + body;
+        const std::string resp204 =
+            "HTTP/1.1 204 No Content\r\n"
+            "Access-Control-Allow-Origin: *\r\n"
+            "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
+            "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+            "Connection: close\r\n\r\n";
+
+        while (!stop_flag_.load(std::memory_order_acquire)) {
+            fd_set rfds;
+            FD_ZERO(&rfds);
+            FD_SET(listen_fd_, &rfds);
+            timeval tv{};
+            tv.tv_sec  = 0;
+            tv.tv_usec = 50000; // 50 ms poll interval for instant handoff on model ready
+#ifdef _WIN32
+            int rc = select(0, &rfds, nullptr, nullptr, &tv);
+#else
+            int rc = select(listen_fd_ + 1, &rfds, nullptr, nullptr, &tv);
+#endif
+            if (rc <= 0 || !FD_ISSET(listen_fd_, &rfds)) continue;
+            if (stop_flag_.load(std::memory_order_acquire)) break;
+
+            oro_sock_t cli = accept(listen_fd_, nullptr, nullptr);
+            if (cli == ORO_INVALID_SOCK) continue;
+            char req_buf[1024];
+            auto n = recv(cli, req_buf, (int)sizeof(req_buf) - 1, 0);
+            if (n > 0) {
+                req_buf[n] = '\0';
+                if (std::strncmp(req_buf, "OPTIONS ", 8) == 0) {
+                    send_all(cli, resp204.data(), resp204.size());
+                } else {
+                    send_all(cli, resp503.data(), resp503.size());
+                }
+            } else {
+                send_all(cli, resp503.data(), resp503.size());
+            }
+            oro_close_sock(cli);
+        }
+    }
+};
 
 struct BgJobState {
     std::mutex state_mu;

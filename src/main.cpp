@@ -83,8 +83,8 @@ static void print_usage(const char* prog) {
     std::printf("  %s probe [--all]\n", prog);
     std::printf("  %s bench <model.gguf> [--hot 512] [--warm 3|23|2] [--cascade 20|dense] [--tokens 96] [--ctx 16384] [--no-cache]\n", prog);
     std::printf("  %s run   <model.gguf> [--prompt \"...\"] [--max-tokens 2048] [--ctx 16384] [--temp 0.0] [--spec|--no-spec] [--cascade 20|dense]\n", prog);
-    std::printf("  %s serve <model.gguf> [--port 8080] [--host 0.0.0.0] [--hot 512] [--warm 3|23|2] [--cascade 20|dense] [--ctx 16384]\n", prog);
-    std::printf("  %s -m <model.gguf> --port 8080 [-c 16384]\n", prog);
+    std::printf("  %s serve <model.gguf> [--port 8080] [--host 0.0.0.0] [--slots 1] [--hot 512] [--warm 3|23|2] [--cascade 20|dense] [--ctx 16384]\n", prog);
+    std::printf("  %s -m <model.gguf> --port 8080 [-c 16384] [--slots 1]\n", prog);
 #else
     std::printf("OROCHI Native v" OROCHI_VERSION " (Pure C++17 + Vulkan 1.2 · Qwen3.8 180B 1M Context + .orokv Vault · Dual-Hemisphere ONI DRIFT · OpenAI + Ollama API)\n");
     std::printf("Usage:\n");
@@ -93,11 +93,12 @@ static void print_usage(const char* prog) {
     std::printf("  %s pack <model.gguf|hf-repo|local-dir> <repo-dir-or-file> -o <repo.orokv> [--ctx 65536] [--max-tokens 60000]\n", prog);
     std::printf("  %s run <model.gguf|hf-repo|local-dir> --brain <repo.orokv> --port 8080 [--host 0.0.0.0] [--ctx 65536] [--vram-reserve <GiB>]\n", prog);
     std::printf("  %s run <model.gguf|hf-repo|local-dir> --prompt \"...\" [--brain <repo.orokv>] [--kv-vault <session.orokv>] [--max-tokens 512] [--ctx 16384] [--temp 0.0] [--vram-reserve <GiB>]\n", prog);
-    std::printf("  %s serve <model.gguf|hf-repo|local-dir> --port 8080 [--ctx 1048576] [--kv-vault <session.orokv>] [--models-dir <dir>] [--brains-dir <dir>] [--vram-reserve <GiB>]\n", prog);
-    std::printf("  %s -m <model.gguf> --port 8080 [-c 32768] [--vram-reserve <GiB>]    (llama-server compatible flags)\n", prog);
+    std::printf("  %s serve <model.gguf|hf-repo|local-dir> --port 8080 [--slots 1..32] [--ctx 1048576] [--kv-vault <session.orokv>] [--models-dir <dir>] [--brains-dir <dir>] [--vram-reserve <GiB>]\n", prog);
+    std::printf("  %s -m <model.gguf> --port 8080 [-c 32768] [--slots 1..32] [--vram-reserve <GiB>]    (llama-server compatible flags)\n", prog);
     std::printf("  %s decide <hf-repo-or-local-dir> --request '<json-or-@file>' [--repeat 1]\n", prog);
     std::printf("  %s drift --left <m1> --right <m2> [--split 0.5] [--left-gpu N] [--right-gpu N] [--left-vram-gb X] [--right-vram-gb Y] [--vram-reserve <GiB>] [--mode full|fast|left|right] [--rounds 3] [--ctx 16384] [--port 8080] [--prompt \"...\"]\n", prog);
     std::printf("Options:\n");
+    std::printf("  --slots <1..32>        Concurrent user slots for true continuous batching (aliases: --parallel, -np; env: OROCHI_SLOTS)\n");
     std::printf("  --vram-reserve <GiB>   Reserve VRAM headroom for OS/WDDM/other apps (decimal GiB, e.g. 1.2; env: OROCHI_VRAM_RESERVE_GB)\n");
 #endif
 }
@@ -205,6 +206,10 @@ int main(int argc, char** argv) {
         else if (a == "--host" && i + 1 < argc) opt.host = argv[++i];
         else if (a == "--models-dir" && i + 1 < argc) opt.models_dir = argv[++i];
         else if ((a == "--ctx" || a == "-c" || a == "--ctx-size" || a == "--max-ctx") && i + 1 < argc) opt.ctx = std::atoi(argv[++i]);
+        else if ((a == "--slots" || a == "--parallel" || a == "-np") && i + 1 < argc) {
+            opt.slots = std::clamp(std::atoi(argv[++i]), 1, 32);
+            opt.slots_set = true;
+        }
         else if ((a == "--max-tokens" || a == "--tokens" || a == "-n" || a == "--n-predict") && i + 1 < argc) {
             int v = std::atoi(argv[++i]);
             if (opt.is_pack_cmd) opt.pack_max_toks = v;
@@ -256,6 +261,11 @@ int main(int argc, char** argv) {
     if (opt.student_path.empty()) {
         if (const char* se = std::getenv("OROCHI_STUDENT_MODEL")) {
             if (*se) opt.student_path = se;
+        }
+    }
+    if (!opt.slots_set) {
+        if (const char* sl_env = std::getenv("OROCHI_SLOTS")) {
+            if (*sl_env) opt.slots = std::clamp(std::atoi(sl_env), 1, 32);
         }
     }
 

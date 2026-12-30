@@ -39,7 +39,9 @@ int run_metal(const CliOptions& opt) {
             }
         }
 
-        int ctx_limit = (opt.ctx > 0) ? opt.ctx : 262144;
+        const bool ctx_explicit = (opt.ctx > 0);
+        int ctx_limit = ctx_explicit ? opt.ctx : 262144;
+        int req_slots = std::clamp(opt.slots, 1, 32);
         int k_hot     = (opt.hot_neurons >= 0) ? opt.hot_neurons : 512;
         int warm_mode = (opt.warm_mode > 0) ? opt.warm_mode : 3;
         bool enable_spec = opt.spec_set ? opt.enable_spec : true;
@@ -47,7 +49,7 @@ int run_metal(const CliOptions& opt) {
         BpeTokenizer tok;
         orochi_metal::MetalEngine eng;
         uint64_t draft_reserve = opt.draft_path.empty() ? 0ULL : (1350ULL << 20);
-        if (!eng.load(opt.spec, tok, ctx_limit, k_hot, warm_mode, opt.use_cache, draft_reserve)) {
+        if (!eng.load(opt.spec, tok, ctx_limit, k_hot, warm_mode, opt.use_cache, draft_reserve, req_slots, ctx_explicit)) {
             if (prebound_fd >= 0) ::close(prebound_fd);
             return 1;
         }

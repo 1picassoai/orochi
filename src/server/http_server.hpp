@@ -6,13 +6,18 @@
 #include "orochi_studio_ui.hpp"
 #include "../decision.hpp"
 #include "../vk_dense_engine.hpp"
+#include "../engine/batch_scheduler.hpp"
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <deque>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -21,6 +26,16 @@
 #include <vector>
 
 namespace orochi {
+
+struct TokenChannel {
+    std::mutex                         mu;
+    std::condition_variable            cv;
+    std::deque<std::string>            pieces;
+    bool                               heartbeat_pending = false;
+    bool                               done              = false;
+    SlotMetrics                        metrics{};
+    std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
+};
 
 struct ServerConfig {
     int port = 8080;
@@ -33,6 +48,8 @@ struct ServerConfig {
     int default_ctx = 0;
     int threads = 8;
     bool use_cache = true;
+    int slots = 1;
+    oro_sock_t prebound_fd = ORO_INVALID_SOCK;
 };
 
 static std::string execute_decision_json(DenseVulkanEngine& eng, const BpeTokenizer& tok,
@@ -78,23 +95,10 @@ static std::string execute_decision_json(DenseVulkanEngine& eng, const BpeTokeni
 }
 
 static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const ServerConfig& scfg) {
-#ifdef _WIN32
-    WSADATA wsa{};
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
-        fprintf(stderr, "[OROCHI ERR] WSAStartup failed\n"); std::exit(1);
-    }
-#else
-    signal(SIGPIPE, SIG_IGN);
-#endif
-    oro_sock_t srv = socket(AF_INET, SOCK_STREAM, 0);
+    oro_sock_t srv = (scfg.prebound_fd != ORO_INVALID_SOCK)
+                   ? scfg.prebound_fd
+                   : oro_bind_listen_socket(scfg.host, scfg.port, 128);
     if (srv == ORO_INVALID_SOCK) {
-        fprintf(stderr, "[OROCHI ERR] Cannot create socket\n"); std::exit(1);
-    }
-    int opt = 1; setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
-    sockaddr_in addr{}; addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = (scfg.host == "127.0.0.1") ? htonl(INADDR_LOOPBACK) : INADDR_ANY;
-    addr.sin_port = htons((uint16_t)scfg.port);
-    if (bind(srv, (sockaddr*)&addr, sizeof(addr)) != 0 || listen(srv, 32) != 0) {
         fprintf(stderr, "[OROCHI ERR] Cannot bind %s:%d\n", scfg.host.c_str(), scfg.port); std::exit(1);
     }
 
@@ -108,10 +112,117 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
     }
     if (brains_dir.empty()) brains_dir = ".";
 
+    // Continuous-batching scheduler (active whenever --slots > 1)
+    const bool use_batch_sched = (eng.active_num_slots() > 1);
+    BatchScheduler batch_sched;
+    std::vector<std::vector<int>> slot_recents;
+    std::vector<std::mt19937_64>  slot_rngs;
+    if (use_batch_sched) {
+        const int n_slots = eng.active_num_slots();
+        slot_recents.resize((size_t)n_slots);
+        slot_rngs.resize((size_t)n_slots);
+        const int eot_id = tok.token_to_id("<|eot|>");
+        const int eom_id = tok.token_to_id("<|eom|>");
+
+        BatchBackend backend;
+        backend.max_decode_batch   = eng.max_decode_batch_size();
+        backend.prefill_chunk_size = std::min(64, std::max(1, eng.prefill_batch_size()));
+
+        backend.prefill_chunk = [&](int slot_id, const int* tok_ids, int n_toks, int pos0) {
+            eng.prefill_slot_chunk(slot_id, tok_ids, n_toks, pos0);
+        };
+
+        backend.prefill_last_and_sample = [&](KvSlot& sl, int last_tok, int pos) -> int {
+            const int sid = sl.slot_id;
+            slot_recents[(size_t)sid].clear();
+            slot_rngs[(size_t)sid].seed(
+                sl.sampling.seed ^ (uint64_t)(sl.request_id * 0x9E3779B97F4A7C15ULL + (uint64_t)sid + 1ULL));
+            std::vector<int>* rec_ptr = &slot_recents[(size_t)sid];
+            std::mt19937_64*  rng_ptr = &slot_rngs[(size_t)sid];
+            int first_tok = 0;
+            eng.decode_slots_batch(&sid, &pos, &last_tok, 1, &first_tok, &sl.sampling, &rec_ptr, &rng_ptr);
+            return first_tok;
+        };
+
+        backend.decode_batch_and_sample = [&](KvSlot* const* batch_slots,
+                                              const int* tok_ids,
+                                              const int* slot_ids,
+                                              const int* slot_pos,
+                                              int B,
+                                              int* out_next_toks) {
+            SlotSamplingParams sps[MAX_BATCH_SLOTS];
+            std::vector<int>*  recs[MAX_BATCH_SLOTS];
+            std::mt19937_64*   rngs[MAX_BATCH_SLOTS];
+            for (int b = 0; b < B; ++b) {
+                const int sid = slot_ids[b];
+                sps[b]  = batch_slots[b]->sampling;
+                recs[b] = &slot_recents[(size_t)sid];
+                rngs[b] = &slot_rngs[(size_t)sid];
+            }
+            eng.decode_slots_batch(slot_ids, slot_pos, tok_ids, B, out_next_toks, sps, recs, rngs);
+        };
+
+        backend.decode_token = [&](int tok_id) -> std::string {
+            return tok.decode_token(tok_id);
+        };
+
+        backend.is_stop_token = [&, eot_id, eom_id](int tok_id, const KvSlot& sl) -> bool {
+            if (!is_eos(eng.model.cfg, tok_id)) return false;
+            if (sl.sampling.enable_thinking && (tok_id == eot_id || (eom_id >= 0 && tok_id == eom_id)) &&
+                sl.full_text.find("<|start|>assistant to=user<|message|>") == std::string::npos) {
+                return false;
+            }
+            return true;
+        };
+
+        batch_sched.start(n_slots, eng.max_ctx_per_slot(), std::move(backend));
+    }
+
+    auto submit_batch_req = [&](std::vector<int> ids, int max_tok, const SlotSamplingParams& sp) -> std::shared_ptr<TokenChannel> {
+        auto chan = std::make_shared<TokenChannel>();
+        BatchRequest req;
+        req.prompt_tokens = std::move(ids);
+        req.max_tokens    = max_tok;
+        req.sampling      = sp;
+        req.cancel_flag   = chan->cancel;
+
+        req.on_token = [chan](const std::string& piece, int, int, double) -> bool {
+            if (chan->cancel->load(std::memory_order_acquire)) return false;
+            {
+                std::lock_guard<std::mutex> lk(chan->mu);
+                chan->pieces.push_back(piece);
+            }
+            chan->cv.notify_one();
+            return true;
+        };
+        req.on_heartbeat = [chan]() {
+            {
+                std::lock_guard<std::mutex> lk(chan->mu);
+                chan->heartbeat_pending = true;
+            }
+            chan->cv.notify_one();
+        };
+        req.on_done = [chan](const SlotMetrics& m) {
+            {
+                std::lock_guard<std::mutex> lk(chan->mu);
+                chan->metrics = m;
+                chan->done    = true;
+            }
+            chan->cv.notify_one();
+        };
+
+        batch_sched.submit(std::move(req));
+        return chan;
+    };
+
     printf("[OROCHI v%s SERVER] Live on http://%s:%d\n",
            OROCHI_VERSION,
            (scfg.host == "0.0.0.0") ? "127.0.0.1" : scfg.host.c_str(), scfg.port);
-    printf("  Routes: OpenAI (/v1/*) · Ollama (/api/*) · Repo Brains (/api/brains,/api/brain/mount,/api/brain/reset) · Hot-Switch (/api/switch)\n");
+    printf("  Routes: OpenAI (/v1/*) · Ollama (/api/*) · Health (/health,/v1/status) · Repo Brains (/api/brains,/api/brain/mount,/api/brain/reset) · Hot-Switch (/api/switch)\n");
+    if (use_batch_sched) {
+        printf("  Batching: Continuous Batching ACTIVE (slots=%d x ctx=%d | MaxB=%d | KV Slabs=%d | 1-Pass Batched Decode)\n",
+               eng.active_num_slots(), eng.max_ctx_per_slot(), eng.max_decode_batch_size(), eng.num_kv_slabs);
+    }
     if (!models_dir.empty()) printf("  Models Dir: %s\n", models_dir.c_str());
     if (eng.has_brain()) printf("  Mounted Brain: %s (%zu tok · %.1f ms cold mount)\n",
                                 eng.brain_name.c_str(), eng.brain_base_tok_ids.size(), eng.brain_mount_ms);
@@ -488,13 +599,30 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
 
         // ---- Health & llama-server /props ----
         if (req.rfind("GET /health", 0) == 0 || req.rfind("GET /v1/status", 0) == 0) {
+            SchedulerStatus ss{};
+            if (use_batch_sched) {
+                ss = batch_sched.status();
+            } else {
+                bool busy = false;
+                {
+                    std::lock_guard<std::mutex> lk(bg.state_mu);
+                    busy = (bg.phase == "prefill" || bg.phase == "stream");
+                }
+                ss.total_slots      = 1;
+                ss.active_slots     = busy ? 1 : 0;
+                ss.free_slots       = busy ? 0 : 1;
+                ss.prefill_slots    = 0;
+                ss.decode_slots     = ss.active_slots;
+                ss.queued_requests  = 0;
+                ss.max_ctx_per_slot = eng.max_ctx;
+            }
             std::ostringstream os;
             const char* qstr = (eng.gpu_s2_active || (eng.dual_brain_active && eng.use_cold_s2))
                              ? "Mixed 4-bit / 2-bit"
                              : ((eng.dual_brain_active && eng.use_cold_s3) ? "Mixed 4-bit / 3-bit" : "4-bit S4");
             char vbuf[32]; std::snprintf(vbuf, sizeof(vbuf), "%.3f", eng.vram_used_gib);
             char mbuf[32]; std::snprintf(mbuf, sizeof(mbuf), "%.1f", eng.brain_mount_ms);
-            os << "{\"status\":\"ok\",\"ok\":true,\"version\":\"" << OROCHI_VERSION << "\""
+            os << "{\"status\":\"ok\",\"ok\":true,\"ready\":true,\"version\":\"" << OROCHI_VERSION << "\""
                << ",\"model\":\"" << json_escape(active_name) << "\""
                << ",\"gpu\":\"" << json_escape(eng.gpu_name) << "\""
                << ",\"decision_model\":" << (eng.model.cfg.is_decision_model ? "true" : "false")
@@ -504,6 +632,15 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                << ",\"max_ctx\":" << eng.max_ctx
                << ",\"dp4a\":" << (eng.has_dp4a ? "true" : "false")
                << ",\"prefill_b\":" << eng.prefill_batch_size()
+               << ",\"batch_mode\":\"" << (use_batch_sched ? "continuous" : "single") << "\""
+               << ",\"total_slots\":" << ss.total_slots
+               << ",\"active_slots\":" << ss.active_slots
+               << ",\"free_slots\":" << ss.free_slots
+               << ",\"prefill_slots\":" << ss.prefill_slots
+               << ",\"decode_slots\":" << ss.decode_slots
+               << ",\"queued_requests\":" << ss.queued_requests
+               << ",\"max_ctx_per_slot\":" << ss.max_ctx_per_slot
+               << ",\"kv_slabs\":" << eng.num_kv_slabs
                << ",\"brain\":\"" << json_escape(eng.has_brain() ? eng.brain_name : "") << "\""
                << ",\"brain_tokens\":" << (eng.has_brain() ? eng.brain_base_tok_ids.size() : 0)
                << ",\"brain_mount_ms\":" << mbuf
@@ -530,7 +667,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
         }
 
         // ---- OpenAI /v1/models & Web UI /api/models ----
-        if (req.rfind("GET /v1/models", 0) == 0) {
+        if (req.rfind("GET /v1/models", 0) == 0 || req.rfind("GET /models", 0) == 0) {
             auto avail = discover_local_models(models_dir, active_spec, active_name);
             std::ostringstream os;
             os << "{\"object\":\"list\",\"data\":[";
@@ -585,6 +722,11 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
             reply_http(200, brains_status_json()); continue;
         }
         if (req.rfind("POST /api/brain/reset", 0) == 0) {
+            if (use_batch_sched) {
+                batch_sched.cancel_all();
+                reply_http(200, "{\"ok\":true,\"batch_mode\":\"continuous\"}");
+                continue;
+            }
             bg.cancel_req.store(true);
             if (bg_worker.joinable()) bg_worker.join();
             std::lock_guard<std::mutex> lk(gpu_mu);
@@ -638,6 +780,10 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
             continue;
         }
         if (req.rfind("POST /api/switch", 0) == 0) {
+            if (use_batch_sched) {
+                reply_http(400, "{\"ok\":false,\"error\":\"hot-switch disabled while --slots > 1 continuous batching is active\"}");
+                continue;
+            }
             bg.cancel_req.store(true);
             if (bg_worker.joinable()) bg_worker.join();
             std::string target = extract_json_string_field(body_str, "model");
@@ -863,6 +1009,117 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
             double temp = 0.2;
             parse_ollama_options(body_str, eng.max_ctx, 0.2, max_tok, temp);
             std::string req_model = extract_json_string_field(body_str, "model");
+
+            if (use_batch_sched) {
+                std::string mname_copy = active_name;
+                std::thread([&, cli, body = std::move(body_str), is_gen, stream, think, max_tok, temp, mname_copy]() {
+                    std::vector<std::pair<std::string, std::string>> msgs;
+                    if (is_gen) {
+                        std::string sys = extract_json_string_field(body, "system");
+                        std::string pr  = extract_json_string_field(body, "prompt");
+                        if (!sys.empty()) msgs.push_back({"system", sys});
+                        msgs.push_back({"user", pr});
+                    } else {
+                        msgs = parse_messages(body);
+                    }
+                    bool raw_mode = is_gen && ModelConfig::get_bool(body, "raw", false);
+                    std::vector<int> ids = raw_mode
+                        ? tok.encode(extract_json_string_field(body, "prompt"))
+                        : tok.encode(format_chat_msgs(tok, eng.model.cfg, msgs, think));
+                    if (ids.empty()) ids.push_back(1);
+                    SlotSamplingParams sp{};
+                    sp.temp            = std::max(0.0f, (float)temp);
+                    sp.top_p           = eng.samp_top_p;
+                    sp.top_k           = eng.samp_top_k;
+                    sp.repeat_penalty  = eng.samp_rep_pen;
+                    sp.enable_thinking = think;
+                    auto t_sub = std::chrono::steady_clock::now();
+                    auto chan = submit_batch_req(std::move(ids), max_tok, sp);
+                    if (stream) {
+                        std::string sh = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-cache\r\n"
+                                         "X-Accel-Buffering: no\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+                        if (!send_all(cli, sh.data(), sh.size())) {
+                            chan->cancel->store(true, std::memory_order_release);
+                            oro_close_sock(cli);
+                            return;
+                        }
+                        bool broken = false;
+                        while (!broken) {
+                            std::deque<std::string> local_pieces;
+                            bool is_done = false;
+                            {
+                                std::unique_lock<std::mutex> lk(chan->mu);
+                                chan->cv.wait_for(lk, std::chrono::milliseconds(100), [&]() {
+                                    return !chan->pieces.empty() || chan->done;
+                                });
+                                local_pieces.swap(chan->pieces);
+                                is_done = chan->done;
+                            }
+                            if (oro_client_disconnected(cli)) {
+                                broken = true;
+                                chan->cancel->store(true, std::memory_order_release);
+                                break;
+                            }
+                            for (const auto& piece : local_pieces) {
+                                std::string line = is_gen
+                                    ? ollama_generate_chunk_json(mname_copy, piece, false)
+                                    : ollama_chat_chunk_json(mname_copy, piece, false);
+                                if (!send_all(cli, line.data(), line.size())) {
+                                    broken = true;
+                                    chan->cancel->store(true, std::memory_order_release);
+                                    break;
+                                }
+                            }
+                            if (broken || is_done) break;
+                        }
+                        if (!broken) {
+                            SlotMetrics m{};
+                            { std::lock_guard<std::mutex> lk(chan->mu); m = chan->metrics; }
+                            uint64_t tot_ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now() - t_sub).count();
+                            uint64_t pf_ns = (uint64_t)(m.ttft_ms * 1e6);
+                            uint64_t eval_ns = (tot_ns > pf_ns) ? (tot_ns - pf_ns) : 1ULL;
+                            std::string fin = is_gen
+                                ? ollama_generate_chunk_json(mname_copy, "", true, (size_t)m.prompt_toks, m.gen_toks, pf_ns, eval_ns)
+                                : ollama_chat_chunk_json(mname_copy, "", true, (size_t)m.prompt_toks, m.gen_toks, pf_ns, eval_ns);
+                            send_all(cli, fin.data(), fin.size());
+                        }
+                        oro_close_sock(cli);
+                    } else {
+                        while (true) {
+                            bool is_done = false;
+                            {
+                                std::unique_lock<std::mutex> lk(chan->mu);
+                                chan->cv.wait_for(lk, std::chrono::milliseconds(150), [&]() { return chan->done; });
+                                is_done = chan->done;
+                            }
+                            if (is_done) break;
+                            if (oro_client_disconnected(cli)) {
+                                chan->cancel->store(true, std::memory_order_release);
+                                oro_close_sock(cli);
+                                return;
+                            }
+                        }
+                        SlotMetrics m{};
+                        { std::lock_guard<std::mutex> lk(chan->mu); m = chan->metrics; }
+                        uint64_t tot_ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now() - t_sub).count();
+                        uint64_t pf_ns = (uint64_t)(m.ttft_ms * 1e6);
+                        uint64_t eval_ns = (tot_ns > pf_ns) ? (tot_ns - pf_ns) : 1ULL;
+                        std::string resp = is_gen
+                            ? ollama_generate_chunk_json(mname_copy, m.full_text, true, (size_t)m.prompt_toks, m.gen_toks, pf_ns, eval_ns)
+                            : ollama_chat_chunk_json(mname_copy, m.full_text, true, (size_t)m.prompt_toks, m.gen_toks, pf_ns, eval_ns);
+                        std::ostringstream os;
+                        os << "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
+                           << "Access-Control-Allow-Origin: *\r\nContent-Length: " << resp.size()
+                           << "\r\nConnection: close\r\n\r\n" << resp;
+                        std::string s = os.str();
+                        send_all(cli, s.data(), s.size());
+                        oro_close_sock(cli);
+                    }
+                }).detach();
+                continue;
+            }
 
             bg.cancel_req.store(true);
             if (bg_worker.joinable()) bg_worker.join();
@@ -1302,7 +1559,202 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
         }
 
         // ---- OpenAI POST /v1/chat/completions ----
-        if (req.rfind("POST /v1/chat/completions", 0) == 0 && hdr_end != std::string::npos) {
+        if ((req.rfind("POST /v1/chat/completions", 0) == 0 || req.rfind("POST /chat/completions", 0) == 0) && hdr_end != std::string::npos) {
+            if (use_batch_sched) {
+                std::string mname_copy = active_name;
+                std::thread([&, cli, body = std::move(body_str), mname_copy]() {
+                    auto msgs = parse_messages(body);
+                    auto tools = parse_openai_tools(body);
+                    if (msgs.empty()) {
+                        std::string prompt;
+                        size_t cp = body.rfind("\"content\"");
+                        if (cp != std::string::npos) {
+                            size_t q = body.find('"', body.find(':', cp) + 1);
+                            if (q != std::string::npos) BpeTokenizer::parse_json_str(body, q, prompt);
+                        }
+                        msgs.push_back({"user", prompt});
+                    }
+                    int max_tok = eng.max_ctx_per_slot();
+                    {
+                        int req_mt = 0;
+                        if (top_level_json_try_int(body, "max_completion_tokens", req_mt) ||
+                            top_level_json_try_int(body, "max_tokens", req_mt)) {
+                            max_tok = std::max(1, std::min(eng.max_ctx_per_slot(), req_mt));
+                        }
+                    }
+                    SlotSamplingParams sp{};
+                    sp.temp            = std::max(0.0f, (float)top_level_json_double(body, "temperature", 0.2));
+                    sp.top_p           = std::clamp((float)top_level_json_double(body, "top_p", (double)eng.samp_top_p), 0.05f, 1.0f);
+                    sp.top_k           = std::max(1, top_level_json_int(body, "top_k", eng.samp_top_k));
+                    sp.repeat_penalty  = std::max(1.0f, (float)top_level_json_double(body, "repeat_penalty", (double)eng.samp_rep_pen));
+                    bool stream        = top_level_json_bool(body, "stream", false);
+                    bool think         = parse_request_think_flag(body);
+                    sp.enable_thinking = think;
+
+                    std::string formatted = format_chat_msgs(tok, eng.model.cfg, msgs, think, tools);
+                    const bool is_harmony = is_harmony_tokenizer(tok);
+                    const bool start_in_reasoning = opens_reasoning_prefix(tok, eng.model.cfg, think);
+                    std::vector<int> ids = tok.encode(formatted);
+                    if (ids.empty()) ids.push_back(1);
+
+                    long long ts = (long long)std::time(nullptr);
+                    std::string cid = "chatcmpl-orochi-" + std::to_string(ts);
+                    std::string model_esc = json_escape(mname_copy);
+
+                    auto chan = submit_batch_req(std::move(ids), max_tok, sp);
+
+                    if (stream) {
+                        std::string sh = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+                                         "X-Accel-Buffering: no\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+                        if (!send_all(cli, sh.data(), sh.size())) {
+                            chan->cancel->store(true, std::memory_order_release);
+                            oro_close_sock(cli);
+                            return;
+                        }
+                        std::string role_ev = "data: {\"id\":\"" + cid + "\",\"object\":\"chat.completion.chunk\",\"created\":"
+                                            + std::to_string(ts) + ",\"model\":\"" + model_esc
+                                            + "\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n";
+                        if (!send_all(cli, role_ev.data(), role_ev.size())) {
+                            chan->cancel->store(true, std::memory_order_release);
+                            oro_close_sock(cli);
+                            return;
+                        }
+
+                        StreamChannelSplitter splitter(start_in_reasoning, is_harmony);
+                        bool conn_broken = false;
+                        auto emit_delta = [&](const char* field_name, const std::string& chunk_txt) {
+                            if (chunk_txt.empty() || conn_broken) return;
+                            std::string ev = "data: {\"id\":\"" + cid + "\",\"object\":\"chat.completion.chunk\",\"created\":"
+                                           + std::to_string(ts) + ",\"model\":\"" + model_esc
+                                           + "\",\"choices\":[{\"index\":0,\"delta\":{\"" + std::string(field_name) + "\":\""
+                                           + json_escape(chunk_txt) + "\"},\"finish_reason\":null}]}\n\n";
+                            if (!send_all(cli, ev.data(), ev.size())) {
+                                conn_broken = true;
+                                chan->cancel->store(true, std::memory_order_release);
+                            }
+                        };
+
+                        auto last_io = std::chrono::steady_clock::now();
+                        while (!conn_broken) {
+                            std::deque<std::string> local_pieces;
+                            bool send_hb = false;
+                            bool is_done = false;
+                            {
+                                std::unique_lock<std::mutex> lk(chan->mu);
+                                chan->cv.wait_for(lk, std::chrono::milliseconds(100), [&]() {
+                                    return !chan->pieces.empty() || chan->heartbeat_pending || chan->done;
+                                });
+                                local_pieces.swap(chan->pieces);
+                                send_hb = chan->heartbeat_pending;
+                                chan->heartbeat_pending = false;
+                                is_done = chan->done;
+                            }
+                            if (oro_client_disconnected(cli)) {
+                                conn_broken = true;
+                                chan->cancel->store(true, std::memory_order_release);
+                                break;
+                            }
+                            for (const auto& piece : local_pieces) {
+                                std::string out_r, out_c;
+                                splitter.push(piece, out_r, out_c);
+                                if (!out_r.empty()) emit_delta("reasoning_content", out_r);
+                                if (!out_c.empty()) emit_delta("content", out_c);
+                                if (conn_broken) break;
+                                last_io = std::chrono::steady_clock::now();
+                            }
+                            if (conn_broken || is_done) break;
+                            auto now = std::chrono::steady_clock::now();
+                            if (send_hb || std::chrono::duration<double, std::milli>(now - last_io).count() >= 1500.0) {
+                                static const char kHb[] = ": keep-alive\n\n";
+                                if (!send_all(cli, kHb, sizeof(kHb) - 1)) {
+                                    conn_broken = true;
+                                    chan->cancel->store(true, std::memory_order_release);
+                                    break;
+                                }
+                                last_io = now;
+                            }
+                        }
+
+                        SlotMetrics m{};
+                        { std::lock_guard<std::mutex> lk(chan->mu); m = chan->metrics; }
+                        if (!conn_broken) {
+                            std::string out_r, out_c;
+                            splitter.flush(out_r, out_c);
+                            if (!out_r.empty()) emit_delta("reasoning_content", out_r);
+                            if (!out_c.empty()) emit_delta("content", out_c);
+                        }
+                        if (!conn_broken) {
+                            const char* fr = m.hit_eos ? "stop" : "length";
+                            char tail[384];
+                            std::snprintf(tail, sizeof(tail),
+                                "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"%s\"}],"
+                                "\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":%d,\"total_tokens\":%d},"
+                                "\"orochi_slot_id\":%d,\"orochi_ttft_ms\":%.1f,\"orochi_tps\":%.2f,\"orochi_vram_gib\":%.3f}\n\ndata: [DONE]\n\n",
+                                fr, m.prompt_toks, m.gen_toks, m.prompt_toks + m.gen_toks,
+                                m.slot_id, m.ttft_ms, m.dec_tps, eng.vram_used_gib);
+                            std::string fin = "data: {\"id\":\"" + cid + "\",\"object\":\"chat.completion.chunk\",\"created\":"
+                                            + std::to_string(ts) + ",\"model\":\"" + model_esc + tail;
+                            send_all(cli, fin.data(), fin.size());
+                        }
+                        printf("[OROCHI VK /v1 slot=%d] stream=true pf=%d (%.1f t/s) ttft=%.0fms | gen=%d tok @ %.2f tok/s%s\n",
+                               m.slot_id, m.prompt_toks, m.pf_tps, m.ttft_ms, m.gen_toks, m.dec_tps,
+                               conn_broken ? " [CANCELLED]" : "");
+                        fflush(stdout);
+                        oro_close_sock(cli);
+                        return;
+                    }
+
+                    // Non-streaming OpenAI POST /v1/chat/completions
+                    while (true) {
+                        bool is_done = false;
+                        {
+                            std::unique_lock<std::mutex> lk(chan->mu);
+                            chan->cv.wait_for(lk, std::chrono::milliseconds(150), [&]() { return chan->done; });
+                            is_done = chan->done;
+                        }
+                        if (is_done) break;
+                        if (oro_client_disconnected(cli)) {
+                            chan->cancel->store(true, std::memory_order_release);
+                            oro_close_sock(cli);
+                            return;
+                        }
+                    }
+                    SlotMetrics m{};
+                    { std::lock_guard<std::mutex> lk(chan->mu); m = chan->metrics; }
+                    std::string reasoning_out, content_out;
+                    split_reasoning_and_content(m.full_text, start_in_reasoning, is_harmony, reasoning_out, content_out);
+                    std::string msg_json = "{\"role\":\"assistant\",\"content\":\"" + json_escape(content_out) + "\"";
+                    if (!reasoning_out.empty()) {
+                        msg_json += ",\"reasoning_content\":\"" + json_escape(reasoning_out) + "\"";
+                    }
+                    msg_json += "}";
+                    const char* fr = m.hit_eos ? "stop" : "length";
+                    char meta[384];
+                    std::snprintf(meta, sizeof(meta),
+                        ",\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":%d,\"total_tokens\":%d},"
+                        "\"timings\":{\"prompt_per_second\":%.2f,\"predicted_per_second\":%.2f,\"ttft_ms\":%.1f,\"slot_id\":%d},"
+                        "\"orochi_tps\":%.2f,\"orochi_vram_gib\":%.3f}",
+                        m.prompt_toks, m.gen_toks, m.prompt_toks + m.gen_toks,
+                        m.pf_tps, m.dec_tps, m.ttft_ms, m.slot_id,
+                        m.dec_tps, eng.vram_used_gib);
+                    std::string resp = "{\"id\":\"" + cid + "\",\"object\":\"chat.completion\",\"created\":"
+                                     + std::to_string(ts) + ",\"model\":\"" + model_esc
+                                     + "\",\"choices\":[{\"index\":0,\"message\":" + msg_json
+                                     + ",\"finish_reason\":\"" + fr + "\"}]" + meta;
+                    std::ostringstream os;
+                    os << "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
+                       << "Access-Control-Allow-Origin: *\r\nContent-Length: " << resp.size()
+                       << "\r\nConnection: close\r\n\r\n" << resp;
+                    std::string wire = os.str();
+                    send_all(cli, wire.data(), wire.size());
+                    printf("[OROCHI VK /v1 slot=%d] stream=false pf=%d (%.1f t/s) ttft=%.0fms | gen=%d tok @ %.2f tok/s\n",
+                           m.slot_id, m.prompt_toks, m.pf_tps, m.ttft_ms, m.gen_toks, m.dec_tps);
+                    fflush(stdout);
+                    oro_close_sock(cli);
+                }).detach();
+                continue;
+            }
+
             std::string body = body_str;
             auto msgs = parse_messages(body);
             auto tools = parse_openai_tools(body);

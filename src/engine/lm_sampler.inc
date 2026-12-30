@@ -1,5 +1,8 @@
 // lm_sampler.inc — Two-stage LM head projection and top-k/top-p/min-p token sampling
-    int cpu_lm_sample(const float* x, const float* precomputed_scores = nullptr) {
+    int cpu_lm_sample_slot(const float* x, const float* precomputed_scores,
+                           float use_temp, int use_top_k, float use_top_p,
+                           float use_rep_pen, float use_pres_pen, float use_min_p,
+                           std::vector<int>& slot_recent, std::mt19937_64& slot_rng) {
         const auto& C = model.cfg;
         int H = C.hidden_size, V = C.vocab_size;
         const float* sc_buf = precomputed_scores;
@@ -165,19 +168,19 @@
                 }
             }
         });
-        if (!recent_toks.empty()) {
-            size_t n_rec = recent_toks.size();
-            if (samp_rep_pen > 1.0f || samp_pres_pen > 0.0f) {
+        if (!slot_recent.empty()) {
+            size_t n_rec = slot_recent.size();
+            if (use_rep_pen > 1.0f || use_pres_pen > 0.0f) {
                 size_t ws = (n_rec > 192) ? (n_rec - 192) : 0;
                 for (size_t i = 0; i < top.size(); ++i) {
                     int tid = top[i].second;
                     int cnt = 0;
-                    for (size_t j = ws; j < n_rec; ++j) { if (recent_toks[j] == tid) cnt++; }
+                    for (size_t j = ws; j < n_rec; ++j) { if (slot_recent[j] == tid) cnt++; }
                     if (cnt > 0) {
-                        if (samp_rep_pen > 1.0f) {
-                            if (exact_sc[i] > 0.0f) exact_sc[i] /= samp_rep_pen; else exact_sc[i] *= samp_rep_pen;
+                        if (use_rep_pen > 1.0f) {
+                            if (exact_sc[i] > 0.0f) exact_sc[i] /= use_rep_pen; else exact_sc[i] *= use_rep_pen;
                         }
-                        exact_sc[i] -= samp_pres_pen;
+                        exact_sc[i] -= use_pres_pen;
                     }
                 }
             }
@@ -185,11 +188,11 @@
             if (n_rec >= 3) {
                 for (size_t i = 0; i < top.size(); ++i) {
                     int tid = top[i].second;
-                    if (recent_toks[n_rec - 1] == tid && recent_toks[n_rec - 2] == tid && recent_toks[n_rec - 3] == tid) {
+                    if (slot_recent[n_rec - 1] == tid && slot_recent[n_rec - 2] == tid && slot_recent[n_rec - 3] == tid) {
                         exact_sc[i] -= 100.0f;
                     }
-                    if (n_rec >= 6 && recent_toks[n_rec - 2] == tid && recent_toks[n_rec - 4] == tid && recent_toks[n_rec - 6] == tid &&
-                        recent_toks[n_rec - 1] == recent_toks[n_rec - 3] && recent_toks[n_rec - 3] == recent_toks[n_rec - 5]) {
+                    if (n_rec >= 6 && slot_recent[n_rec - 2] == tid && slot_recent[n_rec - 4] == tid && slot_recent[n_rec - 6] == tid &&
+                        slot_recent[n_rec - 1] == slot_recent[n_rec - 3] && slot_recent[n_rec - 3] == slot_recent[n_rec - 5]) {
                         exact_sc[i] -= 50.0f;
                     }
                 }
@@ -202,18 +205,18 @@
                     if ((size_t)(reps * P) > n_rec) continue;
                     int eq = 0;
                     for (int k = 0; k < P; ++k) {
-                        int t0 = recent_toks[n_rec - 1 - k];
+                        int t0 = slot_recent[n_rec - 1 - k];
                         bool all_eq = true;
                         for (int r = 1; r < reps; ++r) {
-                            if (recent_toks[n_rec - 1 - k - r * P] != t0) { all_eq = false; break; }
+                            if (slot_recent[n_rec - 1 - k - r * P] != t0) { all_eq = false; break; }
                         }
                         if (all_eq) eq++;
                     }
                     // Strict exact match for P<12; at most 1 differing token for P>=12 (never fires on normal unit test boilerplate!)
                     int tol = (P < 12) ? 0 : 1;
                     if (eq >= P - tol) {
-                        int ban_t = recent_toks[n_rec - P];
-                        int ban_t2 = recent_toks[n_rec - 2 * P];
+                        int ban_t = slot_recent[n_rec - P];
+                        int ban_t2 = slot_recent[n_rec - 2 * P];
                         for (size_t i = 0; i < top.size(); ++i) {
                             if (top[i].second == ban_t || top[i].second == ban_t2) { exact_sc[i] -= 45.0f; }
                         }
@@ -224,51 +227,58 @@
             // Code-Safe Global Verbatim Loop Guard (window 768, span >=48 tokens — closes 49..95 token blind spot!)
             if (n_rec >= 64) {
                 size_t lws = (n_rec > 768) ? (n_rec - 768) : 0;
-                int last_t = recent_toks[n_rec - 1];
+                int last_t = slot_recent[n_rec - 1];
                 int mpos96[32]; int n_mp96 = 0;
                 for (size_t q = lws + 47; q + 1 < n_rec; ++q) {
-                    if (recent_toks[q] != last_t) continue;
+                    if (slot_recent[q] != last_t) continue;
                     int ml = 1;
                     while (ml < 48 && q >= (size_t)ml && n_rec > (size_t)ml &&
-                           recent_toks[q - ml] == recent_toks[n_rec - 1 - ml]) ++ml;
+                           slot_recent[q - ml] == slot_recent[n_rec - 1 - ml]) ++ml;
                     if (ml >= 48 && n_mp96 < 32) mpos96[n_mp96++] = (int)q;
                 }
                 if (n_mp96 > 0) {
                     for (size_t i = 0; i < top.size(); ++i) {
                         int tid = top[i].second;
                         for (int m = 0; m < n_mp96; ++m) {
-                            if (recent_toks[mpos96[m] + 1] == tid) { exact_sc[i] -= 60.0f; break; }
+                            if (slot_recent[mpos96[m] + 1] == tid) { exact_sc[i] -= 60.0f; break; }
                         }
                     }
                 }
             }
         }
         int chosen = top[0].second;
-        if (samp_temp <= 1e-4f) {
+        if (use_temp <= 1e-4f) {
             float bs = -1e30f;
             for (size_t i = 0; i < top.size(); ++i) if (exact_sc[i] > bs) { bs = exact_sc[i]; chosen = top[i].second; }
         } else {
             std::vector<std::pair<float, int>> cand(top.size());
             for (size_t i = 0; i < top.size(); ++i) cand[i] = {exact_sc[i], top[i].second};
-            int klim = std::min<int>((int)cand.size(), std::max(1, samp_top_k));
+            int klim = std::min<int>((int)cand.size(), std::max(1, use_top_k));
             std::partial_sort(cand.begin(), cand.begin() + klim, cand.end(), [](const auto& a, const auto& b){ return a.first > b.first; });
-            float ml = cand[0].first, invt = 1.0f / samp_temp, sp = 0.0f;
+            float ml = cand[0].first, invt = 1.0f / use_temp, sp = 0.0f;
             std::vector<float> pr(klim);
             for (int i = 0; i < klim; ++i) { pr[i] = std::exp((cand[i].first - ml) * invt); sp += pr[i]; }
             for (int i = 0; i < klim; ++i) pr[i] /= sp;
-            float min_p_thresh = (samp_min_p > 0.0f) ? (pr[0] * samp_min_p) : 0.0f;
+            float min_p_thresh = (use_min_p > 0.0f) ? (pr[0] * use_min_p) : 0.0f;
             float cum = 0.0f; int cut = klim;
             for (int i = 0; i < klim; ++i) {
                 if (i > 0 && pr[i] < min_p_thresh) { cut = i; break; }
                 cum += pr[i];
-                if (cum >= samp_top_p) { cut = i + 1; break; }
+                if (cum >= use_top_p) { cut = i + 1; break; }
             }
             float np = 0.0f; for (int i = 0; i < cut; ++i) np += pr[i];
-            float r = std::uniform_real_distribution<float>(0.0f, np)(rng), acc = 0.0f;
+            float r = std::uniform_real_distribution<float>(0.0f, np)(slot_rng), acc = 0.0f;
             chosen = cand[cut - 1].second;
             for (int i = 0; i < cut; ++i) { acc += pr[i]; if (r <= acc) { chosen = cand[i].second; break; } }
         }
-        recent_toks.push_back(chosen);
+        slot_recent.push_back(chosen);
         return chosen;
+    }
+
+    int cpu_lm_sample(const float* x, const float* precomputed_scores = nullptr) {
+        return cpu_lm_sample_slot(x, precomputed_scores,
+                                  samp_temp, samp_top_k, samp_top_p,
+                                  samp_rep_pen, samp_pres_pen, samp_min_p,
+                                  recent_toks, rng);
     }
 

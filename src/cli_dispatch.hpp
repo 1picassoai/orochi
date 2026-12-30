@@ -23,6 +23,8 @@ struct CliOptions {
     bool spec_set = false;
     int port = 0;
     int ctx = 0;
+    int slots = 1;
+    bool slots_set = false;
     int max_tok = 32768;
     int hot_neurons = 512;
     int warm_mode = 3;

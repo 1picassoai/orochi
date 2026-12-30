@@ -349,7 +349,8 @@ struct MetalForwardExecutor {
                              const int* tok_ids, int B, int pos0, bool skip_lm,
                              TargetDist* out_dists, bool force_greedy = false,
                              const HiddenTapSpec* tap = nullptr,
-                             const TreeSpecPC* tree_pc = nullptr) {
+                             const TreeSpecPC* tree_pc = nullptr,
+                             int slot_id = 0) {
         if (B <= 0) return;
         const int b_lim = skip_lm ? METAL_MAX_PF_B : METAL_MAX_B;
         if (B > b_lim) B = b_lim;
@@ -490,8 +491,10 @@ struct MetalForwardExecutor {
 
                 // Fused K/V Norm + RoPE + INT8 KV write (supports DraftTree RoPE depth when tree_pc->enabled!)
                 const bool use_tree = (tree_pc && tree_pc->enabled != 0u && B > 1);
+                const uint64_t layer_kv_i8 = kv.slot_off_i8(li, slot_id);
+                const uint64_t layer_kv_sc = kv.slot_off_sc(li, slot_id);
                 {
-                    KvWritePC pc{kv.kv_off_i8[li], kv.kv_off_sc[li],
+                    KvWritePC pc{layer_kv_i8, layer_kv_sc,
                                  (uint32_t)B, (uint32_t)pos0, nkv, hd, rd, kv.kv_max_slots[li],
                                  LW.is_sliding ? 1u : 0u, LW.has_qk_norm ? 1u : 0u, opw,
                                  C.has_v_norm ? 1u : 0u, C.rms_norm_eps, theta};
@@ -518,7 +521,7 @@ struct MetalForwardExecutor {
                         uint32_t g_mul = std::max(1u, nq / std::max(1u, nkv));
                         bool use_4q = ((g_mul % 4u) == 0u && (nq % 4u) == 0u);
                         uint32_t sp = ATTN_SPLIT_S;
-                        AttnPC pc{kv.kv_off_i8[li], kv.kv_off_sc[li],
+                        AttnPC pc{layer_kv_i8, layer_kv_sc,
                                   1u, (uint32_t)pos0, nq, nkv, hd, rd, kv.kv_max_slots[li], win,
                                   LW.has_qk_norm ? 1u : 0u, C.has_q_gate ? 1u : 0u, opw, sp,
                                   C.rms_norm_eps, theta, asc, 0.0f};
@@ -549,7 +552,7 @@ struct MetalForwardExecutor {
                                               kv.kv_max_slots[li] >= 128u &&
                                               (win > 0u || ((uint32_t)pos0 + (uint32_t)B) <= kv.kv_max_slots[li]));
                         bool use_b4q = (B >= 2 && (nq % 4u) == 0u && (g_mul % 4u) == 0u && hd <= 128u);
-                        AttnPC pc{kv.kv_off_i8[li], kv.kv_off_sc[li],
+                        AttnPC pc{layer_kv_i8, layer_kv_sc,
                                   (uint32_t)B, (uint32_t)pos0, nq, nkv, hd, rd, kv.kv_max_slots[li], win,
                                   LW.has_qk_norm ? 1u : 0u, C.has_q_gate ? 1u : 0u, opw, 0u,
                                   C.rms_norm_eps, theta, asc, 0.0f};
@@ -966,8 +969,8 @@ struct MetalForwardExecutor {
                         run_mat(LW.mlp_warm_u, buf_xn_rot, buf_u_warm);
                         run_vec(buf_h_warm, buf_u_warm, (uint32_t)(B * LW.k_warm), act_mode);
 
-                        // Causally warm-initialize Moving Markov EMA (skip when DFlash-2 is active to save 3.84 ms/step!)
-                        if (has_hi1_popcnt && buf_ema && !has_dflash) {
+                        // Causally warm-initialize Moving Markov EMA (skip when DFlash-2 or multi-slot is active!)
+                        if (has_hi1_popcnt && buf_ema && !has_dflash && kv.num_slots == 1) {
                             ExactHEmaPC epc{kw_u, kw_u, kw_u, (uint32_t)((size_t)li * (size_t)kw_stride),
                                             0.70f, 0.30f, 1u, (uint32_t)B};
                             [enc setComputePipelineState:mctx.pso_ema_dense_1tg];
@@ -1085,6 +1088,310 @@ struct MetalForwardExecutor {
                 for (int b = 0; b < B; ++b) {
                     out_dists[b] = compute_target_dist(model, sampler, b, force_greedy,
                                                        (b > 0) ? (tok_ids + 1) : nullptr, b);
+                }
+            }
+        }
+    }
+
+    // TRUE Multi-User Batched GPU Decode: B active independent slots (1..METAL_MAX_B) in ONE Metal command buffer!
+    // Every weight projection (QKV, O, Gate/Up/Down, LM Head) dispatches as ONE batched GEMM reading weights ONCE
+    // from Unified Memory across all B users; RoPE + KV-store + GQA attention dispatch grid.z = B with isolated
+    // per-slot KV slabs (slot_ids[b], slot_pos[b]) -> ZERO cross-slot KV bleed!
+    void forward_decode_batch(const MetalContext& mctx, const MetalModel& model, const MetalKVCache& kv,
+                              const int* tok_ids, const int* slot_ids, const int* slot_pos, int B,
+                              const TokenSampler* const* slot_samplers,
+                              TargetDist* out_dists, bool force_greedy = false) {
+        if (B <= 0 || !tok_ids || !slot_ids || !slot_pos) return;
+        if (B > METAL_MAX_B) B = METAL_MAX_B;
+
+        @autoreleasepool {
+            const auto& C = model.cfg;
+            const int H = C.hidden_size, L = C.num_hidden_layers;
+            const uint32_t opw = C.one_plus_w_norm ? 1u : 0u;
+            const float post_eps = (C.post_norm_eps > 0.0f) ? C.post_norm_eps : C.rms_norm_eps;
+            const uint32_t act_mode = C.use_gelu ? 1u : 0u;
+            const bool h_mod128 = ((H & 127) == 0);
+
+            float* x_ptr = (float*)buf_x.contents;
+            for (int b = 0; b < B; ++b) {
+                model.lookup_embed_f32(tok_ids[b], x_ptr + (size_t)b * H);
+            }
+
+            // Entire multi-user decode step (all L layers + Final Norm + Batched LM Head) in ONE command buffer!
+            id<MTLCommandBuffer> cb = [mctx.queue commandBuffer];
+            id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+
+            auto run_rmsnorm = [&](id<MTLBuffer> in_b, id<MTLBuffer> w_b, id<MTLBuffer> out_b, float eps) {
+                RmsNormPC pc{(uint32_t)H, w_b ? 1u : 0u, opw, eps, 0u, 0u, 0u, 0u};
+                [enc setComputePipelineState:mctx.pso_rmsnorm];
+                [enc setBuffer:in_b offset:0 atIndex:0];
+                [enc setBuffer:(w_b ? w_b : in_b) offset:0 atIndex:1];
+                [enc setBuffer:out_b offset:0 atIndex:2];
+                [enc setBytes:&pc length:sizeof(pc) atIndex:3];
+                [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+            };
+
+            auto run_rmsnorm_fwht = [&](id<MTLBuffer> in_b, id<MTLBuffer> w_b, id<MTLBuffer> y_norm_b,
+                                        id<MTLBuffer> y_rot_b, float eps, uint32_t write_norm) {
+                RmsNormPC pc{(uint32_t)H, w_b ? 1u : 0u, opw, eps, 0u, 0u, write_norm, 0u};
+                [enc setComputePipelineState:mctx.pso_rmsnorm_fwht];
+                [enc setBuffer:in_b offset:0 atIndex:0];
+                [enc setBuffer:(w_b ? w_b : in_b) offset:0 atIndex:1];
+                [enc setBuffer:y_norm_b offset:0 atIndex:2];
+                [enc setBuffer:y_rot_b offset:0 atIndex:3];
+                [enc setBytes:&pc length:sizeof(pc) atIndex:4];
+                [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)B, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            };
+
+            auto run_fwht = [&](id<MTLBuffer> in_b, id<MTLBuffer> out_b, uint32_t total_n) {
+                FwhtPC pc{total_n, 0u};
+                [enc setComputePipelineState:mctx.pso_fwht128];
+                [enc setBuffer:in_b offset:0 atIndex:0];
+                [enc setBuffer:out_b offset:0 atIndex:1];
+                [enc setBytes:&pc length:sizeof(pc) atIndex:2];
+                [enc dispatchThreadgroups:MTLSizeMake((total_n + 511u) / 512u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            };
+
+            auto run_act_fwht = [&](id<MTLBuffer> a_b, id<MTLBuffer> b_b, id<MTLBuffer> out_b, uint32_t total_n, uint32_t mode) {
+                FwhtPC pc{total_n, mode};
+                [enc setComputePipelineState:mctx.pso_act_fwht128];
+                [enc setBuffer:a_b offset:0 atIndex:0];
+                [enc setBuffer:b_b offset:0 atIndex:1];
+                [enc setBuffer:out_b offset:0 atIndex:2];
+                [enc setBytes:&pc length:sizeof(pc) atIndex:3];
+                [enc dispatchThreadgroups:MTLSizeMake((total_n + 511u) / 512u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            };
+
+            auto run_mat = [&](const SlabRef& ref, id<MTLBuffer> x_b, id<MTLBuffer> y_b, uint32_t add_mode = 0u) {
+                MatPC pc{ref.q_off, ref.hi_off, ref.s_off, ref.M, ref.K, (uint32_t)B, ref.M, 0u, ref.K, add_mode, 1.0f};
+                id<MTLComputePipelineState> pso = nil;
+                NSUInteger ng = 0;
+                NSUInteger tpg = 128;
+                if (B == 1) {
+                    pso = (ref.fmt == 4) ? mctx.pso_gemv_q4 : ((ref.fmt == 3) ? mctx.pso_gemv_s3 : mctx.pso_gemv_s2);
+                    ng = (ref.M + 15u) / 16u;
+                } else {
+                    pso = (ref.fmt == 4) ? mctx.pso_gemm_q4[B] : ((ref.fmt == 3) ? mctx.pso_gemm_s3[B] : mctx.pso_gemm_s2[B]);
+                    ng = (ref.M + mctx.gemm_m_tile - 1u) / mctx.gemm_m_tile;
+                    tpg = (ref.fmt == 4) ? mctx.gemm_q4_tpg : ((ref.fmt == 3) ? mctx.gemm_s3_tpg : mctx.gemm_s2_tpg);
+                }
+                [enc setComputePipelineState:pso];
+                [enc setBuffer:model.q_slabs[ref.slab_id] offset:0 atIndex:0];
+                [enc setBuffer:model.s_slabs[ref.slab_id] offset:0 atIndex:1];
+                [enc setBuffer:x_b offset:0 atIndex:2];
+                [enc setBuffer:y_b offset:0 atIndex:3];
+                [enc setBytes:&pc length:sizeof(pc) atIndex:4];
+                [enc dispatchThreadgroups:MTLSizeMake(ng, 1, 1) threadsPerThreadgroup:MTLSizeMake(tpg, 1, 1)];
+            };
+
+            auto run_vec = [&](id<MTLBuffer> a_b, id<MTLBuffer> b_b, uint32_t N, uint32_t mode) {
+                VecPC pc{N, mode};
+                [enc setComputePipelineState:mctx.pso_vec_ops];
+                [enc setBuffer:a_b offset:0 atIndex:0];
+                [enc setBuffer:b_b offset:0 atIndex:1];
+                [enc setBytes:&pc length:sizeof(pc) atIndex:2];
+                [enc dispatchThreadgroups:MTLSizeMake((N + 255u) / 256u, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+            };
+
+            MultiSlotPC ms{};
+            for (int b = 0; b < B; ++b) {
+                ms.slot_ids[b] = (uint32_t)slot_ids[b];
+                ms.slot_pos[b] = (uint32_t)slot_pos[b];
+            }
+
+            for (int li = 0; li < L; ++li) {
+                const auto& LW = model.layers[li];
+                const uint32_t nq = (uint32_t)C.num_attention_heads;
+                const uint32_t nkv = (uint32_t)LW.n_kv;
+                const uint32_t hd = (uint32_t)LW.head_dim;
+                const uint32_t rd = (uint32_t)C.layer_rot_dim(li);
+                const float theta = C.layer_rope_theta(li);
+                const float asc = (C.attn_scale_override > 0.0f) ? C.attn_scale_override : (1.0f / std::sqrt((float)hd));
+
+                ms.slot_stride_i8 = kv.kv_slot_stride_i8[li];
+                ms.slot_stride_sc = kv.kv_slot_stride_sc[li];
+
+                // 1. Pre-Attention Norm + Batched QKV Projections (weights read ONCE across all B users!)
+                if (LW.wq.fmt == 3 && h_mod128) {
+                    run_rmsnorm_fwht(buf_x, LW.in_ln, buf_xn, buf_xn_rot, C.rms_norm_eps, 1u);
+                } else {
+                    run_rmsnorm(buf_x, LW.in_ln, buf_xn, C.rms_norm_eps);
+                }
+                id<MTLBuffer> q_in = (LW.wq.fmt == 3) ? buf_xn_rot : buf_xn;
+                run_mat(LW.wq, q_in, buf_q);
+                if (C.has_q_gate) run_mat(LW.wgate_q, (LW.wgate_q.fmt == 3) ? buf_xn_rot : buf_xn, buf_g);
+                run_mat(LW.wk, buf_xn, buf_k);
+                run_mat(LW.wv, buf_xn, buf_v);
+
+                // 2. Batched Multi-Slot RoPE + INT8 KV Write (grid.z = B, isolated slot slabs!)
+                {
+                    KvWritePC pc{kv.kv_off_i8[li], kv.kv_off_sc[li],
+                                 (uint32_t)B, 0u, nkv, hd, rd, kv.kv_max_slots[li],
+                                 LW.is_sliding ? 1u : 0u, LW.has_qk_norm ? 1u : 0u, opw,
+                                 C.has_v_norm ? 1u : 0u, C.rms_norm_eps, theta};
+                    [enc setComputePipelineState:mctx.pso_kv_write_slots];
+                    [enc setBuffer:buf_k offset:0 atIndex:0];
+                    [enc setBuffer:buf_v offset:0 atIndex:1];
+                    [enc setBuffer:(LW.k_norm ? LW.k_norm : buf_k) offset:0 atIndex:2];
+                    [enc setBuffer:kv.kv_k_i8 offset:0 atIndex:3];
+                    [enc setBuffer:kv.kv_v_i8 offset:0 atIndex:4];
+                    [enc setBuffer:kv.kv_k_sc offset:0 atIndex:5];
+                    [enc setBuffer:kv.kv_v_sc offset:0 atIndex:6];
+                    [enc setBytes:&pc length:sizeof(pc) atIndex:7];
+                    [enc setBytes:&ms length:sizeof(ms) atIndex:8];
+                    [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)nkv, 1, (NSUInteger)B)
+                        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                }
+
+                // 3. Batched Multi-Slot RoPE + GQA Attention (grid.z = B, Metal 4 NA 4Q + universal 1Q fallback!)
+                {
+                    uint32_t win = LW.is_sliding ? (uint32_t)C.sliding_window : 0u;
+                    uint32_t g_mul = std::max(1u, nq / std::max(1u, nkv));
+                    bool use_4q = ((nq % 4u) == 0u && (g_mul % 4u) == 0u && hd <= 128u);
+                    AttnPC pc{kv.kv_off_i8[li], kv.kv_off_sc[li],
+                              (uint32_t)B, 0u, nq, nkv, hd, rd, kv.kv_max_slots[li], win,
+                              LW.has_qk_norm ? 1u : 0u, C.has_q_gate ? 1u : 0u, opw, 0u,
+                              C.rms_norm_eps, theta, asc, 0.0f};
+                    [enc setComputePipelineState:(use_4q ? mctx.pso_attn_gqa_slots_4q : mctx.pso_attn_gqa_slots_1q)];
+                    [enc setBuffer:buf_q offset:0 atIndex:0];
+                    [enc setBuffer:buf_g offset:0 atIndex:1];
+                    [enc setBuffer:(LW.q_norm ? LW.q_norm : buf_q) offset:0 atIndex:2];
+                    [enc setBuffer:kv.kv_k_i8 offset:0 atIndex:3];
+                    [enc setBuffer:kv.kv_v_i8 offset:0 atIndex:4];
+                    [enc setBuffer:kv.kv_k_sc offset:0 atIndex:5];
+                    [enc setBuffer:kv.kv_v_sc offset:0 atIndex:6];
+                    [enc setBuffer:buf_aout offset:0 atIndex:7];
+                    [enc setBytes:&pc length:sizeof(pc) atIndex:8];
+                    [enc setBytes:&ms length:sizeof(ms) atIndex:9];
+                    NSUInteger gx = use_4q ? (NSUInteger)(nq / 4u) : (NSUInteger)nq;
+                    [enc dispatchThreadgroups:MTLSizeMake(gx, 1, (NSUInteger)B)
+                        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                }
+
+                // 4. Batched O-Proj + Post-Attn Norm + Residual Add
+                const bool has_pa_norm = (LW.has_post_norms && LW.post_attn_ln != nil);
+                if (LW.wo.fmt == 3) {
+                    run_fwht(buf_aout, buf_aout_rot, (uint32_t)(B * (int)nq * (int)hd));
+                    run_mat(LW.wo, buf_aout_rot, has_pa_norm ? buf_sub : buf_x, has_pa_norm ? 0u : 1u);
+                } else {
+                    run_mat(LW.wo, buf_aout, has_pa_norm ? buf_sub : buf_x, has_pa_norm ? 0u : 1u);
+                }
+                if (has_pa_norm) {
+                    run_rmsnorm(buf_sub, LW.post_attn_ln, buf_sub, post_eps);
+                    run_vec(buf_x, buf_sub, (uint32_t)(B * H), 2u);
+                }
+
+                // 5. Batched Pre-MLP Norm (+ FWHT-128)
+                if (LW.k_warm > 0 && h_mod128) {
+                    run_rmsnorm_fwht(buf_x, LW.pre_ff_ln, buf_xn, buf_xn_rot, C.rms_norm_eps, LW.k_hot > 0 ? 1u : 0u);
+                } else {
+                    run_rmsnorm(buf_x, LW.pre_ff_ln, buf_xn, C.rms_norm_eps);
+                    if (LW.k_warm > 0) run_fwht(buf_xn, buf_xn_rot, (uint32_t)(B * H));
+                }
+
+                // 6. Batched 2-Tier MLP (Hot Q4 + Dense Warm SoA S3_G128 — zero cross-user sparsity/EMA bleed!)
+                uint32_t sub_add = 0u;
+                if (LW.k_hot > 0) {
+                    if (B == 1 && LW.mlp_hot_g.fmt == 4 && LW.mlp_hot_u.fmt == 4) {
+                        HotGuPC hpc{LW.mlp_hot_g.q_off, LW.mlp_hot_g.s_off,
+                                    LW.mlp_hot_u.q_off, LW.mlp_hot_u.s_off,
+                                    (uint32_t)LW.k_hot, (uint32_t)H, act_mode, 0u};
+                        [enc setComputePipelineState:mctx.pso_gemv_q4_gu];
+                        [enc setBuffer:model.q_slabs[LW.mlp_hot_g.slab_id] offset:0 atIndex:0];
+                        [enc setBuffer:model.s_slabs[LW.mlp_hot_g.slab_id] offset:0 atIndex:1];
+                        [enc setBuffer:model.q_slabs[LW.mlp_hot_u.slab_id] offset:0 atIndex:2];
+                        [enc setBuffer:model.s_slabs[LW.mlp_hot_u.slab_id] offset:0 atIndex:3];
+                        [enc setBuffer:buf_xn offset:0 atIndex:4];
+                        [enc setBuffer:buf_h_hot offset:0 atIndex:5];
+                        [enc setBytes:&hpc length:sizeof(hpc) atIndex:6];
+                        [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)(((uint32_t)LW.k_hot + 3u) / 4u), 1, 1)
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    } else {
+                        run_mat(LW.mlp_hot_g, buf_xn, buf_h_hot);
+                        run_mat(LW.mlp_hot_u, buf_xn, buf_u_hot);
+                        run_vec(buf_h_hot, buf_u_hot, (uint32_t)(B * LW.k_hot), act_mode);
+                    }
+                    run_mat(LW.mlp_hot_d, buf_h_hot, buf_sub, 0u);
+                    sub_add = 1u;
+                }
+                if (LW.k_warm > 0) {
+                    const uint32_t kw_u = (uint32_t)LW.k_warm;
+                    if (model.down_is_transposed) {
+                        run_mat(LW.mlp_warm_g, buf_xn_rot, buf_h_warm);
+                        run_mat(LW.mlp_warm_u, buf_xn_rot, buf_u_warm);
+                        run_vec(buf_h_warm, buf_u_warm, (uint32_t)(B * LW.k_warm), act_mode);
+
+                        const bool fuse_ff_res = (!LW.has_post_norms || !LW.post_ff_ln) && (sub_add == 0u);
+                        if (B == 1) {
+                            DownPartPC dpc{LW.mlp_warm_d.q_off, LW.mlp_warm_d.hi_off, LW.mlp_warm_d.s_off,
+                                           kw_u, (uint32_t)H, kw_u, DOWN_MAX_SPLIT_K, 0u, fuse_ff_res ? 1u : sub_add};
+                            NSUInteger gx = (NSUInteger)((((uint32_t)H >> 5) + 255u) / 256u);
+                            [enc setComputePipelineState:mctx.pso_gemv_s3_sp_down_p];
+                            [enc setBuffer:model.q_slabs[LW.mlp_warm_d.slab_id] offset:0 atIndex:0];
+                            [enc setBuffer:model.s_slabs[LW.mlp_warm_d.slab_id] offset:0 atIndex:1];
+                            [enc setBuffer:buf_h_warm offset:0 atIndex:2];
+                            [enc setBuffer:buf_down_part offset:0 atIndex:3];
+                            [enc setBuffer:buf_act_ids offset:0 atIndex:4];
+                            [enc setBytes:&dpc length:sizeof(dpc) atIndex:5];
+                            [enc dispatchThreadgroups:MTLSizeMake(gx, (NSUInteger)DOWN_MAX_SPLIT_K, 1)
+                                threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+
+                            [enc setComputePipelineState:mctx.pso_reduce_fwht128];
+                            [enc setBuffer:buf_down_part offset:0 atIndex:0];
+                            [enc setBuffer:(fuse_ff_res ? buf_x : buf_sub) offset:0 atIndex:1];
+                            [enc setBytes:&dpc length:sizeof(dpc) atIndex:2];
+                            [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)((uint32_t)H >> 7), 1, 1)
+                                threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                            if (fuse_ff_res) sub_add = 2u;
+                        } else {
+                            const uint32_t sk = (B <= 8) ? 8u : 4u;
+                            DownBatchPartPC dpc{LW.mlp_warm_d.q_off, LW.mlp_warm_d.hi_off, LW.mlp_warm_d.s_off,
+                                                kw_u, (uint32_t)H, (uint32_t)B, kw_u, sk, 0u, fuse_ff_res ? 1u : sub_add, 0u};
+                            [enc setComputePipelineState:mctx.pso_gemm_s3_down_t_part[B]];
+                            [enc setBuffer:model.q_slabs[LW.mlp_warm_d.slab_id] offset:0 atIndex:0];
+                            [enc setBuffer:model.s_slabs[LW.mlp_warm_d.slab_id] offset:0 atIndex:1];
+                            [enc setBuffer:buf_h_warm offset:0 atIndex:2];
+                            [enc setBuffer:buf_down_part offset:0 atIndex:3];
+                            [enc setBuffer:buf_act_ids offset:0 atIndex:4];
+                            [enc setBytes:&dpc length:sizeof(dpc) atIndex:5];
+                            [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)((uint32_t)H >> 7), (NSUInteger)sk, 1)
+                                threadsPerThreadgroup:MTLSizeMake((NSUInteger)mctx.down_t_part_tpg, 1, 1)];
+
+                            [enc setComputePipelineState:mctx.pso_reduce_fwht128_batch];
+                            [enc setBuffer:buf_down_part offset:0 atIndex:0];
+                            [enc setBuffer:(fuse_ff_res ? buf_x : buf_sub) offset:0 atIndex:1];
+                            [enc setBytes:&dpc length:sizeof(dpc) atIndex:2];
+                            [enc dispatchThreadgroups:MTLSizeMake((NSUInteger)((uint32_t)H >> 7), (NSUInteger)B, 1)
+                                threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                            if (fuse_ff_res) sub_add = 2u;
+                        }
+                    } else {
+                        run_mat(LW.mlp_warm_g, buf_xn_rot, buf_h_warm);
+                        run_mat(LW.mlp_warm_u, buf_xn_rot, buf_u_warm);
+                        run_act_fwht(buf_h_warm, buf_u_warm, buf_h_warm_rot, (uint32_t)(B * LW.k_warm), act_mode);
+                        run_mat(LW.mlp_warm_d, buf_h_warm_rot, buf_sub, sub_add);
+                    }
+                }
+
+                if (sub_add != 2u) {
+                    if (LW.has_post_norms && LW.post_ff_ln) run_rmsnorm(buf_sub, LW.post_ff_ln, buf_sub, post_eps);
+                    run_vec(buf_x, buf_sub, (uint32_t)(B * H), 2u);
+                }
+            }
+
+            // 7. Batched Final RMSNorm + Single-Pass Batched LM Head across all B users!
+            if (out_dists) {
+                run_rmsnorm(buf_x, model.final_norm, buf_xn, C.rms_norm_eps);
+                encode_lm_head_topk(enc, mctx, model, buf_xn, B, C.logit_scale, C.final_logit_softcapping);
+            }
+
+            [enc endEncoding];
+            [cb commit];
+            [cb waitUntilCompleted];
+
+            if (out_dists && slot_samplers) {
+                for (int b = 0; b < B; ++b) {
+                    out_dists[b] = compute_target_dist(model, *slot_samplers[b], b, force_greedy);
                 }
             }
         }
