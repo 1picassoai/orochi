@@ -1790,9 +1790,10 @@
       proofTelemetryRight.textContent = "Waiting";
       return;
     }
+    var shortModel = String(meta.model || state.liveModel).replace(/-Instruct$/i, "");
     proofTelemetryLeft.textContent = meta.live
-      ? "Live GPU · " + meta.model
-      : "Verified GPU Trace · " + meta.model;
+      ? "Live GPU · " + shortModel
+      : "Verified Trace · " + shortModel;
     var parts = [];
     if (meta.ttft > 0) parts.push("TTFT " + meta.ttft + " ms");
     if (meta.tps > 0) parts.push(meta.tps.toFixed(1) + " tok/s");
@@ -2170,13 +2171,13 @@
 
         var afterSystem =
           "You are a local 7B coding model synchronized with OROCHI Synapse KV-Vault invariants extracted by 1T Kimi-K2 from shopforge-commerce. " +
-          "You MUST strictly satisfy ALL 6 repository invariants below in one concise fenced TypeScript code block with zero omissions:\n" +
+          "Output ONE compact fenced TypeScript code block under 38 lines with zero comments and zero prose outside the fence, strictly implementing ALL 6 repository invariants:\n" +
           invariantLines.join("\n");
 
         return callLiveChat(
           afterSystem,
           task.prompt,
-          450,
+          640,
           0.1,
           task.fallbackAfter,
           runId,
