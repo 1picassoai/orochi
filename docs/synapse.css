@@ -753,8 +753,9 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 20px;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 16px;
   background: rgba(6, 6, 9, 0.9);
   border-top: 1px solid var(--hairline);
   backdrop-filter: blur(10px);
@@ -764,7 +765,7 @@ a:focus-visible {
 .syn-telemetry-metrics {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -772,7 +773,7 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-right: 14px;
+  padding-right: 10px;
   border-right: 1px solid var(--hairline);
   flex-shrink: 0;
 }
@@ -784,13 +785,13 @@ a:focus-visible {
 
 .syn-metric-label {
   font-size: 9px;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.08em;
   color: var(--ink-3);
   white-space: nowrap;
 }
 
 .syn-metric-val {
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--ink-1);
   white-space: nowrap;
