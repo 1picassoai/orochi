@@ -28,6 +28,22 @@
   var lastResponseText = "";
   var liveModelLabel = "Qwen2.5-Coder-7B-Instruct";
   var liveGpuLabel = "RTX 4090 24GB";
+  var chatHistory = [];
+
+  function formatTranscript(pendingPrompt, pendingReply) {
+    var parts = [];
+    for (var i = 0; i < chatHistory.length; i++) {
+      var m = chatHistory[i];
+      parts.push((m.role === "user" ? "You: " : "OROCHI: ") + m.content);
+    }
+    if (pendingPrompt) {
+      parts.push("You: " + pendingPrompt);
+    }
+    if (typeof pendingReply === "string") {
+      parts.push("OROCHI: " + pendingReply);
+    }
+    return parts.join("\n\n");
+  }
 
   function stopReveal() {
     if (revealTimer) {
@@ -118,6 +134,10 @@
   function runPrompt(promptText) {
     var clean = String(promptText || "").trim();
     if (!clean) return;
+    if (input) {
+      input.value = "";
+      input.focus();
+    }
 
     if (activeController) {
       try {
@@ -132,9 +152,21 @@
     setBusy(true);
     updateCopyButton("");
     setBadge("Streaming from OROCHI · Vulkan 1.2...", false);
-    setOutput("Connecting to live OROCHI Vulkan 1.2 GPU...", true);
+    setOutput(formatTranscript(clean, "..."), false);
 
     var t0 = performance.now();
+    var reqMessages = [
+      {
+        role: "system",
+        content:
+          "You are OROCHI, a concise systems and software engineering assistant. Answer clearly with clean, working code when asked.",
+      },
+    ];
+    var recent = chatHistory.slice(-6);
+    for (var r = 0; r < recent.length; r++) {
+      reqMessages.push(recent[r]);
+    }
+    reqMessages.push({ role: "user", content: clean });
 
     fetch("/api/live-chat", {
       method: "POST",
@@ -143,14 +175,7 @@
         Accept: "text/event-stream, application/json",
       },
       body: JSON.stringify({
-        messages: [
-          {
-            role: "system",
-            content:
-              "You are OROCHI, a concise systems and software engineering assistant. Answer clearly with clean, working code when asked.",
-          },
-          { role: "user", content: clean },
-        ],
+        messages: reqMessages,
         max_tokens: 512,
         temperature: 0.2,
         stream: true,
@@ -232,7 +257,7 @@
                 nl = sseBuf.indexOf("\n");
               }
               if (added && readCalls > 1) {
-                setOutput(streamed, false);
+                setOutput(formatTranscript(clean, streamed), false);
               }
               return pump();
             });
@@ -283,11 +308,27 @@
         updateCopyButton(result.text);
 
         if (result.wasBuffered) {
-          revealSmoothly(result.text, function () {
-            setBusy(false);
-          });
+          var prefix = formatTranscript(clean, "");
+          stopReveal();
+          var fullReply = result.text || "(empty response)";
+          var idx = 0;
+          var step = Math.max(8, Math.ceil(fullReply.length / 45));
+          setOutput(prefix, false);
+          revealTimer = window.setInterval(function () {
+            idx = Math.min(fullReply.length, idx + step);
+            setOutput(prefix + fullReply.slice(0, idx), false);
+            if (idx >= fullReply.length) {
+              stopReveal();
+              chatHistory.push({ role: "user", content: clean });
+              chatHistory.push({ role: "assistant", content: fullReply });
+              setBusy(false);
+            }
+          }, 14);
         } else {
-          setOutput(result.text || "(empty response)", !result.text);
+          var replyText = result.text || "(empty response)";
+          chatHistory.push({ role: "user", content: clean });
+          chatHistory.push({ role: "assistant", content: replyText });
+          setOutput(formatTranscript(null, null), false);
           setBusy(false);
         }
       })
