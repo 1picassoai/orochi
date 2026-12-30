@@ -2301,3 +2301,399 @@ button, input, select {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ==========================================================================
+   Live Playground + Embedded GitHub Repo Split Panel (60/40 Desktop)
+   ========================================================================== */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.section-live-pg {
+  padding-top: 64px;
+  padding-bottom: 64px;
+}
+
+.live-meta-note {
+  font-size: 0.76rem;
+  color: var(--ink-2);
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: var(--tag-bg);
+  border: 1px solid var(--glass-border);
+  white-space: nowrap;
+}
+
+.live-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+.pg-panel,
+.repo-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  min-width: 0;
+}
+
+.pg-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pg-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--tag-bg);
+  border: 1px solid var(--glass-border);
+  font-size: 0.76rem;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.pg-status-pill .is-error {
+  color: var(--crimson);
+}
+
+.pg-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
+  flex-shrink: 0;
+}
+
+.pg-live-dot.is-pulsing {
+  background: var(--crimson);
+  box-shadow: 0 0 10px rgba(200, 35, 44, 0.85);
+}
+
+.pg-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pg-chip {
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+  color: var(--ink-2);
+  font-size: 0.79rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+  text-align: left;
+}
+
+.pg-chip:hover {
+  color: var(--ink);
+  border-color: var(--glass-border-strong);
+  background: var(--btn-sec-hover);
+}
+
+.pg-output {
+  margin: 0;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--code-bg);
+  border: 1px solid var(--glass-border);
+  color: #E8ECF2;
+  font-size: 0.81rem;
+  line-height: 1.62;
+  min-height: 220px;
+  max-height: 360px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  flex: 1 1 auto;
+}
+
+.pg-output.is-placeholder {
+  color: #8E97A6;
+}
+
+.pg-form {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.pg-textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  resize: vertical;
+  min-height: 50px;
+  max-height: 140px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+  color: var(--ink);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  outline: none;
+  transition: border-color 140ms ease;
+}
+
+.pg-textarea:focus {
+  border-color: var(--glass-border-strong);
+}
+
+.pg-form-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pg-snip-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+  min-width: 0;
+}
+
+.pg-snip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pg-snip-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--tag-bg);
+  border: 1px solid var(--glass-border);
+}
+
+.pg-snip-tab {
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pg-snip-tab.is-active {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+}
+
+/* Embedded GitHub Repo Panel */
+.repo-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.repo-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.repo-slug {
+  font-size: 0.96rem;
+  color: var(--ink-2);
+}
+
+.repo-slug strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.repo-slug:hover {
+  color: var(--ink);
+}
+
+.repo-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.repo-desc {
+  font-size: 0.84rem;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.repo-stats-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.repo-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+}
+
+.repo-stat-val {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.repo-stat-label {
+  font-size: 0.72rem;
+  color: var(--ink-3);
+}
+
+.repo-tree {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+  overflow: hidden;
+}
+
+.repo-tree-head {
+  padding: 8px 12px;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--divider);
+}
+
+.repo-tree-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 0.78rem;
+  transition: background-color 140ms ease;
+  min-width: 0;
+}
+
+.repo-tree-row + .repo-tree-row {
+  border-top: 1px solid var(--divider);
+}
+
+.repo-tree-row:hover {
+  background: var(--btn-sec-hover);
+}
+
+.repo-tree-path {
+  color: var(--ink);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.repo-tree-note {
+  color: var(--ink-3);
+  font-size: 0.74rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.repo-commit-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--tag-bg);
+  border: 1px solid var(--glass-border);
+  font-size: 0.76rem;
+  min-width: 0;
+  transition: border-color 140ms ease;
+}
+
+.repo-commit-bar:hover {
+  border-color: var(--glass-border-strong);
+}
+
+.repo-commit-sha {
+  color: var(--crimson);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.repo-commit-msg {
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.repo-panel-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: auto;
+}
+
+.repo-clone-box {
+  margin-bottom: 0;
+}
+
+@media (max-width: 960px) {
+  .live-split-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .live-meta-note {
+    white-space: normal;
+  }
+}
+
+@media (max-width: 600px) {
+  .pg-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pg-form-actions {
+    justify-content: flex-end;
+  }
+  .repo-tree-note {
+    display: none;
+  }
+}
