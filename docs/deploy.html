@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Deploy Hub | OROCHI</title>
-  <meta name="description" content="Deploy OROCHI locally on Linux, macOS Metal 4, or Windows Vulkan 1.2, launch the native Docker container on Vast.ai or RunPod, or pull the public GHCR image into Kubernetes." />
+  <meta name="description" content="Deploy OROCHI locally on Linux, macOS Metal 4, or Windows Vulkan 1.2, run the native Docker container on any Linux GPU server, or pull the public GHCR image into Kubernetes." />
   <meta name="color-scheme" content="dark light" />
   <script src="/theme-init.js"></script>
   <link rel="icon" type="image/png" href="/assets/orochi-icon.png" />
@@ -50,7 +50,7 @@
           </div>
           <h1 class="page-title">Deploy OROCHI Anywhere.</h1>
           <p class="page-sub">
-            Run 763B DeepSeek, 1T Kimi-K2, 816B Muse-Spark-Open, and more via the local single binary, native Docker GPU containers on Vast.ai or RunPod, or the public GHCR image in your own cluster.
+            Run 763B DeepSeek, 1T Kimi-K2, 816B Muse-Spark-Open, and more via the local single binary, native Docker GPU containers on your own server, or the public GHCR image in your own cluster.
           </p>
         </section>
 
@@ -58,7 +58,7 @@
           <!-- PLATFORM SWITCHER (LOCAL DEFAULT) -->
           <div class="console-tabs" role="tablist" aria-label="Deployment Platforms">
             <button type="button" class="console-tab is-active" id="tab-local" role="tab" aria-selected="true" aria-controls="panel-local" data-deploy-tab="local">Local Binary</button>
-            <button type="button" class="console-tab" id="tab-vast" role="tab" aria-selected="false" aria-controls="panel-vast" data-deploy-tab="vast">Docker &amp; Cloud GPUs</button>
+            <button type="button" class="console-tab" id="tab-vast" role="tab" aria-selected="false" aria-controls="panel-vast" data-deploy-tab="vast">Docker Container</button>
             <button type="button" class="console-tab" id="tab-docker" role="tab" aria-selected="false" aria-controls="panel-docker" data-deploy-tab="docker">Custom Container Registry (GHCR)</button>
           </div>
 
@@ -123,8 +123,8 @@ claude --model orochi</code></pre>
               <div class="glass-card launch-card">
                 <div class="card-head card-head-xs">
                   <div>
-                    <h2 class="card-title">Docker &amp; Cloud GPUs (Vast.ai / RunPod / Lambda)</h2>
-                    <p class="card-desc">Run the 100% native OROCHI GPU container on Vast.ai, RunPod, Lambda, or any Linux GPU server with quantized GGUF and tiered GPU VRAM + host RAM / NVMe streaming.</p>
+                    <h2 class="card-title">Docker Container (Any Linux GPU)</h2>
+                    <p class="card-desc">Run the 100% native OROCHI GPU container on any Linux GPU server with quantized GGUF and tiered GPU VRAM + host RAM / NVMe streaming.</p>
                   </div>
                   <span class="tag tag-crimson">Linux GPU Container</span>
                 </div>
@@ -171,7 +171,7 @@ claude --model orochi</code></pre>
                 </div>
 
                 <div class="launch-cta-row">
-                  <a class="btn btn-primary" href="https://cloud.vast.ai/create/" target="_blank" rel="noopener noreferrer">Open Vast.ai Console &rarr;</a>
+                  <a class="btn btn-primary" href="https://github.com/1picassoai/orochi/pkgs/container/orochi" target="_blank" rel="noopener noreferrer">View GHCR Image &rarr;</a>
                   <button type="button" class="btn btn-secondary" data-copy="docker run --gpus all -p 8080:8080 ghcr.io/1picassoai/orochi:latest">Copy Docker Command</button>
                 </div>
 
