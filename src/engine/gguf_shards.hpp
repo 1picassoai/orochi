@@ -428,11 +428,33 @@ struct DirectIoPool {
         ensure_init();
         if (nt > MAX_WORKERS) nt = MAX_WORKERS;
         std::unique_lock<std::mutex> lk(mu);
+        cv_done.wait(lk, [&]{ return pending == 0; });
         task = std::move(fn);
         active_nt = nt;
         pending = nt;
         epoch++;
         cv_work.notify_all();
+        cv_done.wait(lk, [&]{ return pending == 0; });
+        task = nullptr;
+    }
+
+    // Non-blocking launch on the persistent O_DIRECT I/O pool (ZERO thread-spawn overhead!).
+    // Caller MUST call wait_async() before touching output buffers or launching another job.
+    void start_async(int nt, std::function<void(int, int)> fn) {
+        ensure_init();
+        if (nt < 1) nt = 1;
+        if (nt > MAX_WORKERS) nt = MAX_WORKERS;
+        std::unique_lock<std::mutex> lk(mu);
+        cv_done.wait(lk, [&]{ return pending == 0; });
+        task = std::move(fn);
+        active_nt = nt;
+        pending = nt;
+        epoch++;
+        cv_work.notify_all();
+    }
+
+    void wait_async() {
+        std::unique_lock<std::mutex> lk(mu);
         cv_done.wait(lk, [&]{ return pending == 0; });
         task = nullptr;
     }
@@ -474,10 +496,18 @@ struct GgufShardSet {
         orochi::os_io::close_fd(ple_fd);
     }
 
+    uint64_t total_shard_bytes() const {
+        uint64_t tot = 0;
+        for (size_t s : shard_sizes) tot += (uint64_t)s;
+        return tot;
+    }
+
     const uint8_t* tensor_ptr(const TensorLoc& t, uint64_t rel_off = 0) const {
         if (t.shard_idx < 0 || t.shard_idx >= (int)shard_mmaps.size()) return nullptr;
         const uint8_t* base = shard_mmaps[t.shard_idx];
         if (!base) return nullptr;
+        uint64_t sz = (uint64_t)shard_sizes[t.shard_idx];
+        if (t.file_offset > sz || rel_off > sz - t.file_offset) return nullptr;
         return base + t.file_offset + rel_off;
     }
 
@@ -551,6 +581,12 @@ struct GgufShardSet {
         return true;
     }
 
+    int buffered_fd_for(int shard_idx) const {
+        if (shard_idx == -2) return ple_fd;
+        if (shard_idx >= 0 && shard_idx < (int)shard_fds.size()) return shard_fds[shard_idx];
+        return -1;
+    }
+
     int direct_fd_for(int shard_idx) const {
         if (shard_idx == -2) return ple_direct_fd;
         if (shard_idx >= 0 && shard_idx < (int)shard_direct_fds.size()) return shard_direct_fds[shard_idx];
@@ -558,13 +594,15 @@ struct GgufShardSet {
     }
 
     bool read_tensor_slice_direct(const TensorLoc& t, void* dst, uint64_t rel_off, size_t nbytes) const {
-        int bfd = (t.shard_idx == -2) ? ple_fd : shard_fds[t.shard_idx];
+        int bfd = buffered_fd_for(t.shard_idx);
+        if (bfd < 0) return false;
         int dfd = direct_fd_for(t.shard_idx);
         return read_exact_direct(dfd, bfd, dst, nbytes, t.file_offset + rel_off);
     }
 
     bool read_tensor_slice(const TensorLoc& t, void* dst, uint64_t rel_off, size_t nbytes) const {
-        int bfd = (t.shard_idx == -2) ? ple_fd : shard_fds[t.shard_idx];
+        int bfd = buffered_fd_for(t.shard_idx);
+        if (bfd < 0) return false;
         // Auto-use O_DIRECT for large MoE tensor slices (>= 64 KB) to bypass OS page cache bloat & maximize NVMe BW!
         if (nbytes >= 65536ULL) {
             int dfd = direct_fd_for(t.shard_idx);
@@ -577,7 +615,8 @@ struct GgufShardSet {
     bool read_contiguous_parallel(const TensorLoc& t, void* dst, uint64_t rel_off, size_t nbytes,
                                   int n_threads = 4, size_t chunk_bytes = 2ULL * 1024ULL * 1024ULL) const {
         if (nbytes == 0) return true;
-        int bfd = (t.shard_idx == -2) ? ple_fd : shard_fds[t.shard_idx];
+        int bfd = buffered_fd_for(t.shard_idx);
+        if (bfd < 0) return false;
         int dfd = direct_fd_for(t.shard_idx);
         if (nbytes <= chunk_bytes || n_threads <= 1) {
             return read_exact_direct(dfd, bfd, dst, nbytes, t.file_offset + rel_off);
@@ -626,6 +665,41 @@ struct GgufShardSet {
         return ok.load(std::memory_order_relaxed);
     }
 
+    // Async non-blocking handle for overlapping NVMe O_DIRECT reads with CPU AVX-512 compute (ZERO thread spawn!)
+    struct AsyncSliceJob {
+        std::atomic<int> next_i{0};
+        std::atomic<bool> ok{true};
+        bool active = false;
+    };
+
+    void start_slices_async(const SliceReq* reqs, int count, AsyncSliceJob& job) const {
+        job.next_i.store(0, std::memory_order_relaxed);
+        job.ok.store(true, std::memory_order_relaxed);
+        job.active = false;
+        if (count <= 0) return;
+        io_run_mu.lock();
+        job.active = true;
+        int nt = std::min(count, DirectIoPool::MAX_WORKERS);
+        io_pool.start_async(nt, [this, reqs, count, &job](int, int) {
+            for (;;) {
+                int i = job.next_i.fetch_add(1, std::memory_order_relaxed);
+                if (i >= count) break;
+                const auto& r = reqs[i];
+                if (!r.loc || !read_tensor_slice_direct(*r.loc, r.dst, r.rel_off, r.nbytes)) {
+                    job.ok.store(false, std::memory_order_relaxed);
+                }
+            }
+        });
+    }
+
+    bool wait_slices_async(AsyncSliceJob& job) const {
+        if (!job.active) return true;
+        io_pool.wait_async();
+        job.active = false;
+        io_run_mu.unlock();
+        return job.ok.load(std::memory_order_relaxed);
+    }
+
     bool read_tensor_full(const std::string& name, std::vector<uint8_t>& out) const {
         auto it = tensors.find(name);
         if (it == tensors.end()) return false;
@@ -637,10 +711,15 @@ struct GgufShardSet {
         auto it = tensors.find(name);
         if (it == tensors.end()) return false;
         const auto& t = it->second;
+        if (t.dims.empty() || t.dims[0] <= 0) return false;
         int64_t total = 1;
-        for (int64_t d : t.dims) total *= d;
+        for (int64_t d : t.dims) {
+            if (d <= 0) return false;
+            total *= d;
+        }
         out.resize((size_t)total);
         if (t.ggml_type == GGML_F32) {
+            if (t.nbytes < (uint64_t)total * 4ULL) return false;
             return read_tensor_slice(t, out.data(), 0, (size_t)total * 4);
         }
         std::vector<uint8_t> raw(t.nbytes);
@@ -648,6 +727,7 @@ struct GgufShardSet {
         int64_t K = t.dims[0];
         int64_t rows = total / K;
         size_t rb = row_bytes(t.ggml_type, K);
+        if (rb == 0 || (uint64_t)rows * (uint64_t)rb > t.nbytes) return false;
         for (int64_t r = 0; r < rows; ++r) {
             if (!dequant_row(raw.data() + (size_t)r * rb, t.ggml_type, (int)K, out.data() + r * K)) return false;
         }
@@ -696,6 +776,7 @@ struct GgufShardSet {
         std::vector<int32_t> tok_types;
 
         bool allow_odirect = !(std::getenv("OROCHI_NO_ODIRECT") && std::atoi(std::getenv("OROCHI_NO_ODIRECT")) != 0);
+        (void)allow_odirect;
         int direct_ok_cnt = 0;
         for (int si = 0; si < (int)shard_paths.size(); ++si) {
             int fd = orochi::os_io::open_ro(shard_paths[si].c_str());
@@ -828,6 +909,7 @@ private:
 
         auto rd_str = [&]() -> std::string {
             uint64_t n = 0; rd_exact(&n, 8, 1);
+            if (!io_ok || n > (256ULL << 20)) { io_ok = false; return {}; }
             std::string s((size_t)n, '\0');
             if (n > 0) rd_exact(&s[0], 1, (size_t)n);
             return s;
@@ -972,15 +1054,22 @@ private:
             t.name = rd_str();
             t.shard_idx = shard_idx;
             uint32_t nd = 0; rd_exact(&nd, 4, 1);
+            if (!io_ok || nd > 16u) { io_ok = false; break; }
             t.dims.resize(nd);
             for (uint32_t d = 0; d < nd; ++d) { uint64_t v = 0; rd_exact(&v, 8, 1); t.dims[d] = (int64_t)v; }
             rd_exact(&t.ggml_type, 4, 1);
             rd_exact(&t.file_offset, 8, 1);
             int64_t nrows = 1;
-            for (size_t d = 1; d < t.dims.size(); ++d) nrows *= t.dims[d];
-            t.nbytes = (uint64_t)row_bytes(t.ggml_type, t.dims[0]) * (uint64_t)nrows;
+            for (size_t d = 1; d < t.dims.size(); ++d) {
+                if (t.dims[d] <= 0) { nrows = 0; break; }
+                nrows *= t.dims[d];
+            }
+            t.nbytes = (!t.dims.empty() && t.dims[0] > 0 && nrows > 0)
+                     ? ((uint64_t)row_bytes(t.ggml_type, t.dims[0]) * (uint64_t)nrows)
+                     : 0ULL;
             local_tens.push_back(std::move(t));
         }
+        if (alignment == 0) alignment = 32;
         uint64_t cur_pos = (uint64_t)orochi::os_io::ftell64(fp);
         uint64_t data_base = ((cur_pos + alignment - 1) / alignment) * alignment;
         for (auto& t : local_tens) {

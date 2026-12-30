@@ -49,7 +49,11 @@ int run_dsv41(const CliOptions& opt) {
                      iq_gemm_q4_spv, iq_gemm_q4_spv_len,
                      iq_gemm_dense_spv, iq_gemm_dense_spv_len,
                      iq_gemm_iq_spv, iq_gemm_iq_spv_len,
-                     opt.ple_path, opt.threads, ds_ctx)) {
+                     opt.ple_path, opt.threads, ds_ctx,
+                     iq_gemv_q2k_spv, iq_gemv_q2k_spv_len,
+                     iq_gemv_q3k_spv, iq_gemv_q3k_spv_len,
+                     iq_gemm_q2k_spv, iq_gemm_q2k_spv_len,
+                     iq_gemm_q3k_spv, iq_gemm_q3k_spv_len)) {
         return 1;
     }
     if (opt.run_selftest) {

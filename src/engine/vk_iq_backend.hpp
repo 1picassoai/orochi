@@ -712,6 +712,25 @@ public:
         if (to_q4 && ggml_type == GGML_Q5_K && (K % 32 == 0)) {
             repack_to_q4_gpu(raw_src, ggml_type, N, K, packed);
             out_type = GGML_Q4_0_GPU;
+        } else if (ggml_type == GGML_F16) {
+            // Convert F16 dense weights to BF16 (wide) or F32 so Vulkan compute shaders never bind a null pipeline!
+            size_t elems = (size_t)N * (size_t)K;
+            const uint16_t* h = (const uint16_t*)raw_src;
+            if (N <= 64 && K >= 4096) {
+                packed.resize(elems * 2);
+                uint16_t* b = (uint16_t*)packed.data();
+                for (size_t i = 0; i < elems; ++i) {
+                    float fv = fp16_to_f32_fast(h[i]);
+                    uint32_t u = 0; std::memcpy(&u, &fv, 4);
+                    b[i] = (uint16_t)((u + 0x7FFFu + ((u >> 16) & 1u)) >> 16);
+                }
+                out_type = GGML_BF16;
+            } else {
+                packed.resize(elems * 4);
+                float* f = (float*)packed.data();
+                for (size_t i = 0; i < elems; ++i) f[i] = fp16_to_f32_fast(h[i]);
+                out_type = GGML_F32;
+            }
         } else if (ggml_type == GGML_F32 && N <= 64 && K >= 4096) {
             // Pack wide F32 projection matrices (e.g. mHC [24, 20480]) to BF16 -> 2x faster VRAM BW, zero accuracy loss!
             size_t elems = (size_t)N * (size_t)K;
@@ -824,6 +843,7 @@ public:
             pc.mode_or_qt = (op.mode & 0xFu) | (3u << 4);
             rows_per_wg = 8u;
         }
+        if (pipe == VK_NULL_HANDLE || op.mat.slab_id < 0 || op.mat.slab_id >= MAX_SLABS) return;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pl_layout, 0, 1, &dsets[op.mat.slab_id], 0, nullptr);
         vkCmdPushConstants(cmd, pl_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PC), &pc);

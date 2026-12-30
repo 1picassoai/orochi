@@ -113,7 +113,7 @@ public:
     TensorLoc tok_embd_loc;
     VkMat lm_head;
     uint32_t aux_out_norm = 0;
-    uint32_t kv_dn_total_bytes = 0;
+    uint64_t kv_dn_total_bytes = 0;
     int max_ctx_limit = 32768;
     int n_lin = 0, n_full = 0;
     int eos_id2 = -1; // <|endoftext|>
@@ -172,7 +172,11 @@ public:
               const unsigned char* gemm_iq_spv, unsigned int gemm_iq_len,
               const unsigned char* qwen35_spv, unsigned int qwen35_len,
               int n_threads = 0,
-              int max_ctx = 32768) {
+              int max_ctx = 32768,
+              const unsigned char* q2k_spv = nullptr, unsigned int q2k_len = 0,
+              const unsigned char* q3k_spv = nullptr, unsigned int q3k_len = 0,
+              const unsigned char* gemm_q2k_spv = nullptr, unsigned int gemm_q2k_len = 0,
+              const unsigned char* gemm_q3k_spv = nullptr, unsigned int gemm_q3k_len = 0) {
         auto t0 = std::chrono::steady_clock::now();
         orochi::tiered::apply_ram_cap_mallopt();
         if (!shards.load(model_path, "none")) return false;
@@ -210,13 +214,19 @@ public:
         const uint64_t dn_state_u32 = (uint64_t)n_lin * (uint64_t)C.ssm_time_step_rank * 16384ULL;
         const uint64_t dn_conv_u32  = (uint64_t)n_lin * (uint64_t)lin_c * (uint64_t)C.ssm_conv_kernel;
         const uint64_t full_kv_u32  = (uint64_t)n_full * (uint64_t)max_ctx * (uint64_t)C.n_head_kv * 256ULL;
-        kv_dn_total_bytes = (uint32_t)((dn_state_u32 + dn_conv_u32) * 4ULL);
-        VkDeviceSize kv_bytes = (VkDeviceSize)(dn_state_u32 + dn_conv_u32 + full_kv_u32) * 4ULL;
+        kv_dn_total_bytes = (dn_state_u32 + dn_conv_u32) * 4ULL;
+        const uint64_t total_kv_u32 = dn_state_u32 + dn_conv_u32 + full_kv_u32;
+        if (total_kv_u32 > 0xFFFFFFFFULL) {
+            std::fprintf(stderr, "[QWEN35 ERR] KV cache exceeds 16 GiB u32 index limit (max_ctx=%d)\n", max_ctx);
+            return false;
+        }
+        VkDeviceSize kv_bytes = (VkDeviceSize)total_kv_u32 * 4ULL;
 
         if (!vk.init(q5k_spv, q5k_len, dense_spv, dense_len, q1_spv, q1_len, iq1s_spv, iq1s_len,
                      elem_spv, elem_len, attn_spv, attn_len, q4_spv, q4_len, iq_ext_spv, iq_ext_len,
                      mhc_spv, mhc_len, gemm_q4_spv, gemm_q4_len, gemm_dense_spv, gemm_dense_len,
-                     gemm_iq_spv, gemm_iq_len, max_ctx, kv_bytes)) {
+                     gemm_iq_spv, gemm_iq_len, max_ctx, kv_bytes,
+                     q2k_spv, q2k_len, q3k_spv, q3k_len, gemm_q2k_spv, gemm_q2k_len, gemm_q3k_spv, gemm_q3k_len)) {
             std::fprintf(stderr, "[QWEN35 ERR] Vulkan 1.2 init failed\n");
             return false;
         }
@@ -234,7 +244,14 @@ public:
                     n_full, max_ctx / 1024, (double)(full_kv_u32 * 4ULL) / (1024.0 * 1024.0));
         std::fflush(stdout);
 
-        tok_embd_loc = shards.tensors.at("token_embd.weight");
+        {
+            auto tit = shards.tensors.find("token_embd.weight");
+            if (tit == shards.tensors.end()) {
+                std::fprintf(stderr, "[QWEN35 ERR] Missing token_embd.weight\n");
+                return false;
+            }
+            tok_embd_loc = tit->second;
+        }
         std::vector<float> out_norm_f32;
         shards.read_tensor_f32("output_norm.weight", out_norm_f32);
         aux_out_norm = vk.upload_aux_f32(out_norm_f32);
@@ -243,6 +260,7 @@ public:
             auto it = shards.tensors.find(name);
             if (it == shards.tensors.end()) return {};
             const auto& loc = it->second;
+            if (loc.dims.empty() || loc.dims[0] <= 0) return {};
             std::vector<uint8_t> raw;
             if (!shards.read_tensor_full(name, raw)) return {};
             uint32_t K = (uint32_t)loc.dims[0];
@@ -329,9 +347,18 @@ public:
             L.w_sh_down = upload_mat(p + "ffn_down_shexp.weight");
             shards.read_tensor_f32(p + "ffn_gate_inp_shexp.weight", L.sh_gate_inp);
 
-            L.gate_exps = shards.tensors.at(p + "ffn_gate_exps.weight");
-            L.up_exps   = shards.tensors.at(p + "ffn_up_exps.weight");
-            L.down_exps = shards.tensors.at(p + "ffn_down_exps.weight");
+            {
+                auto itg = shards.tensors.find(p + "ffn_gate_exps.weight");
+                auto itu = shards.tensors.find(p + "ffn_up_exps.weight");
+                auto itd = shards.tensors.find(p + "ffn_down_exps.weight");
+                if (itg == shards.tensors.end() || itu == shards.tensors.end() || itd == shards.tensors.end()) {
+                    std::fprintf(stderr, "[QWEN35 ERR] Missing routed expert tensors on blk.%d\n", il);
+                    return false;
+                }
+                L.gate_exps = itg->second;
+                L.up_exps   = itu->second;
+                L.down_exps = itd->second;
+            }
             L.gate_raw_b = row_bytes(L.gate_exps.ggml_type, C.n_embd) * (size_t)C.n_ff_exp;
             L.up_raw_b   = row_bytes(L.up_exps.ggml_type,   C.n_embd) * (size_t)C.n_ff_exp;
             L.down_raw_b = row_bytes(L.down_exps.ggml_type, C.n_ff_exp) * (size_t)C.n_embd;
@@ -359,8 +386,12 @@ public:
             max_up_raw_b   = std::max(max_up_raw_b,   L.up_raw_b);
             max_down_raw_b = std::max(max_down_raw_b, L.down_raw_b);
         }
-        eval_vms.resize(16);
-        cold_scratch.resize(16);
+        eval_vms.resize((size_t)std::max(16, C.n_expert_used));
+        cold_scratch.resize((size_t)std::max(16, C.n_expert_used));
+        if (exp_gpu_bytes == 0 || exp_raw_bytes == 0) {
+            std::fprintf(stderr, "[QWEN35 ERR] Invalid expert geometry (raw=%zu, gpu=%zu)\n", exp_raw_bytes, exp_gpu_bytes);
+            return false;
+        }
 
         exp_vram_slot.assign(C.n_layer, std::vector<int>(C.n_expert, -1));
         exp_host_slot.assign(C.n_layer, std::vector<int>(C.n_expert, -1));
@@ -463,7 +494,7 @@ public:
     void erase_from_ram_cache(int il, int eid) {
         auto it = ram_cache.find(ExpertKey{il, eid});
         if (it == ram_cache.end()) return;
-        ram_used_bytes -= it->second.data.raw.size();
+        ram_used_bytes = (ram_used_bytes >= it->second.data.raw.size()) ? (ram_used_bytes - it->second.data.raw.size()) : 0;
         ram_lru.erase(it->second.it);
         ram_cache.erase(it);
         ram_evict_cnt++;
@@ -481,7 +512,7 @@ public:
             ram_lru.pop_back();
             auto oit = ram_cache.find(old_k);
             if (oit != ram_cache.end()) {
-                ram_used_bytes -= oit->second.data.raw.size();
+                ram_used_bytes = (ram_used_bytes >= oit->second.data.raw.size()) ? (ram_used_bytes - oit->second.data.raw.size()) : 0;
                 ram_cache.erase(oit);
                 ram_evict_cnt++;
             }
@@ -573,7 +604,7 @@ public:
 
     // Batch-upload (il, eid, slot_idx) pairs into Tier-0 VRAM via parallel CPU repack + 128 MB b_stage DMA!
     void batch_upload_to_vram(const std::vector<std::tuple<int, int, int>>& jobs) {
-        if (jobs.empty()) return;
+        if (jobs.empty() || exp_gpu_bytes == 0) return;
         const size_t max_per_flush = std::max<size_t>(1, (size_t)(VkDsv41Backend::STAGING_BYTES / exp_gpu_bytes));
         uint8_t* stg = (uint8_t*)vk.b_stage.mapped;
 
@@ -694,6 +725,8 @@ public:
         const auto& L = layers[il];
         const int H = C.n_embd, MI = C.n_ff_exp;
         if (n_jobs <= 0) return;
+        if (n_jobs > 16) n_jobs = 16;
+        if ((int)eval_vms.size() < n_jobs) eval_vms.resize((size_t)n_jobs);
 
         struct JobPtrs {
             const uint8_t *gp, *up, *dp;
@@ -783,10 +816,14 @@ public:
     // Exact Softmax Top-K Router (K=10, norm_topk_prob=true, matching llama.cpp qwen35moe)
     void route_topk(const float* rlog, int& out_n, int out_ids[16], float out_wts[16]) const {
         const int NE = shards.cfg.n_expert;
-        const int TK = shards.cfg.n_expert_used;
+        const int TK = std::min(16, std::min(NE, shards.cfg.n_expert_used));
+        if (TK <= 0) { out_n = 0; return; }
         float mx = -1e30f;
         for (int e = 0; e < NE; ++e) if (rlog[e] > mx) mx = rlog[e];
-        std::pair<float, int> sc[512];
+        std::pair<float, int> sc_stk[512];
+        std::vector<std::pair<float, int>> sc_dyn;
+        std::pair<float, int>* sc = sc_stk;
+        if (NE > 512) { sc_dyn.resize((size_t)NE); sc = sc_dyn.data(); }
         for (int e = 0; e < NE; ++e) sc[e] = {std::exp(rlog[e] - mx), e};
         std::partial_sort(sc, sc + TK, sc + NE, [](const auto& a, const auto& b) { return a.first > b.first; });
         double sum = 0.0;
@@ -1464,7 +1501,15 @@ public:
                                 float* hb = h_all.data() + (size_t)bk[it.tok_start + j].first * H;
                                 float wt = bk[it.tok_start + j].second;
                                 const float* yp = yout + (size_t)(cm++) * H;
+#if defined(__AVX512F__)
+                                __m512 vwt = _mm512_set1_ps(wt);
+                                int i = 0;
+                                for (; i + 16 <= H; i += 16)
+                                    _mm512_storeu_ps(hb + i, _mm512_fmadd_ps(vwt, _mm512_loadu_ps(yp + i), _mm512_loadu_ps(hb + i)));
+                                for (; i < H; ++i) hb[i] += wt * yp[i];
+#else
                                 for (int i = 0; i < H; ++i) hb[i] += wt * yp[i];
+#endif
                             }
                         }
                     }

@@ -346,8 +346,8 @@ public:
     static inline void dot2M_mxfp4_t(const uint8_t* s0, const uint8_t* s1,
                                      const float* const* xs, int K,
                                      float* out0, float* out1) {
-        const int nb = K >> 5;
 #if defined(__AVX512F__)
+        const int nb = K >> 5;
         const __m512 lut = _mm512_setr_ps(
             0.f, 1.f, 2.f, 3.f, 4.f, 6.f, 8.f, 12.f,
             0.f, -1.f, -2.f, -3.f, -4.f, -6.f, -8.f, -12.f);
@@ -595,9 +595,10 @@ public:
             }
         }
 
-        if (n_layer <= 0 || block_size <= 0 || block_size > MAX_BLK || o_group_count > 8 || (n_rot >> 1) > 64) {
-            std::fprintf(stderr, "[DSPARK ERR] Unsupported dims (n_layer=%d, block_size=%d, o_groups=%d, n_rot=%d)\n",
-                         n_layer, block_size, o_group_count, n_rot);
+        if (n_layer <= 0 || block_size <= 0 || block_size > MAX_BLK || o_group_count <= 0 || o_group_count > 8 ||
+            n_expert <= 0 || n_expert > 256 || n_expert_used <= 0 || n_expert_used > 8 || (n_rot >> 1) > 64) {
+            std::fprintf(stderr, "[DSPARK ERR] Unsupported dims (n_layer=%d, block_size=%d, o_groups=%d, E=%d, K=%d, n_rot=%d)\n",
+                         n_layer, block_size, o_group_count, n_expert, n_expert_used, n_rot);
             return false;
         }
 
@@ -621,20 +622,22 @@ public:
         std::vector<std::pair<size_t, size_t>> release_ranges;
         std::vector<std::pair<size_t, size_t>> prefault_ranges;
         auto add_release = [&](const TInfo& ti) {
+            if (ti.dims.empty() || ti.dims[0] <= 0) return;
             int64_t K = ti.dims[0];
             int64_t rows = 1;
             for (size_t d = 1; d < ti.dims.size(); ++d) rows *= ti.dims[d];
             size_t nb = row_bytes(ti.type, K) * (size_t)rows;
             size_t st_off = (size_t)(data_off + ti.off);
-            if (st_off + nb <= mmap_size) release_ranges.push_back({st_off, nb});
+            if (st_off <= mmap_size && nb <= mmap_size - st_off) release_ranges.push_back({st_off, nb});
         };
 
         auto read_f32 = [&](const std::string& name, std::vector<float>& dst) -> bool {
             auto it = tmap.find(name);
             if (it == tmap.end()) return false;
             const auto& ti = it->second;
+            if (ti.dims.empty() || ti.dims[0] <= 0) return false;
             int64_t tot = 1;
-            for (int64_t d : ti.dims) tot *= d;
+            for (int64_t d : ti.dims) { if (d <= 0) return false; tot *= d; }
             dst.resize((size_t)tot);
             const uint8_t* sp = mmap_base + data_off + ti.off;
             if (ti.type == GGML_F32) {
@@ -653,6 +656,7 @@ public:
             auto it = tmap.find(name);
             if (it == tmap.end()) return {};
             const auto& ti = it->second;
+            if (ti.dims.empty() || ti.dims[0] <= 0) return {};
             uint32_t K = (uint32_t)ti.dims[0];
             uint32_t N = 1;
             for (size_t d = 1; d < ti.dims.size(); ++d) N *= (uint32_t)ti.dims[d];
@@ -682,12 +686,21 @@ public:
         read_f32("conf_proj.bias", conf_proj_b);
 
         if (auto it = tmap.find("markov_w1.weight"); it != tmap.end()) {
+            if (it->second.dims.empty() || it->second.dims[0] <= 0) {
+                std::fprintf(stderr, "[DSPARK ERR] Invalid dims on markov_w1.weight\n");
+                return false;
+            }
             markov_rank = (int)it->second.dims[0];
-            markov_w1_vocab = (it->second.dims.size() > 1) ? (int)it->second.dims[1] : n_vocab;
+            markov_w1_vocab = (it->second.dims.size() > 1 && it->second.dims[1] > 0) ? (int)it->second.dims[1] : n_vocab;
             markov_w1_type = it->second.type;
-            markov_w1_ptr = mmap_base + data_off + it->second.off;
+            uint64_t st_off = data_off + it->second.off;
             size_t nb = row_bytes(markov_w1_type, markov_rank) * (size_t)markov_w1_vocab;
-            prefault_ranges.push_back({(size_t)(data_off + it->second.off), nb});
+            if (st_off > mmap_size || (uint64_t)nb > mmap_size - st_off) {
+                std::fprintf(stderr, "[DSPARK ERR] markov_w1.weight out of file bounds\n");
+                return false;
+            }
+            markov_w1_ptr = mmap_base + st_off;
+            prefault_ranges.push_back({(size_t)st_off, nb});
         } else {
             std::fprintf(stderr, "[DSPARK ERR] Missing markov_w1.weight\n");
             return false;

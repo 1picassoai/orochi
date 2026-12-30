@@ -1,6 +1,13 @@
 #pragma once
 // cpu_pool.hpp — Low-latency spin/condvar CPU worker pool for Dual-Brain parallel execution
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #include <immintrin.h>
+#define OROCHI_CPU_PAUSE() _mm_pause()
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define OROCHI_CPU_PAUSE() __asm__ __volatile__("yield" ::: "memory")
+#else
+#define OROCHI_CPU_PAUSE() std::this_thread::yield()
+#endif
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -33,7 +40,7 @@ struct CpuPool {
                 while (!stop.load(std::memory_order_acquire)) {
                     uint64_t cur = epoch.load(std::memory_order_acquire);
                     if (cur == seen) {
-                        for (int k = 0; k < 3000 && epoch.load(std::memory_order_relaxed) == seen; ++k) _mm_pause();
+                        for (int k = 0; k < 3000 && epoch.load(std::memory_order_relaxed) == seen; ++k) OROCHI_CPU_PAUSE();
                         cur = epoch.load(std::memory_order_acquire);
                         if (cur == seen) {
                             std::unique_lock<std::mutex> lk(cv_mu);
@@ -64,7 +71,7 @@ struct CpuPool {
         fn(0, n_threads);
         int spins = 0;
         while (done.load(std::memory_order_acquire) < n_threads - 1) {
-            _mm_pause();
+            OROCHI_CPU_PAUSE();
             if (++spins == 200000) {
                 spins = 0;
                 if (sleeping.load(std::memory_order_seq_cst) > 0) {

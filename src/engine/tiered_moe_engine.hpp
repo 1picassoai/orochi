@@ -163,11 +163,39 @@ public:
     std::unordered_map<ExpertKey, std::pair<int, std::list<ExpertKey>::iterator>, ExpertKeyHash> host_lru_it;
     uint64_t stat_host_gpu_hits = 0;
 
-    // Pre-allocated scratch buffers (ZERO per-token heap mallocs!)
+    // Pre-allocated scratch buffers (ZERO per-token / per-layer heap mallocs or >256KB mmap/munmap TLB shootdowns!)
     std::vector<float> scr_flat_norm;
     std::vector<float> scr_r_sh_out;
     std::vector<float> scr_exp_h;
     std::vector<float> scr_gy;
+    std::vector<VecPrep> scr_step_vp_h;
+
+    // Persistent verify_step_batch() buffers (hoisted out of 40-layer loop to eliminate ~80 TLB shootdowns/step!)
+    std::vector<float> scr_v_inpl;
+    std::vector<float> scr_v_pre_prev;
+    std::vector<float> scr_v_res;
+    std::vector<float> scr_v_chk_xn;
+    std::vector<float> scr_v_chk_flat;
+    std::vector<float> scr_v_xn_ffn;
+    std::vector<float> scr_v_ffn_acc;
+    std::vector<float> scr_v_ffn_post;
+    std::vector<float> scr_v_ffn_comb;
+    std::vector<float> scr_v_gpu_x;
+    std::vector<float> scr_v_out_xn;
+    std::vector<float> scr_v_exp_h;
+    std::vector<VecPrep> scr_v_vp_x;
+    std::vector<VecPrep> scr_v_vp_h;
+    std::vector<std::vector<std::pair<int, float>>> scr_v_buckets;
+    std::vector<float> scr_v_engram_rows;
+    std::vector<int32_t> scr_v_engram_rids;
+    std::unordered_map<int32_t, int> scr_v_engram_umap;
+    std::vector<int32_t> scr_v_engram_uids;
+    std::vector<int> scr_v_engram_midx;
+    std::vector<float> scr_v_engram_uf32;
+    std::vector<uint32_t> scr_v_topk_cache;
+    std::vector<uint32_t> scr_v_aux_topk;
+    std::vector<uint16_t> scr_v_vault_f16;
+    bool use_mmap_cold_experts = false;
 
     // Runtime telemetry counters
     uint64_t stat_vram_hits = 0;
@@ -489,7 +517,11 @@ public:
               const unsigned char* gemm_iq_spv, unsigned int gemm_iq_len,
               const std::string& ple_path = "",
               int n_threads = 0,
-              int max_ctx = 32768) {
+              int max_ctx = 32768,
+              const unsigned char* q2k_spv = nullptr, unsigned int q2k_len = 0,
+              const unsigned char* q3k_spv = nullptr, unsigned int q3k_len = 0,
+              const unsigned char* gemm_q2k_spv = nullptr, unsigned int gemm_q2k_len = 0,
+              const unsigned char* gemm_q3k_spv = nullptr, unsigned int gemm_q3k_len = 0) {
         auto t0 = std::chrono::steady_clock::now();
         orochi::tiered::apply_ram_cap_mallopt();
         if (!shards.load(model_path, ple_path)) return false;
@@ -500,6 +532,11 @@ public:
         if (const char* rc = std::getenv("OROCHI_RAM_CAP_MB")) {
             ram_cap_bytes = (size_t)std::max(1024, std::atoi(rc)) * 1024ULL * 1024ULL;
         }
+        // Enable zero-copy mmap cold-expert reads when user explicitly grants RAM cap >= model size (e.g. high-RAM servers)
+        // or sets OROCHI_MMAP_EXPERTS=1; strictly preserves O_DIRECT <= 52 GiB consumer discipline otherwise!
+        const uint64_t total_model_bytes = shards.total_shard_bytes();
+        bool mmap_env = (std::getenv("OROCHI_MMAP_EXPERTS") && std::atoi(std::getenv("OROCHI_MMAP_EXPERTS")) != 0);
+        use_mmap_cold_experts = mmap_env || (total_model_bytes > 0 && ram_cap_bytes >= total_model_bytes + (16ULL << 30));
         // Reserve 2.5 GiB strict headroom for Vulkan driver, KV cache, staging buffers & glibc arenas so real VmRSS stays strictly <= cap!
         const size_t proc_headroom = 2560ULL * 1024ULL * 1024ULL;
         if (ram_cap_bytes > proc_headroom + (4ULL << 30)) ram_cap_bytes -= proc_headroom;
@@ -539,7 +576,8 @@ public:
         if (!vk.init(q5k_spv, q5k_len, dense_spv, dense_len, q1_spv, q1_len, iq1s_spv, iq1s_len,
                      elem_spv, elem_len, attn_spv, attn_len, q4_spv, q4_len, iq_ext_spv, iq_ext_len,
                      mhc_spv, mhc_len, gemm_q4_spv, gemm_q4_len, gemm_dense_spv, gemm_dense_len,
-                     gemm_iq_spv, gemm_iq_len, max_ctx, kv_bytes)) {
+                     gemm_iq_spv, gemm_iq_len, max_ctx, kv_bytes,
+                     q2k_spv, q2k_len, q3k_spv, q3k_len, gemm_q2k_spv, gemm_q2k_len, gemm_q3k_spv, gemm_q3k_len)) {
             std::fprintf(stderr, "[OROCHI ERR] Vulkan 1.2 init failed\n");
             return false;
         }
@@ -565,7 +603,14 @@ public:
         yarn_corr[0] = std::max(0.0f, std::floor(corr_dim(C.yarn_beta_fast)));
         yarn_corr[1] = std::min((float)(C.n_rot - 1), std::ceil(corr_dim(C.yarn_beta_slow)));
 
-        tok_embd_loc = shards.tensors.at("token_embd.weight");
+        {
+            auto tit = shards.tensors.find("token_embd.weight");
+            if (tit == shards.tensors.end()) {
+                std::fprintf(stderr, "[DSV41 ERR] Missing token_embd.weight\n");
+                return false;
+            }
+            tok_embd_loc = tit->second;
+        }
         shards.read_tensor_f32("output_norm.weight", output_norm);
         aux_out_norm_off = vk.upload_aux_f32(output_norm);
 
@@ -579,6 +624,7 @@ public:
             auto it = shards.tensors.find(name);
             if (it == shards.tensors.end()) return {};
             const auto& loc = it->second;
+            if (loc.dims.empty() || loc.dims[0] <= 0) return {};
             std::vector<uint8_t> raw;
             if (!shards.read_tensor_full(name, raw)) return {};
             uint32_t K = (uint32_t)loc.dims[0];
@@ -632,20 +678,34 @@ public:
             }
             L.hc_attn_fn_vk = upload_tensor(p + "hc_attn_fn.weight", false);
             L.hc_ffn_fn_vk  = upload_tensor(p + "hc_ffn_fn.weight", false);
+            if (L.hc_attn_scale.size() < 3) L.hc_attn_scale.resize(3, 1.0f);
+            if (L.hc_attn_base.size() < 24) L.hc_attn_base.resize(24, 0.0f);
+            if (L.hc_ffn_scale.size() < 3)  L.hc_ffn_scale.resize(3, 1.0f);
+            if (L.hc_ffn_base.size() < 24)  L.hc_ffn_base.resize(24, 0.0f);
             shards.read_tensor_f32(p + "exp_probs_b.bias", L.exp_probs_b);
+            if ((int)L.exp_probs_b.size() < C.n_expert) L.exp_probs_b.resize((size_t)C.n_expert, 0.0f);
 
             L.wq_a = upload_tensor(p + "attn_q_a.weight");
             L.wq_b = upload_tensor(p + "attn_q_b.weight");
             L.wkv  = upload_tensor(p + "attn_kv.weight");
 
-            // wo_a is (4096, 1024, 8) -> split into 8 VkMat views inside the SAME GPU upload!
+            // wo_a is (4096, 1024, 8) or 2D (4096, 8192) -> split into n_grp VkMat views inside the SAME GPU upload!
             {
-                const auto& loc = shards.tensors.at(p + "attn_output_a.weight");
+                auto oait = shards.tensors.find(p + "attn_output_a.weight");
+                if (oait == shards.tensors.end() || oait->second.dims.size() < 2 || oait->second.dims[0] <= 0 || oait->second.dims[1] <= 0) {
+                    std::fprintf(stderr, "[DSV41 ERR] Missing or invalid %sattn_output_a.weight\n", p.c_str());
+                    return false;
+                }
+                const auto& loc = oait->second;
                 std::vector<uint8_t> raw;
-                shards.read_tensor_full(p + "attn_output_a.weight", raw);
+                if (!shards.read_tensor_full(p + "attn_output_a.weight", raw)) return false;
                 uint32_t K = (uint32_t)loc.dims[0]; // 4096
-                uint32_t N_grp = (uint32_t)loc.dims[1]; // 1024
-                uint32_t n_grp = (uint32_t)loc.dims[2]; // 8
+                uint32_t n_grp = (loc.dims.size() >= 3 && loc.dims[2] > 0) ? (uint32_t)loc.dims[2] : (uint32_t)std::max(1, C.o_group_count);
+                uint32_t N_grp = (loc.dims.size() >= 3 && loc.dims[2] > 0) ? (uint32_t)loc.dims[1] : ((uint32_t)loc.dims[1] / n_grp);
+                if (N_grp == 0u) {
+                    std::fprintf(stderr, "[DSV41 ERR] Invalid %sattn_output_a.weight group geometry\n", p.c_str());
+                    return false;
+                }
                 VkMat full = vk.upload_dense_mat(raw.data(), loc.ggml_type, N_grp * n_grp, K, dense_q4);
                 uint32_t grp_u32 = (uint32_t)(VkDsv41Backend::gpu_bytes_for(full.ggml_type, N_grp, K) >> 2);
                 for (uint32_t g = 0; g < n_grp && g < 8; ++g) {
@@ -682,15 +742,36 @@ public:
                 L.idx_proj = upload_tensor(p + "indexer.proj.weight");
             }
 
-            // Record routed expert locations on disk
-            L.exp_gate_loc = shards.tensors.at(p + "ffn_gate_exps.weight");
-            L.exp_up_loc   = shards.tensors.at(p + "ffn_up_exps.weight");
-            L.exp_down_loc = shards.tensors.at(p + "ffn_down_exps.weight");
+            // Record routed expert locations on disk (supports ALL Unsloth UD-IQ1_S / Q2_K..Q6_K dynamic quants on GPU!)
+            {
+                auto itg = shards.tensors.find(p + "ffn_gate_exps.weight");
+                auto itu = shards.tensors.find(p + "ffn_up_exps.weight");
+                auto itd = shards.tensors.find(p + "ffn_down_exps.weight");
+                if (itg == shards.tensors.end() || itu == shards.tensors.end() || itd == shards.tensors.end()) {
+                    std::fprintf(stderr, "[DSV41 ERR] Missing routed expert tensors on blk.%d\n", il);
+                    return false;
+                }
+                L.exp_gate_loc = itg->second;
+                L.exp_up_loc   = itu->second;
+                L.exp_down_loc = itd->second;
+            }
             L.exp_gate_stride = row_bytes(L.exp_gate_loc.ggml_type, C.n_embd) * (uint64_t)C.n_ff_exp;
             L.exp_up_stride   = row_bytes(L.exp_up_loc.ggml_type,   C.n_embd) * (uint64_t)C.n_ff_exp;
             L.exp_down_stride = row_bytes(L.exp_down_loc.ggml_type, C.n_ff_exp) * (uint64_t)C.n_embd;
-            auto ok_q = [](uint32_t t){
-                return t == GGML_Q1_0 || t == GGML_IQ1_S || t == GGML_IQ1_M || t == GGML_IQ2_XXS || t == GGML_IQ2_XS;
+            if (L.exp_gate_stride == 0 || L.exp_up_stride == 0 || L.exp_down_stride == 0 ||
+                L.exp_gate_loc.nbytes < L.exp_gate_stride * (uint64_t)C.n_expert ||
+                L.exp_up_loc.nbytes   < L.exp_up_stride   * (uint64_t)C.n_expert ||
+                L.exp_down_loc.nbytes < L.exp_down_stride * (uint64_t)C.n_expert) {
+                std::fprintf(stderr, "[DSV41 ERR] Routed expert byte-size mismatch on blk.%d\n", il);
+                return false;
+            }
+            auto ok_q = [&](uint32_t t){
+                if (t == GGML_Q1_0 || t == GGML_IQ1_S || t == GGML_IQ1_M ||
+                    t == GGML_IQ2_XXS || t == GGML_IQ2_XS || t == GGML_IQ2_S ||
+                    t == GGML_Q4_K || t == GGML_Q5_K || t == GGML_Q6_K) return true;
+                if (t == GGML_Q2_K) return vk.pipe_q2k != VK_NULL_HANDLE;
+                if (t == GGML_Q3_K) return vk.pipe_q3k != VK_NULL_HANDLE;
+                return false;
             };
             L.gpu_quant_ok = ok_q(L.exp_gate_loc.ggml_type) && ok_q(L.exp_up_loc.ggml_type) && ok_q(L.exp_down_loc.ggml_type);
 
@@ -750,11 +831,20 @@ public:
             }
         }
 
-        // Pre-allocate hot scratch buffers
+        // Pre-allocate hot scratch buffers (eliminates per-layer >256KB mmap/munmap TLB shootdowns!)
         scr_flat_norm.resize((size_t)C.hc_mult * C.n_embd);
         scr_r_sh_out.resize((size_t)C.n_expert + C.n_embd);
         scr_exp_h.resize((size_t)C.n_expert_used * C.n_ff_exp);
         scr_gy.resize(C.n_embd);
+        scr_step_vp_h.resize((size_t)std::max(6, C.n_expert_used));
+        scr_v_buckets.resize((size_t)C.n_expert);
+        scr_v_vp_x.resize(16);
+        scr_v_vp_h.resize((size_t)16 * (size_t)std::max(6, C.n_expert_used));
+        scr_v_exp_h.resize((size_t)16 * (size_t)std::max(6, C.n_expert_used) * (size_t)C.n_ff_exp);
+        if (use_mmap_cold_experts) {
+            std::printf("[DSV41 MEM] Zero-copy mmap cold-expert fast path ACTIVE (RAM cap covers %.1f GiB model -> 0 O_DIRECT misses!)\n",
+                        (double)total_model_bytes / (1024.0 * 1024.0 * 1024.0));
+        }
 
         // Dynamic Tight N-Tier Quant Slot Geometry (auto-probes all layers -> 5 tight tiers 5.53/6.08/7.37/8.29/10.51 MB on DSV4.1!)
         // Leaves strict VRAM headroom so total allocated stays <= 15.32 GiB (<= 15.6 GiB nvidia-smi) with DSpark + Engram loaded!
@@ -1039,8 +1129,8 @@ public:
     }
 
     static void unpack_from_gpu(const uint8_t* src, uint32_t ggml_type, uint32_t N, uint32_t K, std::vector<uint8_t>& out) {
-        if (ggml_type == GGML_IQ1_M) {
-            size_t nb = (size_t)N * (K >> 8) * 56ULL;
+        if (ggml_type == GGML_IQ1_M || ggml_type == GGML_Q2_K || ggml_type == GGML_Q4_K || ggml_type == GGML_Q5_K) {
+            size_t nb = row_bytes(ggml_type, K) * (size_t)N;
             out.resize(nb);
             std::memcpy(out.data(), src, nb);
             return;
@@ -1058,10 +1148,26 @@ public:
                 std::memcpy(dp + 2, sp + 4, payload_bs);
             }
         };
+        auto unpack_tail_d = [&](size_t total_blk, size_t src_bs, size_t dst_bs, size_t payload_bs) {
+            out.resize(total_blk * dst_bs);
+            uint8_t* dst = out.data();
+            for (size_t b = 0; b < total_blk; ++b) {
+                const uint8_t* sp = src + b * src_bs;
+                uint8_t* dp = dst + b * dst_bs;
+                float d;
+                std::memcpy(&d, sp, 4);
+                uint16_t h = f32_to_fp16_exact(d);
+                std::memcpy(dp, sp + 4, payload_bs);
+                std::memcpy(dp + payload_bs, &h, 2);
+            }
+        };
         if (ggml_type == GGML_Q1_0)        unpack_blk((size_t)N * (K >> 7), 20, 18, 16);
         else if (ggml_type == GGML_IQ1_S)  unpack_blk((size_t)N * (K >> 8), 52, 50, 48);
         else if (ggml_type == GGML_IQ2_XXS) unpack_blk((size_t)N * (K >> 8), 68, 66, 64);
         else if (ggml_type == GGML_IQ2_XS) unpack_blk((size_t)N * (K >> 8), 76, 74, 72);
+        else if (ggml_type == GGML_IQ2_S)  unpack_blk((size_t)N * (K >> 8), 84, 82, 80);
+        else if (ggml_type == GGML_Q3_K)   unpack_tail_d((size_t)N * (K >> 8), 112, 110, 108);
+        else if (ggml_type == GGML_Q6_K)   unpack_tail_d((size_t)N * (K >> 8), 212, 210, 208);
         else {
             size_t nb = row_bytes(ggml_type, K) * (size_t)N;
             out.resize(nb);
@@ -1078,7 +1184,13 @@ public:
     }
 
     static inline double quant_cpu_slowness(uint32_t t) {
+        if (t == GGML_Q6_K)    return 3.40;
+        if (t == GGML_Q5_K)    return 3.00;
         if (t == GGML_IQ2_XS)  return 3.15;
+        if (t == GGML_IQ2_S)   return 2.85;
+        if (t == GGML_Q4_K)    return 2.60;
+        if (t == GGML_Q3_K)    return 2.40;
+        if (t == GGML_Q2_K)    return 2.15;
         if (t == GGML_IQ1_M)   return 2.10;
         if (t == GGML_IQ2_XXS) return 1.30;
         if (t == GGML_IQ1_S)   return 1.15;
@@ -1092,17 +1204,27 @@ public:
               + quant_cpu_slowness(L.exp_down_loc.ggml_type)) / 3.0;
     }
 
-    // Calibrated 11-core AVX-512 B=1 time per expert (ms) for Dual-Brain cost-optimal GPU PCIe vs CPU AVX-512 overlap
+    // Thread-count-calibrated AVX-512 B=1 time per expert (ms) for Dual-Brain cost-optimal GPU PCIe vs CPU AVX-512 overlap
     double layer_cpu_exp_ms(int il) const {
         auto q_ms = [](uint32_t t) -> double {
+            if (t == GGML_Q6_K)    return 0.780;
+            if (t == GGML_Q5_K)    return 0.700;
             if (t == GGML_IQ2_XS)  return 0.720;
+            if (t == GGML_IQ2_S)   return 0.680;
+            if (t == GGML_Q4_K)    return 0.600;
+            if (t == GGML_Q3_K)    return 0.560;
+            if (t == GGML_Q2_K)    return 0.500;
             if (t == GGML_IQ1_M)   return 0.560;
             if (t == GGML_IQ2_XXS) return 0.420;
             if (t == GGML_IQ1_S)   return 0.340;
             return 0.270; // Q1_0
         };
         const auto& L = layers[il];
-        return (q_ms(L.exp_gate_loc.ggml_type) + q_ms(L.exp_up_loc.ggml_type) + q_ms(L.exp_down_loc.ggml_type)) / 3.0;
+        double base_11c = (q_ms(L.exp_gate_loc.ggml_type) + q_ms(L.exp_up_loc.ggml_type) + q_ms(L.exp_down_loc.ggml_type)) / 3.0;
+        // Scale from 11-core baseline to actual CPU thread count (sublinear memory-BW curve for 16-64c Xeon/EPYC!)
+        double nt = (double)std::max(1, pool.n_threads);
+        double scale = (nt <= 11.0) ? (11.0 / nt) : std::max(0.32, 11.0 / (11.0 + 0.72 * (nt - 11.0)));
+        return base_11c * scale;
     }
 
     int host_tier_for(VkDeviceSize need) const {
@@ -1250,28 +1372,34 @@ public:
     }
 
     // Zero-munmap LFU-protected LRU buffer recycler: steals coldest tail victim's already-faulted pages!
-    RamExpertData recycle_ram_slot(size_t need_bytes) {
+    // protect_layer >= 0 guarantees we NEVER evict an expert from the currently executing layer (prevents UAF during overlapped I/O!).
+    RamExpertData recycle_ram_slot(size_t need_bytes, int protect_layer = -1) {
         RamExpertData reused;
         bool got = false;
         while (ram_used_bytes + need_bytes > ram_cap_bytes && !ram_lru.empty()) {
             // Scan up to 16 tail entries to avoid evicting hot prompt experts (kills Belady thrashing!)
-            auto best_it = std::prev(ram_lru.end());
-            uint32_t best_h = expert_hits[best_it->layer][best_it->eid];
-            auto it = best_it;
-            for (int step = 0; step < 16 && it != ram_lru.begin(); ++step) {
-                --it;
-                uint32_t h = expert_hits[it->layer][it->eid];
-                if (h < best_h) {
-                    best_h = h;
-                    best_it = it;
-                    if (best_h == 0) break;
+            auto best_it = ram_lru.end();
+            uint32_t best_h = UINT32_MAX;
+            auto it = std::prev(ram_lru.end());
+            for (int step = 0; step < 32; ++step) {
+                if (protect_layer < 0 || it->layer != protect_layer) {
+                    uint32_t h = expert_hits[it->layer][it->eid];
+                    if (best_it == ram_lru.end() || h < best_h) {
+                        best_h = h;
+                        best_it = it;
+                        if (best_h == 0) break;
+                    }
                 }
+                if (it == ram_lru.begin()) break;
+                --it;
             }
+            if (best_it == ram_lru.end()) break; // only protected-layer entries remain; stop safely
             ExpertKey ev = *best_it;
             ram_lru.erase(best_it);
             auto eit = ram_cache.find(ev);
             if (eit != ram_cache.end()) {
-                ram_used_bytes -= eit->second.first.bytes;
+                ram_used_bytes = (ram_used_bytes >= eit->second.first.bytes)
+                               ? (ram_used_bytes - eit->second.first.bytes) : 0;
                 if (!got) {
                     reused = std::move(eit->second.first);
                     got = true;
@@ -1290,17 +1418,21 @@ public:
         }
     }
 
-    // Parallel QD4 O_DIRECT fetch of ALL missed experts in this layer simultaneously (zero-fragmentation recycled buffers!)
+    // Parallel QD8 O_DIRECT fetch of ALL missed experts in this layer simultaneously (strict pending-bytes cap -> ZERO munmap churn!)
     void prefetch_experts_parallel(int il, const std::vector<int>& eids) {
         struct Miss { int eid; RamExpertData data; };
         std::vector<Miss> misses;
         const auto& L = layers[il];
         size_t need_one = (size_t)L.exp_gate_stride + (size_t)L.exp_up_stride + (size_t)L.exp_down_stride;
+        size_t pending_bytes = 0;
         for (int eid : eids) {
             if (ram_cache.find({il, eid}) == ram_cache.end()) {
                 bool dup = false;
                 for (const auto& m : misses) if (m.eid == eid) { dup = true; break; }
-                if (!dup) misses.push_back({eid, recycle_ram_slot(need_one)});
+                if (!dup) {
+                    misses.push_back({eid, recycle_ram_slot(pending_bytes + need_one)});
+                    pending_bytes += need_one;
+                }
             }
         }
         if (misses.empty()) return;
@@ -1379,6 +1511,7 @@ public:
                 used += jobs[j_end].tot;
                 j_end++;
             }
+            if (j_end == j) { j++; continue; } // Defensive: skip oversized job instead of spinning forever
             size_t cnt = j_end - j;
             std::vector<int> from_host(cnt, -1);
             std::vector<const RamExpertData*> cached(cnt, nullptr);
@@ -1930,22 +2063,84 @@ public:
         }
     }
 
+    static inline void mhc_collapse4_fast(const float* ip, const float w[4], float* out, int H) {
+#if defined(__AVX512F__)
+        const __m512 w0 = _mm512_set1_ps(w[0]);
+        const __m512 w1 = _mm512_set1_ps(w[1]);
+        const __m512 w2 = _mm512_set1_ps(w[2]);
+        const __m512 w3 = _mm512_set1_ps(w[3]);
+        const float* p0 = ip;
+        const float* p1 = ip + H;
+        const float* p2 = ip + 2 * H;
+        const float* p3 = ip + 3 * H;
+        int i = 0;
+        for (; i + 16 <= H; i += 16) {
+            __m512 acc = _mm512_mul_ps(_mm512_loadu_ps(p0 + i), w0);
+            acc = _mm512_fmadd_ps(_mm512_loadu_ps(p1 + i), w1, acc);
+            acc = _mm512_fmadd_ps(_mm512_loadu_ps(p2 + i), w2, acc);
+            acc = _mm512_fmadd_ps(_mm512_loadu_ps(p3 + i), w3, acc);
+            _mm512_storeu_ps(out + i, acc);
+        }
+        for (; i < H; ++i) out[i] = p0[i]*w[0] + p1[i]*w[1] + p2[i]*w[2] + p3[i]*w[3];
+#else
+        for (int i = 0; i < H; ++i)
+            out[i] = ip[i]*w[0] + ip[H+i]*w[1] + ip[2*H+i]*w[2] + ip[3*H+i]*w[3];
+#endif
+    }
+
+    static inline void mhc_combine_fast(const float* src_v, const float* rs,
+                                        const float post[4], const float comb[16],
+                                        float* ip, int H) {
+        for (int dst = 0; dst < 4; ++dst) {
+            float* od = ip + (size_t)dst * H;
+            float pd = post[dst];
+            float c0 = comb[0*4+dst], c1 = comb[1*4+dst], c2 = comb[2*4+dst], c3 = comb[3*4+dst];
+#if defined(__AVX512F__)
+            __m512 vpd = _mm512_set1_ps(pd);
+            __m512 vc0 = _mm512_set1_ps(c0), vc1 = _mm512_set1_ps(c1);
+            __m512 vc2 = _mm512_set1_ps(c2), vc3 = _mm512_set1_ps(c3);
+            int i = 0;
+            for (; i + 16 <= H; i += 16) {
+                __m512 acc = _mm512_mul_ps(_mm512_loadu_ps(src_v + i), vpd);
+                acc = _mm512_fmadd_ps(_mm512_loadu_ps(rs + i),         vc0, acc);
+                acc = _mm512_fmadd_ps(_mm512_loadu_ps(rs + H + i),     vc1, acc);
+                acc = _mm512_fmadd_ps(_mm512_loadu_ps(rs + 2 * H + i), vc2, acc);
+                acc = _mm512_fmadd_ps(_mm512_loadu_ps(rs + 3 * H + i), vc3, acc);
+                _mm512_storeu_ps(od + i, acc);
+            }
+            for (; i < H; ++i)
+                od[i] = src_v[i]*pd + rs[i]*c0 + rs[H+i]*c1 + rs[2*H+i]*c2 + rs[3*H+i]*c3;
+#else
+            for (int i = 0; i < H; ++i)
+                od[i] = src_v[i]*pd + rs[i]*c0 + rs[H+i]*c1 + rs[2*H+i]*c2 + rs[3*H+i]*c3;
+#endif
+        }
+    }
+
     void compute_engram_row_ids(int e_idx, int tok_id, int pos, int32_t* row_ids) const {
         const auto& C = shards.cfg;
         const int n_gram = C.ple_ngram_size;
         const int n_head = C.ple_heads_per_ngram;
         const int n_cols = C.ple_n_heads; // 24
+        if (e_idx < 0 || n_gram < 2 || n_cols <= 0 ||
+            (size_t)(e_idx + 1) * (size_t)n_gram > C.ple_multipliers.size() ||
+            (size_t)(e_idx + 1) * (size_t)n_cols > C.ple_head_vocab_sizes.size() ||
+            (size_t)(e_idx + 1) * (size_t)n_cols > C.ple_head_offsets.size()) {
+            for (int i = 0; i < n_cols; ++i) row_ids[i] = 0;
+            return;
+        }
 
         auto cid = [&](int t) -> int64_t {
             if (t < 0 || t >= (int)C.engram_token_map.size()) return -1;
             return (int64_t)C.engram_token_map[t];
         };
-        const int64_t pad = C.engram_token_map[C.engram_pad_id];
+        const int64_t pad = (C.engram_pad_id >= 0 && C.engram_pad_id < (int)C.engram_token_map.size())
+                          ? (int64_t)C.engram_token_map[C.engram_pad_id] : 0;
         uint64_t toks[8] = {};
         const int64_t c0 = cid(tok_id);
         bool blocked = (c0 == -1);
         toks[0] = (uint64_t)(blocked ? pad : c0);
-        for (int s = 1; s < n_gram; ++s) {
+        for (int s = 1; s < n_gram && s < 8; ++s) {
             const int64_t cs = (pos - s < 0 || (int)token_history.size() <= pos - s) ? -1 : cid(token_history[pos - s]);
             blocked = blocked || (cs == -1);
             toks[s] = (uint64_t)(blocked ? pad : cs);
@@ -1956,11 +2151,11 @@ public:
         const uint64_t* offs   = C.ple_head_offsets.data()     + (size_t)e_idx * n_cols;
 
         uint64_t rolling = toks[0] * mult[0];
-        for (int o = 1; o < n_gram; ++o) {
+        for (int o = 1; o < n_gram && o < 8; ++o) {
             rolling ^= toks[o] * mult[o];
             for (int h = 0; h < n_head; ++h) {
                 const int col = (o - 1) * n_head + h;
-                row_ids[col] = (int32_t)(rolling % primes[col] + offs[col]);
+                row_ids[col] = (primes[col] > 0) ? (int32_t)(rolling % primes[col] + offs[col]) : (int32_t)offs[col];
             }
         }
     }
@@ -1969,13 +2164,16 @@ public:
         const auto& C = shards.cfg;
         const int n_cols = C.ple_n_heads; // 24
         const int hdim = C.ple_head_dim;  // 256
-        int32_t row_ids[32];
-        compute_engram_row_ids(e_idx, tok_id, pos, row_ids);
+        std::vector<int32_t> row_ids((size_t)n_cols, 0);
+        compute_engram_row_ids(e_idx, tok_id, pos, row_ids.data());
 
         // Parallel lazy O(1) NVMe pread of 24 IQ4_NL rows (24 * 144B = 3.4 KB, 0 RAM bloat!)
         const size_t rb = row_bytes(shards.ple_tensor.ggml_type, hdim);
         pool.run([&](int tid, int nt) {
-            uint8_t raw_row[512];
+            uint8_t raw_stk[512];
+            std::vector<uint8_t> raw_dyn;
+            uint8_t* raw_row = raw_stk;
+            if (rb > sizeof(raw_stk)) { raw_dyn.resize(rb); raw_row = raw_dyn.data(); }
             for (int col = tid; col < n_cols; col += nt) {
                 shards.read_tensor_slice(shards.ple_tensor, raw_row, (uint64_t)row_ids[col] * rb, rb);
                 dequant_row(raw_row, shards.ple_tensor.ggml_type, hdim,
@@ -2285,18 +2483,23 @@ public:
                 static const bool gpu_only_mode = (std::getenv("OROCHI_GPU_ONLY") && std::atoi(std::getenv("OROCHI_GPU_ONLY")) != 0);
                 const float* rlog = (const float*)vk.b_io.mapped;
                 const float* xn_mapped = rlog + C.n_expert;
-                float probs[384], sel_sc[384];
+                float probs_stk[512], sel_stk[512];
+                std::vector<float> probs_dyn, sel_dyn;
+                float* probs = probs_stk;
+                float* sel_sc = sel_stk;
+                if (C.n_expert > 512) { probs_dyn.resize(C.n_expert); sel_dyn.resize(C.n_expert); probs = probs_dyn.data(); sel_sc = sel_dyn.data(); }
                 bool restrict_vram = gpu_only_mode && vram_promoted;
                 for (int e = 0; e < C.n_expert; ++e) {
                     probs[e]  = std::sqrt(softplusf_exact(rlog[e]));
                     sel_sc[e] = probs[e] + L.exp_probs_b[e];
                     if (restrict_vram && vram_map.find({il, e}) == vram_map.end()) sel_sc[e] = -1e30f;
                 }
-                int top_e[6];
-                float top_w[6];
+                const int k_used = std::min(C.n_expert_used, 16);
+                int top_e[16];
+                float top_w[16];
                 float w_sum = 0.0f;
                 int n_sel = 0;
-                for (int k = 0; k < C.n_expert_used; ++k) {
+                for (int k = 0; k < k_used; ++k) {
                     int best = 0;
                     for (int e = 1; e < C.n_expert; ++e) if (sel_sc[e] > sel_sc[best]) best = e;
                     if (sel_sc[best] < -1e20f) break;
@@ -2363,6 +2566,20 @@ public:
                     v.k = k;
                     v.eid = top_e[k];
                     v.gpu_packed = false;
+                    if (use_mmap_cold_experts) {
+                        const uint8_t* mg = shards.tensor_ptr(L.exp_gate_loc, (uint64_t)top_e[k] * L.exp_gate_stride);
+                        const uint8_t* mu = shards.tensor_ptr(L.exp_up_loc,   (uint64_t)top_e[k] * L.exp_up_stride);
+                        const uint8_t* md = shards.tensor_ptr(L.exp_down_loc, (uint64_t)top_e[k] * L.exp_down_stride);
+                        if (mg && mu && md) {
+                            stat_ram_hits++;
+                            v.g = mg; v.u = mu; v.d = md;
+                            v.tg = L.exp_gate_loc.ggml_type; v.tu = L.exp_up_loc.ggml_type; v.td = L.exp_down_loc.ggml_type;
+                            v.rbg = row_bytes(v.tg, H); v.rbu = row_bytes(v.tu, H); v.rbd = row_bytes(v.td, I);
+                            cpu_views[n_cpu++] = v;
+                            t_cpu_est += cpu_exp_ms;
+                            continue;
+                        }
+                    }
                     cpu_views[n_cpu++] = v;
                     if (ram_cache.find(ek) != ram_cache.end()) {
                         t_cpu_est += cpu_exp_ms;
@@ -2439,7 +2656,7 @@ public:
                     auto t_ssd0 = clk();
                     if (!cpu_ssd_eids.empty()) prefetch_experts_parallel(il, cpu_ssd_eids);
                     for (int ci = 0; ci < n_cpu; ++ci) {
-                        if (!cpu_views[ci].gpu_packed) {
+                        if (!cpu_views[ci].gpu_packed && !cpu_views[ci].g) {
                             const RamExpertData& ed = get_expert_ram(il, cpu_views[ci].eid);
                             cpu_views[ci].g = ed.gate.data(); cpu_views[ci].u = ed.up.data(); cpu_views[ci].d = ed.down.data();
                             cpu_views[ci].tg = ed.type_gate; cpu_views[ci].tu = ed.type_up; cpu_views[ci].td = ed.type_down;
@@ -2472,12 +2689,21 @@ public:
                             scr_exp_h[idx] = (gc / (1.0f + std::exp(-gc))) * uc;
                         }
                     });
-                    VecPrep vp_h[6];
-                    for (int ci = 0; ci < n_cpu; ++ci) vp_h[ci].prepare(scr_exp_h.data() + (size_t)ci * (size_t)I, I);
+                    if ((int)scr_step_vp_h.size() < n_cpu) scr_step_vp_h.resize((size_t)n_cpu);
+                    if (n_cpu >= 3) {
+                        pool.run([&](int tid, int nt) {
+                            for (int ci = tid; ci < n_cpu; ci += nt)
+                                scr_step_vp_h[ci].prepare(scr_exp_h.data() + (size_t)ci * (size_t)I, I);
+                        });
+                    } else {
+                        for (int ci = 0; ci < n_cpu; ++ci)
+                            scr_step_vp_h[ci].prepare(scr_exp_h.data() + (size_t)ci * (size_t)I, I);
+                    }
 
                     pool.run([&](int tid, int nt) {
-                        int r0 = (tid * H / nt) & ~1;
-                        int r1 = ((tid + 1) == nt) ? H : (((tid + 1) * H / nt) & ~1);
+                        // 64-byte cache-line aligned row ranges -> ZERO false sharing across 28+ cores!
+                        int r0 = (tid * H / nt) & ~15;
+                        int r1 = ((tid + 1) == nt) ? H : (((tid + 1) * H / nt) & ~15);
                         for (int r = r0; r < r1; ++r) cpu_ffn_acc[r] = 0.0f;
                         for (int ci = 0; ci < n_cpu; ++ci) {
                             const auto& v = cpu_views[ci];
@@ -2486,19 +2712,19 @@ public:
                             if (v.gpu_packed) {
                                 for (; r + 1 < r1; r += 2) {
                                     float d0, d1;
-                                    dot2_gpu_packed_row(v.d + (size_t)r * v.rbd, v.td, v.d + (size_t)(r + 1) * v.rbd, v.td, vp_h[ci], d0, d1);
+                                    dot2_gpu_packed_row(v.d + (size_t)r * v.rbd, v.td, v.d + (size_t)(r + 1) * v.rbd, v.td, scr_step_vp_h[ci], d0, d1);
                                     cpu_ffn_acc[r]     += w * d0;
                                     cpu_ffn_acc[r + 1] += w * d1;
                                 }
-                                if (r < r1) cpu_ffn_acc[r] += w * dot_gpu_packed_row(v.d + (size_t)r * v.rbd, v.td, vp_h[ci]);
+                                if (r < r1) cpu_ffn_acc[r] += w * dot_gpu_packed_row(v.d + (size_t)r * v.rbd, v.td, scr_step_vp_h[ci]);
                             } else {
                                 for (; r + 1 < r1; r += 2) {
                                     float d0, d1;
-                                    dot2_row_quant(v.d + (size_t)r * v.rbd, v.td, v.d + (size_t)(r + 1) * v.rbd, v.td, vp_h[ci], d0, d1);
+                                    dot2_row_quant(v.d + (size_t)r * v.rbd, v.td, v.d + (size_t)(r + 1) * v.rbd, v.td, scr_step_vp_h[ci], d0, d1);
                                     cpu_ffn_acc[r]     += w * d0;
                                     cpu_ffn_acc[r + 1] += w * d1;
                                 }
-                                if (r < r1) cpu_ffn_acc[r] += w * dot_row_quant(v.d + (size_t)r * v.rbd, v.td, vp_h[ci]);
+                                if (r < r1) cpu_ffn_acc[r] += w * dot_row_quant(v.d + (size_t)r * v.rbd, v.td, scr_step_vp_h[ci]);
                             }
                         }
                     });
@@ -2845,18 +3071,23 @@ public:
             }
             prof_router_vk_ms += dms(t_rv0, clk());
 
-            // Exact SQRT_SOFTPLUS + bias top-6 routing
+            // Exact SQRT_SOFTPLUS + bias top-K routing
             const float* rlog = r_sh_out.data();
             const float* shexp_out = r_sh_out.data() + C.n_expert;
-            float probs[384], sel_sc[384];
+            float probs_stk[512], sel_stk[512];
+            std::vector<float> probs_dyn, sel_dyn;
+            float* probs = probs_stk;
+            float* sel_sc = sel_stk;
+            if (C.n_expert > 512) { probs_dyn.resize(C.n_expert); sel_dyn.resize(C.n_expert); probs = probs_dyn.data(); sel_sc = sel_dyn.data(); }
             for (int e = 0; e < C.n_expert; ++e) {
                 probs[e]  = std::sqrt(softplusf_exact(rlog[e]));
                 sel_sc[e] = probs[e] + L.exp_probs_b[e];
             }
-            int top_e[6];
-            float top_w[6];
+            const int k_used = std::min(C.n_expert_used, 16);
+            int top_e[16];
+            float top_w[16];
             float w_sum = 0.0f;
-            for (int k = 0; k < C.n_expert_used; ++k) {
+            for (int k = 0; k < k_used; ++k) {
                 int best = 0;
                 for (int e = 1; e < C.n_expert; ++e) if (sel_sc[e] > sel_sc[best]) best = e;
                 top_e[k] = best;
@@ -2866,7 +3097,7 @@ public:
                 expert_hits[il][best]++;
             }
             float w_mult = C.expert_weights_norm ? (C.expert_weights_scale / (w_sum + 1e-20f)) : C.expert_weights_scale;
-            for (int k = 0; k < C.n_expert_used; ++k) top_w[k] *= w_mult;
+            for (int k = 0; k < k_used; ++k) top_w[k] *= w_mult;
 
             // Partition 6 active experts into Tier-0 GPU-resident vs Tier-1/2 CPU AVX-512!
             std::vector<int> gpu_ks, cpu_ks;
@@ -3034,6 +3265,7 @@ public:
             auto it = shards.tensors.find(tname);
             if (it == shards.tensors.end()) return true;
             const auto& loc = it->second;
+            if (loc.dims.size() < 2) return true;
             int K = (int)loc.dims[0];
             if (K != C.n_embd) return true;
             int test_rows = std::min(16, (int)loc.dims[1]);
@@ -3357,7 +3589,10 @@ public:
                     const int n_uniq = (int)uniq_ids.size();
                     uniq_f32.resize((size_t)n_uniq * (size_t)hdim);
                     pool.run([&](int tid, int nt) {
-                        uint8_t raw_row[512];
+                        uint8_t raw_stk[512];
+                        std::vector<uint8_t> raw_dyn;
+                        uint8_t* raw_row = raw_stk;
+                        if (rb > sizeof(raw_stk)) { raw_dyn.resize(rb); raw_row = raw_dyn.data(); }
                         for (int u = tid; u < n_uniq; u += nt) {
                             shards.read_tensor_slice(shards.ple_tensor, raw_row, (uint64_t)uniq_ids[u] * rb, rb);
                             dequant_row(raw_row, shards.ple_tensor.ggml_type, hdim,
@@ -3625,14 +3860,19 @@ public:
                     std::memcpy(ffn_comb_all.data() + (size_t)p * 16, fcomb, 64);
 
                     const float* rlog = rlog_b + (size_t)t * C.n_expert;
-                    float probs[384], sel_sc[384];
+                    float probs_stk[512], sel_stk[512];
+                    std::vector<float> probs_dyn, sel_dyn;
+                    float* probs = probs_stk;
+                    float* sel_sc = sel_stk;
+                    if (C.n_expert > 512) { probs_dyn.resize(C.n_expert); sel_dyn.resize(C.n_expert); probs = probs_dyn.data(); sel_sc = sel_dyn.data(); }
                     for (int e = 0; e < C.n_expert; ++e) {
                         probs[e]  = std::sqrt(softplusf_exact(rlog[e]));
                         sel_sc[e] = probs[e] + L.exp_probs_b[e];
                     }
-                    int top_e[6]; float top_w[6]; float w_sum = 0.0f;
+                    const int k_used = std::min(C.n_expert_used, 16);
+                    int top_e[16]; float top_w[16]; float w_sum = 0.0f;
                     uint32_t ph_w = (p >= tail_start) ? 4u : 1u; // Weight tail question/spec 4x over haystack prefix!
-                    for (int k = 0; k < C.n_expert_used; ++k) {
+                    for (int k = 0; k < k_used; ++k) {
                         int best = 0;
                         for (int e = 1; e < C.n_expert; ++e) if (sel_sc[e] > sel_sc[best]) best = e;
                         top_e[k] = best; top_w[k] = probs[best]; w_sum += top_w[k]; sel_sc[best] = -1e30f;
@@ -3641,7 +3881,7 @@ public:
                         expert_hits[il][best] = (uint32_t)((global_ema_hits[il][best] + warm_decode_hits[il][best]) * 4.0f) + prompt_hits[il][best];
                     }
                     float w_mult = C.expert_weights_norm ? (C.expert_weights_scale / (w_sum + 1e-20f)) : C.expert_weights_scale;
-                    for (int k = 0; k < C.n_expert_used; ++k) buckets[top_e[k]].push_back({p, top_w[k] * w_mult});
+                    for (int k = 0; k < k_used; ++k) buckets[top_e[k]].push_back({p, top_w[k] * w_mult});
                 }
             }
             kvc.len = std::max(kvc.len, P);
@@ -4014,13 +4254,15 @@ public:
                     bool next_repacked = (wi + 1 >= waves.size()) || waves[wi + 1].stage_jobs.empty();
                     struct SliceItem { size_t item_i; int m0; int bm; int m_off; };
                     std::vector<int> wave_m_cursor(wp.items.size(), 0);
+                    const int max_wave_m = std::max(1, std::min(768,
+                        std::min((int)(VkDsv41Backend::IO_FLOATS / (size_t)H), (int)(2097152u / (size_t)I))));
                     while (true) {
                         std::vector<SliceItem> batch;
                         int tot_m = 0;
                         for (size_t ii = 0; ii < wp.items.size(); ++ii) {
                             int M = (int)buckets[wp.items[ii].eid].size();
-                            while (wave_m_cursor[ii] < M && tot_m < 768) {
-                                int bm = std::min(std::min(128, M - wave_m_cursor[ii]), 768 - tot_m);
+                            while (wave_m_cursor[ii] < M && tot_m < max_wave_m) {
+                                int bm = std::min(std::min(128, M - wave_m_cursor[ii]), max_wave_m - tot_m);
                                 batch.push_back({ii, wave_m_cursor[ii], bm, tot_m});
                                 wave_m_cursor[ii] += bm;
                                 tot_m += bm;
@@ -4183,9 +4425,11 @@ public:
         if ((int)token_history.size() < pos0 + B) token_history.resize(pos0 + B, 0);
         for (int t = 0; t < B; ++t) token_history[pos0 + t] = toks[t];
 
-        // 1. Embed all B tokens -> 4 mHC streams
-        std::vector<float> cur_inpL((size_t)B * 4 * H);
-        std::vector<float> cur_pre_prev((size_t)B * 4, 0.0f);
+        // 1. Embed all B tokens -> 4 mHC streams (persistent scratch: ZERO >256KB mmap/munmap TLB shootdowns!)
+        scr_v_inpl.resize((size_t)B * 4 * H);
+        scr_v_pre_prev.assign((size_t)B * 4, 0.0f);
+        auto& cur_inpL = scr_v_inpl;
+        auto& cur_pre_prev = scr_v_pre_prev;
         {
             size_t rb = row_bytes(tok_embd_loc.ggml_type, H);
             std::vector<float> tv(H);
@@ -4234,31 +4478,43 @@ public:
             for (int it = 1; it < C.hc_sinkhorn_iters; ++it) { nr(); nc(); }
         };
 
-        std::vector<float> res_all((size_t)B * 4 * H);
-        std::vector<float> chk_xn((size_t)B * H);
-        std::vector<float> chk_flat((size_t)B * 4 * H);
-        std::vector<float> xn_ffn((size_t)B * H);
-        std::vector<float> ffn_acc((size_t)B * H);
-        std::vector<float> ffn_post_all((size_t)B * 4);
-        std::vector<float> ffn_comb_all((size_t)B * 16);
-        std::vector<float> gpu_x_pack;
-        std::vector<VecPrep> vp_x(B);
-        std::vector<std::vector<std::pair<int, float>>> buckets(C.n_expert);
+        scr_v_res.resize((size_t)B * 4 * H);
+        scr_v_chk_xn.resize((size_t)B * H);
+        scr_v_chk_flat.resize((size_t)B * 4 * H);
+        scr_v_xn_ffn.resize((size_t)B * H);
+        scr_v_ffn_acc.resize((size_t)B * H);
+        scr_v_ffn_post.resize((size_t)B * 4);
+        scr_v_ffn_comb.resize((size_t)B * 16);
+        if ((int)scr_v_vp_x.size() < B) scr_v_vp_x.resize(B);
+        if ((int)scr_v_buckets.size() < C.n_expert) scr_v_buckets.resize(C.n_expert);
+
+        auto& res_all = scr_v_res;
+        auto& chk_xn = scr_v_chk_xn;
+        auto& chk_flat = scr_v_chk_flat;
+        auto& xn_ffn = scr_v_xn_ffn;
+        auto& ffn_acc = scr_v_ffn_acc;
+        auto& ffn_post_all = scr_v_ffn_post;
+        auto& ffn_comb_all = scr_v_ffn_comb;
+        auto& gpu_x_pack = scr_v_gpu_x;
+        auto& vp_x = scr_v_vp_x;
+        auto& buckets = scr_v_buckets;
 
         // Reusable batched 196B Engram + Lightning Indexer Top-K=512 / 256K KV Vault scratch
-        std::vector<float> engram_rows_b;
-        std::vector<int32_t> engram_row_ids;
-        std::unordered_map<int32_t, int> engram_uniq_map;
-        std::vector<int32_t> engram_uniq_ids;
-        std::vector<int> engram_map_idx;
-        std::vector<float> engram_uniq_f32;
+        auto& engram_rows_b   = scr_v_engram_rows;
+        auto& engram_row_ids  = scr_v_engram_rids;
+        auto& engram_uniq_map = scr_v_engram_umap;
+        auto& engram_uniq_ids = scr_v_engram_uids;
+        auto& engram_map_idx  = scr_v_engram_midx;
+        auto& engram_uniq_f32 = scr_v_engram_uf32;
 
-        std::vector<uint32_t> batch_topk_cache;
-        std::vector<uint32_t> chunk_aux_topk;
-        std::vector<uint16_t> chunk_vault_f16;
+        auto& batch_topk_cache = scr_v_topk_cache;
+        auto& chunk_aux_topk   = scr_v_aux_topk;
+        auto& chunk_vault_f16  = scr_v_vault_f16;
         int topk_cache_src = -1;
-        if (pos0 + B - 1 > C.n_swa + C.indexer_top_k) {
+        if (pos0 + B - 1 >= C.n_swa + C.indexer_top_k) {
             batch_topk_cache.assign((size_t)B * (size_t)C.indexer_top_k, 0u);
+        } else {
+            batch_topk_cache.clear();
         }
 
         auto prepare_batch_topk_and_vault = [&](int src_il, int src_r, int cslot,
@@ -4327,6 +4583,128 @@ public:
         auto clk = [](){ return std::chrono::steady_clock::now(); };
         auto dms = [](auto a, auto b){ return std::chrono::duration<double, std::milli>(b - a).count(); };
 
+        // Reusable per-layer CPU MoE worker (zero per-layer >256KB mmap/munmap, dynamic 32-row chunk stealing,
+        // cache-line aligned 128B Down projection, full dot2M_gpu_packed_row + dot2M_row_quant for ANY M >= 1!)
+        struct BatchCpuExpView {
+            int eid = -1;
+            const uint8_t *g = nullptr, *u = nullptr, *d = nullptr;
+            uint32_t tg = 0, tu = 0, td = 0;
+            size_t rbg = 0, rbu = 0, rbd = 0;
+            bool gpu_packed = false;
+        };
+        auto run_cpu_views_batch = [&](const std::vector<BatchCpuExpView>& views, float exp_lim_cur) {
+            if (views.empty()) return;
+            std::vector<int> c_m_off(views.size() + 1, 0);
+            for (size_t ci = 0; ci < views.size(); ++ci)
+                c_m_off[ci + 1] = c_m_off[ci] + (int)buckets[views[ci].eid].size();
+            const int tot_cpu_m = c_m_off.back();
+            if (tot_cpu_m <= 0) return;
+
+            if (scr_v_exp_h.size() < (size_t)tot_cpu_m * (size_t)I)
+                scr_v_exp_h.resize((size_t)tot_cpu_m * (size_t)I);
+            float* exp_h_all = scr_v_exp_h.data();
+
+            // 1. Fused Gate+Up+SwiGLU with dynamic 32-row atomic chunk stealing (eliminates M-skew tail latency!)
+            constexpr size_t GU_CHUNK = 32;
+            const size_t tot_gu = views.size() * (size_t)I;
+            std::atomic<size_t> next_gu{0};
+            pool.run([&](int, int) {
+                const VecPrep* mvps[12];
+                float gs[12], us[12];
+                for (;;) {
+                    size_t idx0 = next_gu.fetch_add(GU_CHUNK, std::memory_order_relaxed);
+                    if (idx0 >= tot_gu) break;
+                    size_t idx1 = std::min(idx0 + GU_CHUNK, tot_gu);
+                    for (size_t idx = idx0; idx < idx1; ++idx) {
+                        size_t ci = idx / (size_t)I;
+                        int r = (int)(idx % (size_t)I);
+                        const auto& v = views[ci];
+                        const auto& bk = buckets[v.eid];
+                        const int M = (int)bk.size();
+                        int mbase = c_m_off[ci];
+                        const uint8_t* gr = v.g + (size_t)r * v.rbg;
+                        const uint8_t* ur = v.u + (size_t)r * v.rbu;
+                        for (int m0 = 0; m0 < M; m0 += 12) {
+                            int bm = std::min(12, M - m0);
+                            for (int k = 0; k < bm; ++k) mvps[k] = &vp_x[bk[m0 + k].first];
+                            if (v.gpu_packed) {
+                                dot2M_gpu_packed_row(gr, v.tg, ur, v.tu, mvps, bm, gs, us);
+                            } else {
+                                dot2M_row_quant(gr, v.tg, ur, v.tu, mvps, bm, gs, us);
+                            }
+                            for (int k = 0; k < bm; ++k) {
+                                float gc = std::min(gs[k], exp_lim_cur);
+                                float uc = std::max(-exp_lim_cur, std::min(exp_lim_cur, us[k]));
+                                exp_h_all[(size_t)(mbase + m0 + k) * (size_t)I + r] = (gc / (1.0f + std::exp(-gc))) * uc;
+                            }
+                        }
+                    }
+                }
+            });
+
+            // 2. Parallel VecPrep on persistent scr_v_vp_h (ZERO 1.6 MiB mmap/munmap TLB shootdowns!)
+            if ((int)scr_v_vp_h.size() < tot_cpu_m) scr_v_vp_h.resize(tot_cpu_m);
+            if (tot_cpu_m >= 4) {
+                pool.run([&](int tid, int nt) {
+                    for (int m = tid; m < tot_cpu_m; m += nt)
+                        scr_v_vp_h[m].prepare(exp_h_all + (size_t)m * (size_t)I, I);
+                });
+            } else {
+                for (int m = 0; m < tot_cpu_m; ++m)
+                    scr_v_vp_h[m].prepare(exp_h_all + (size_t)m * (size_t)I, I);
+            }
+
+            // 3. Fused Down projection with 32-row (128B cache-line aligned) dynamic chunk stealing (ZERO false sharing!)
+            constexpr int DOWN_CHUNK = 32; // 128 bytes = 2 full cache lines, always even!
+            const int n_chunks = (H + DOWN_CHUNK - 1) / DOWN_CHUNK;
+            std::atomic<int> next_dn{0};
+            pool.run([&](int, int) {
+                const VecPrep* mvps[12];
+                float v0s[12], v1s[12];
+                for (;;) {
+                    int ch = next_dn.fetch_add(1, std::memory_order_relaxed);
+                    if (ch >= n_chunks) break;
+                    int r0 = ch * DOWN_CHUNK;
+                    int r1 = std::min(r0 + DOWN_CHUNK, H);
+                    for (size_t ci = 0; ci < views.size(); ++ci) {
+                        const auto& v = views[ci];
+                        const auto& bk = buckets[v.eid];
+                        const int M = (int)bk.size();
+                        int mbase = c_m_off[ci];
+                        int r = r0;
+                        for (; r + 1 < r1; r += 2) {
+                            const uint8_t* d0p = v.d + (size_t)r * v.rbd;
+                            const uint8_t* d1p = v.d + (size_t)(r + 1) * v.rbd;
+                            for (int m0 = 0; m0 < M; m0 += 12) {
+                                int bm = std::min(12, M - m0);
+                                for (int k = 0; k < bm; ++k) mvps[k] = &scr_v_vp_h[mbase + m0 + k];
+                                if (v.gpu_packed) {
+                                    dot2M_gpu_packed_row(d0p, v.td, d1p, v.td, mvps, bm, v0s, v1s);
+                                } else {
+                                    dot2M_row_quant(d0p, v.td, d1p, v.td, mvps, bm, v0s, v1s);
+                                }
+                                for (int k = 0; k < bm; ++k) {
+                                    float* acc = ffn_acc.data() + (size_t)bk[m0 + k].first * H;
+                                    float w = bk[m0 + k].second;
+                                    acc[r]     += w * v0s[k];
+                                    acc[r + 1] += w * v1s[k];
+                                }
+                            }
+                        }
+                        if (r < r1) {
+                            const uint8_t* drp = v.d + (size_t)r * v.rbd;
+                            for (int m = 0; m < M; ++m) {
+                                float val = v.gpu_packed
+                                    ? dot_gpu_packed_row(drp, v.td, scr_v_vp_h[mbase + m])
+                                    : dot_row_quant(drp, v.td, scr_v_vp_h[mbase + m]);
+                                ffn_acc[(size_t)bk[m].first * H + r] += bk[m].second * val;
+                            }
+                        }
+                    }
+                }
+            });
+        };
+
         for (int il = 0; il < C.n_layer; ++il) {
             const auto& L = layers[il];
             bool use_comp = (L.compress_ratio != 0);
@@ -4370,7 +4748,10 @@ public:
                 const int n_uniq = (int)engram_uniq_ids.size();
                 engram_uniq_f32.resize((size_t)n_uniq * (size_t)hdim);
                 pool.run([&](int tid, int nt) {
-                    uint8_t raw_row[512];
+                    uint8_t raw_stk[512];
+                    std::vector<uint8_t> raw_dyn;
+                    uint8_t* raw_row = raw_stk;
+                    if (rb > sizeof(raw_stk)) { raw_dyn.resize(rb); raw_row = raw_dyn.data(); }
                     for (int u = tid; u < n_uniq; u += nt) {
                         shards.read_tensor_slice(shards.ple_tensor, raw_row, (uint64_t)engram_uniq_ids[u] * rb, rb);
                         dequant_row(raw_row, shards.ple_tensor.ggml_type, hdim,
@@ -4411,32 +4792,40 @@ public:
             if (n_taps > 0) {
                 for (int tk = 0; tk < n_taps; ++tk) {
                     if (dspark.target_layers[tk] == il) {
+                        static constexpr float q25[4] = {0.25f, 0.25f, 0.25f, 0.25f};
                         for (int t = 0; t < B; ++t) {
                             const float* ip = cur_inpL.data() + (size_t)t * 4 * H;
                             float* dst = out_feats.data() + ((size_t)t * n_taps + tk) * H;
-                            for (int i = 0; i < H; ++i)
-                                dst[i] = 0.25f * (ip[i] + ip[H + i] + ip[2 * H + i] + ip[3 * H + i]);
+                            mhc_collapse4_fast(ip, q25, dst, H);
                         }
                     }
                 }
             }
 
-            // A. Prep-Attn inline on main thread (zero 11-thread wakeup overhead for B <= 6!)
+            // A. Vectorized Prep-Attn (AVX-512 mhc_collapse4_fast, parallel across B>=3!)
             auto t_av0 = clk();
             {
-                float cur_t[5120];
-                for (int t = 0; t < B; ++t) {
+                auto do_prep_attn = [&](int t) {
+                    alignas(64) float cur_stk[5120];
+                    std::vector<float> cur_dyn;
+                    float* cur_t = cur_stk;
+                    if (H > 5120) { cur_dyn.resize(H); cur_t = cur_dyn.data(); }
                     const float* ip = cur_inpL.data() + (size_t)t * 4 * H;
                     std::memcpy(res_all.data() + (size_t)t * 4 * H, ip, (size_t)(4 * H) * 4);
                     rms_norm(ip, nullptr, chk_flat.data() + (size_t)t * 4 * H, 4 * H, C.rms_eps);
                     if (il == 0) {
                         rms_norm(ip, L.attn_norm.data(), chk_xn.data() + (size_t)t * H, H, C.rms_eps);
                     } else {
-                        const float* pp = cur_pre_prev.data() + (size_t)t * 4;
-                        for (int i = 0; i < H; ++i)
-                            cur_t[i] = ip[i]*pp[0] + ip[H+i]*pp[1] + ip[2*H+i]*pp[2] + ip[3*H+i]*pp[3];
+                        mhc_collapse4_fast(ip, cur_pre_prev.data() + (size_t)t * 4, cur_t, H);
                         rms_norm(cur_t, L.attn_norm.data(), chk_xn.data() + (size_t)t * H, H, C.rms_eps);
                     }
+                };
+                if (B >= 3) {
+                    pool.run([&](int tid, int nt) {
+                        for (int t = tid; t < B; t += nt) do_prep_attn(t);
+                    });
+                } else {
+                    for (int t = 0; t < B; ++t) do_prep_attn(t);
                 }
             }
 
@@ -4578,54 +4967,62 @@ public:
                 out_comp.push_back(std::move(pc));
             }
 
-            // C. Post-Attn mHC + Prep-FFN inline (zero 11-thread wakeup overhead for B <= 6!)
+            // C. Vectorized Post-Attn mHC + Prep-FFN (AVX-512 mhc_combine_fast + mhc_collapse4_fast, parallel for B>=3!)
             {
-                float cur_t[5120];
-                for (int t = 0; t < B; ++t) {
+                auto do_post_attn = [&](int t) {
+                    alignas(64) float cur_stk[5120];
+                    std::vector<float> cur_dyn;
+                    float* cur_t = cur_stk;
+                    if (H > 5120) { cur_dyn.resize(H); cur_t = cur_dyn.data(); }
                     float apre[4], apost[4], acomb[16];
                     sinkhorn_from_mix(attn_mix_b + (size_t)t * 24, L.hc_attn_scale, L.hc_attn_base, apre, apost, acomb);
                     const float* ao = attn_out_b + (size_t)t * H;
                     const float* rs = res_all.data() + (size_t)t * 4 * H;
                     float* ip = cur_inpL.data() + (size_t)t * 4 * H;
-                    for (int dst = 0; dst < 4; ++dst) {
-                        float* od = ip + (size_t)dst * H;
-                        float pd = apost[dst];
-                        float c0 = acomb[0*4+dst], c1 = acomb[1*4+dst], c2 = acomb[2*4+dst], c3 = acomb[3*4+dst];
-                        for (int i = 0; i < H; ++i)
-                            od[i] = ao[i]*pd + rs[i]*c0 + rs[H+i]*c1 + rs[2*H+i]*c2 + rs[3*H+i]*c3;
-                    }
+                    mhc_combine_fast(ao, rs, apost, acomb, ip, H);
                     std::memcpy(res_all.data() + (size_t)t * 4 * H, ip, (size_t)(4 * H) * 4);
                     rms_norm(ip, nullptr, chk_flat.data() + (size_t)t * 4 * H, 4 * H, C.rms_eps);
-                    for (int i = 0; i < H; ++i)
-                        cur_t[i] = ip[i]*apre[0] + ip[H+i]*apre[1] + ip[2*H+i]*apre[2] + ip[3*H+i]*apre[3];
+                    mhc_collapse4_fast(ip, apre, cur_t, H);
                     rms_norm(cur_t, L.ffn_norm.data(), xn_ffn.data() + (size_t)t * H, H, C.rms_eps);
+                };
+                if (B >= 3) {
+                    pool.run([&](int tid, int nt) {
+                        for (int t = tid; t < B; t += nt) do_post_attn(t);
+                    });
+                } else {
+                    for (int t = 0; t < B; ++t) do_post_attn(t);
                 }
             }
 
-            // D. GPU Submit 2: Batched hc_ffn + Router + Shared Expert
+            // D. GPU Submit 2 (LEAN!): ONLY hc_ffn + Router (~0.15ms); Shared Expert moved to ASYNC Submit 3!
+            // OVERLAPS parallel CPU VecPrep(xn_ffn[0..B-1]) while GPU executes Router!
             vk.begin_chain_two_uploads(xn_ffn.data(), 0u, (size_t)B * H,
                                        chk_flat.data(), 262144u, (size_t)B * 4 * H);
             vk.record_gemm_op(L.hc_ffn_fn_vk, 262144u, 1500000u, (uint32_t)B, (uint32_t)(4 * H), 24u);
             vk.record_gemm_op(L.router,       0u,      1600000u, (uint32_t)B, (uint32_t)H, (uint32_t)C.n_expert);
-            vk.record_gemm_op(L.shexp_gate,   0u,      0u,       (uint32_t)B, (uint32_t)H, (uint32_t)I);
-            vk.record_gemm_op(L.shexp_up,     0u,      131072u,  (uint32_t)B, (uint32_t)H, (uint32_t)I);
-            vk.cmd_compute_barrier();
-            vk.record_elem(0u, 131072u, 0u, (uint32_t)(B * I), 0u, sh_lim);
-            vk.cmd_compute_barrier();
-            vk.record_gemm_op(L.shexp_down,   0u,      0u,       (uint32_t)B, (uint32_t)I, (uint32_t)H);
-            vk.submit_chain_y_slices({{0u, (size_t)B * H}, {1600000u, (size_t)B * C.n_expert}, {1500000u, (size_t)B * 24}});
+            vk.submit_chain_y_slices({{1600000u, (size_t)B * C.n_expert}, {1500000u, (size_t)B * 24}});
+            if (B >= 2) {
+                pool.run([&](int tid, int nt) {
+                    for (int t = tid; t < B; t += nt)
+                        vp_x[t].prepare(xn_ffn.data() + (size_t)t * H, H);
+                });
+            } else {
+                vp_x[0].prepare(xn_ffn.data(), H);
+            }
             vk.wait_fence();
             prof_attn_vk_ms += dms(t_av0, clk());
 
-            const float* shexp_b   = (const float*)vk.b_io.mapped;
-            const float* rlog_b    = shexp_b + (size_t)B * H;
-            const float* ffn_mix_b = rlog_b  + (size_t)B * C.n_expert;
+            const float* rlog_b    = (const float*)vk.b_io.mapped;
+            const float* ffn_mix_b = rlog_b + (size_t)B * C.n_expert;
 
-            // 100% EXACT K=6 routing for ALL tokens (zero expert-dropping shortcuts!)
+            // 100% EXACT K=6 routing for ALL tokens (zero expert-dropping shortcuts, overflow-safe for any n_expert!)
             std::vector<int> active_eids;
-            active_eids.reserve(B * C.n_expert_used);
+            active_eids.reserve((size_t)B * (size_t)C.n_expert_used);
+            std::vector<float> probs_buf((size_t)C.n_expert);
+            std::vector<float> sel_buf((size_t)C.n_expert);
+            std::vector<int> top_e_buf((size_t)C.n_expert_used);
+            std::vector<float> top_w_buf((size_t)C.n_expert_used);
             for (int t = 0; t < B; ++t) {
-                std::memcpy(ffn_acc.data() + (size_t)t * H, shexp_b + (size_t)t * H, (size_t)H * 4);
                 float fpre[4], fpost[4], fcomb[16];
                 sinkhorn_from_mix(ffn_mix_b + (size_t)t * 24, L.hc_ffn_scale, L.hc_ffn_base, fpre, fpost, fcomb);
                 std::memcpy(cur_pre_prev.data() + (size_t)t * 4, fpre, 16);
@@ -4633,51 +5030,51 @@ public:
                 std::memcpy(ffn_comb_all.data() + (size_t)t * 16, fcomb, 64);
 
                 const float* rlog = rlog_b + (size_t)t * C.n_expert;
-                float probs[384], sel_sc[384];
                 for (int e = 0; e < C.n_expert; ++e) {
-                    probs[e]  = std::sqrt(softplusf_exact(rlog[e]));
-                    sel_sc[e] = probs[e] + L.exp_probs_b[e];
+                    probs_buf[e] = std::sqrt(softplusf_exact(rlog[e]));
+                    sel_buf[e]   = probs_buf[e] + L.exp_probs_b[e];
                 }
-                int top_e[6]; float top_w[6]; float w_sum = 0.0f;
+                float w_sum = 0.0f;
                 for (int k = 0; k < C.n_expert_used; ++k) {
                     int best = 0;
-                    for (int e = 1; e < C.n_expert; ++e) if (sel_sc[e] > sel_sc[best]) best = e;
-                    top_e[k] = best; top_w[k] = probs[best]; w_sum += top_w[k]; sel_sc[best] = -1e30f;
+                    for (int e = 1; e < C.n_expert; ++e) if (sel_buf[e] > sel_buf[best]) best = e;
+                    top_e_buf[k] = best; top_w_buf[k] = probs_buf[best]; w_sum += top_w_buf[k]; sel_buf[best] = -1e30f;
                     decode_hits[il][best]++;
                     expert_hits[il][best] += 32u;
                 }
                 float w_mult = C.expert_weights_norm ? (C.expert_weights_scale / (w_sum + 1e-20f)) : C.expert_weights_scale;
                 for (int k = 0; k < C.n_expert_used; ++k) {
-                    if (buckets[top_e[k]].empty()) active_eids.push_back(top_e[k]);
-                    buckets[top_e[k]].push_back({t, top_w[k] * w_mult});
+                    if (buckets[top_e_buf[k]].empty()) active_eids.push_back(top_e_buf[k]);
+                    buckets[top_e_buf[k]].push_back({t, top_w_buf[k] * w_mult});
                 }
             }
 
             // E. COST-BALANCED DUAL-BRAIN SPLIT FOR COALESCED MoE (100% EXACT K=6!):
-            // VRAM hits + M>=2 HostGPU hits -> GPU; RAM/SSD -> CPU;
-            // M==1 HostGPU hits -> dynamically split between GPU PCIe Gen 5 & CPU DDR5 (dot2_gpu_packed_row)
-            // to strictly minimize max(T_gpu, T_cpu) on EVERY layer!
+            // VRAM hits + Shared Expert -> GPU; RAM/mmap/SSD -> CPU;
+            // ALL HostGPU hits (M==1 AND M>=2!) -> dynamically split between GPU PCIe & CPU DDR5
+            // (using dot2M_gpu_packed_row!) to strictly minimize max(T_gpu, T_cpu) on EVERY layer!
             struct GpuExpJob { int eid; const VramExpertSlot* sl; int m_off; int M; };
-            struct BatchCpuExpView {
-                int eid = -1;
-                const uint8_t *g = nullptr, *u = nullptr, *d = nullptr;
-                uint32_t tg = 0, tu = 0, td = 0;
-                size_t rbg = 0, rbu = 0, rbd = 0;
-                bool gpu_packed = false;
-            };
+            struct HostCand  { int eid; int hs; int M; };
             std::vector<GpuExpJob> gpu_jobs;
-            std::vector<BatchCpuExpView> cpu_views;
+            std::vector<BatchCpuExpView> cpu_res_views;
             std::vector<int> cpu_ssd_eids;
-            std::vector<std::pair<int, int>> host_m1_cands; // (eid, host_slot_idx)
+            std::vector<HostCand> host_cands;
             gpu_jobs.reserve(active_eids.size());
-            cpu_views.reserve(active_eids.size());
-            host_m1_cands.reserve(active_eids.size());
+            cpu_res_views.reserve(active_eids.size());
+            host_cands.reserve(active_eids.size());
             int tot_gpu_m = 0;
 
-            double t_gpu_est = 0.0;
+            // GPU Submit 3 always includes Shared Expert (B tokens in VRAM)
+            double t_gpu_est = 0.060 * (1.0 + 0.12 * (double)(B - 1));
             double t_cpu_est = 0.0;
             const double cpu_exp_ms = layer_cpu_exp_ms(il);
             const double pcie_exp_ms = (double)expert_gpu_need_bytes(il) / (16.8 * 1024.0 * 1024.0);
+            const uint32_t tg_l = L.exp_gate_loc.ggml_type;
+            const uint32_t tu_l = L.exp_up_loc.ggml_type;
+            const uint32_t td_l = L.exp_down_loc.ggml_type;
+            const size_t rbg_l = row_bytes(tg_l, H);
+            const size_t rbu_l = row_bytes(tu_l, H);
+            const size_t rbd_l = row_bytes(td_l, I);
 
             for (int eid : active_eids) {
                 ExpertKey ek{il, eid};
@@ -4693,66 +5090,92 @@ public:
                 auto hit = host_map.find(ek);
                 if (hit != host_map.end()) {
                     touch_host_lru(ek);
-                    if (M >= 2) {
-                        stat_host_gpu_hits += (uint64_t)M;
-                        gpu_jobs.push_back({eid, &host_slots[hit->second], tot_gpu_m, M});
-                        tot_gpu_m += M;
-                        t_gpu_est += pcie_exp_ms * (1.0 + 0.06 * (double)(M - 1));
-                    } else {
-                        host_m1_cands.push_back({eid, hit->second});
-                    }
+                    host_cands.push_back({eid, hit->second, M});
                     continue;
                 }
-                BatchCpuExpView v;
-                v.eid = eid;
-                v.gpu_packed = false;
-                cpu_views.push_back(v);
-                if (ram_cache.find(ek) != ram_cache.end()) {
+                auto rit = ram_cache.find(ek);
+                if (rit != ram_cache.end()) {
+                    ram_lru.splice(ram_lru.begin(), ram_lru, rit->second.second);
+                    stat_ram_hits += (uint64_t)M;
+                    const RamExpertData& ed = rit->second.first;
+                    cpu_res_views.push_back({eid, ed.gate.data(), ed.up.data(), ed.down.data(),
+                                             ed.type_gate, ed.type_up, ed.type_down,
+                                             row_bytes(ed.type_gate, H), row_bytes(ed.type_up, H), row_bytes(ed.type_down, I),
+                                             false});
                     t_cpu_est += cpu_exp_ms * (1.0 + 0.12 * (double)(M - 1));
-                } else {
-                    cpu_ssd_eids.push_back(eid);
-                    t_cpu_est += 1.2 + cpu_exp_ms * (1.0 + 0.12 * (double)(M - 1));
+                    continue;
                 }
+                if (use_mmap_cold_experts) {
+                    const uint8_t* gp = shards.tensor_ptr(L.exp_gate_loc, (uint64_t)eid * L.exp_gate_stride);
+                    const uint8_t* up = shards.tensor_ptr(L.exp_up_loc,   (uint64_t)eid * L.exp_up_stride);
+                    const uint8_t* dp = shards.tensor_ptr(L.exp_down_loc, (uint64_t)eid * L.exp_down_stride);
+                    if (gp && up && dp) {
+                        stat_ram_hits += (uint64_t)M;
+                        cpu_res_views.push_back({eid, gp, up, dp, tg_l, tu_l, td_l, rbg_l, rbu_l, rbd_l, false});
+                        t_cpu_est += cpu_exp_ms * (1.0 + 0.12 * (double)(M - 1));
+                        continue;
+                    }
+                }
+                cpu_ssd_eids.push_back(eid);
+                t_cpu_est += 0.65 + cpu_exp_ms * (1.0 + 0.12 * (double)(M - 1));
             }
-            const VkDeviceSize ng_il = (VkDsv41Backend::gpu_bytes_for(L.exp_gate_loc.ggml_type, I, H) + 15ULL) & ~15ULL;
-            const VkDeviceSize nu_il = (VkDsv41Backend::gpu_bytes_for(L.exp_up_loc.ggml_type,   I, H) + 15ULL) & ~15ULL;
-            for (const auto& hc : host_m1_cands) {
-                int eid = hc.first;
-                int hs  = hc.second;
-                if (t_gpu_est + pcie_exp_ms < t_cpu_est + cpu_exp_ms) {
-                    stat_host_gpu_hits += 1u;
-                    gpu_jobs.push_back({eid, &host_slots[hs], tot_gpu_m, 1});
-                    tot_gpu_m += 1;
-                    t_gpu_est += pcie_exp_ms;
+
+            // Sort HostGPU candidates by descending M: highest-M picks GPU first (best GEMM scaling),
+            // excess HostGPU hits spill zero-copy onto 28c CPU DDR5 via dot2M_gpu_packed_row!
+            if (host_cands.size() > 1) {
+                std::sort(host_cands.begin(), host_cands.end(),
+                          [](const HostCand& a, const HostCand& b) { return a.M > b.M; });
+            }
+            const VkDeviceSize ng_il = (VkDsv41Backend::gpu_bytes_for(tg_l, I, H) + 15ULL) & ~15ULL;
+            const VkDeviceSize nu_il = (VkDsv41Backend::gpu_bytes_for(tu_l, I, H) + 15ULL) & ~15ULL;
+            const size_t grbg_l = gpu_row_bytes(tg_l, H);
+            const size_t grbu_l = gpu_row_bytes(tu_l, H);
+            const size_t grbd_l = gpu_row_bytes(td_l, I);
+            for (const auto& hc : host_cands) {
+                const double g_cost = pcie_exp_ms * (1.0 + 0.06 * (double)(hc.M - 1));
+                const double c_cost = cpu_exp_ms  * (1.0 + 0.12 * (double)(hc.M - 1));
+                if (t_gpu_est + g_cost <= t_cpu_est + c_cost) {
+                    stat_host_gpu_hits += (uint64_t)hc.M;
+                    gpu_jobs.push_back({hc.eid, &host_slots[hc.hs], tot_gpu_m, hc.M});
+                    tot_gpu_m += hc.M;
+                    t_gpu_est += g_cost;
                 } else {
-                    stat_ram_hits += 1u;
-                    const auto& sl = host_slots[hs];
+                    stat_ram_hits += (uint64_t)hc.M;
+                    const auto& sl = host_slots[hc.hs];
                     const uint8_t* base = (const uint8_t*)vk.slabs[sl.slab_id].mapped + sl.base_off;
-                    BatchCpuExpView v;
-                    v.eid = eid;
-                    v.g = base; v.u = base + ng_il; v.d = base + ng_il + nu_il;
-                    v.tg = L.exp_gate_loc.ggml_type; v.tu = L.exp_up_loc.ggml_type; v.td = L.exp_down_loc.ggml_type;
-                    v.rbg = gpu_row_bytes(v.tg, H); v.rbu = gpu_row_bytes(v.tu, H); v.rbd = gpu_row_bytes(v.td, I);
-                    v.gpu_packed = true;
-                    cpu_views.push_back(v);
-                    t_cpu_est += cpu_exp_ms;
+                    cpu_res_views.push_back({hc.eid, base, base + ng_il, base + ng_il + nu_il,
+                                             tg_l, tu_l, td_l, grbg_l, grbu_l, grbd_l, true});
+                    t_cpu_est += c_cost;
                 }
             }
 
-            // GPU Submit 3 (ASYNC!): ALL gpu_jobs in ONE batched command buffer (fast GEMV for M==1, GEMM for M>=2)!
-            if (!gpu_jobs.empty()) {
-                gpu_x_pack.resize((size_t)tot_gpu_m * H);
+            // GPU Submit 3 (ASYNC!): Shared Expert (B tokens) + ALL routed gpu_jobs in ONE batched command buffer!
+            const int tot_all_m = B + tot_gpu_m;
+            const uint32_t y_up_base = (uint32_t)(tot_all_m * I);
+            const uint32_t x_h_base  = (uint32_t)(tot_all_m * H);
+            {
+                gpu_x_pack.resize((size_t)tot_all_m * H);
+                std::memcpy(gpu_x_pack.data(), xn_ffn.data(), (size_t)B * H * 4ULL);
                 for (const auto& gj : gpu_jobs) {
                     const auto& bk = buckets[gj.eid];
                     for (int m = 0; m < gj.M; ++m)
-                        std::memcpy(gpu_x_pack.data() + (size_t)(gj.m_off + m) * H,
-                                    xn_ffn.data() + (size_t)bk[m].first * H, (size_t)H * 4);
+                        std::memcpy(gpu_x_pack.data() + (size_t)(B + gj.m_off + m) * H,
+                                    xn_ffn.data() + (size_t)bk[m].first * H, (size_t)H * 4ULL);
                 }
-                vk.begin_chain_opt_upload(gpu_x_pack.data(), 0u, (size_t)tot_gpu_m * H);
+                vk.begin_chain_opt_upload(gpu_x_pack.data(), 0u, (size_t)tot_all_m * H);
+                // Shared Expert Gate + Up
+                if (B == 1) {
+                    vk.record_gemv_op({L.shexp_gate, 0u, 0u,        0u, 1.0f});
+                    vk.record_gemv_op({L.shexp_up,   0u, y_up_base, 0u, 1.0f});
+                } else {
+                    vk.record_gemm_op(L.shexp_gate, 0u, 0u,        (uint32_t)B, (uint32_t)H, (uint32_t)I);
+                    vk.record_gemm_op(L.shexp_up,   0u, y_up_base, (uint32_t)B, (uint32_t)H, (uint32_t)I);
+                }
+                // Routed GPU Experts Gate + Up
                 for (const auto& gj : gpu_jobs) {
-                    uint32_t x_o = (uint32_t)(gj.m_off * H);
-                    uint32_t g_o = (uint32_t)(gj.m_off * I);
-                    uint32_t u_o = 524288u + g_o;
+                    uint32_t x_o = (uint32_t)((B + gj.m_off) * H);
+                    uint32_t g_o = (uint32_t)((B + gj.m_off) * I);
+                    uint32_t u_o = y_up_base + g_o;
                     if (gj.M == 1) {
                         vk.record_gemv_op({gj.sl->w_gate, x_o, g_o, 0u, 1.0f});
                         vk.record_gemv_op({gj.sl->w_up,   x_o, u_o, 0u, 1.0f});
@@ -4762,143 +5185,117 @@ public:
                     }
                 }
                 vk.cmd_compute_barrier();
-                vk.record_elem(0u, 524288u, 524288u, (uint32_t)(tot_gpu_m * I), 0u, exp_lim);
+                // Disjoint SwiGLU clamps for Shared Expert (sh_lim) and Routed Experts (exp_lim) -> 1 barrier!
+                vk.record_elem(0u, y_up_base, x_h_base, (uint32_t)(B * I), 0u, sh_lim);
+                if (tot_gpu_m > 0) {
+                    uint32_t sh_off = (uint32_t)(B * I);
+                    vk.record_elem(sh_off, y_up_base + sh_off, x_h_base + sh_off, (uint32_t)(tot_gpu_m * I), 0u, exp_lim);
+                }
                 vk.cmd_compute_barrier();
+                // Shared Expert Down
+                if (B == 1) {
+                    vk.record_gemv_op({L.shexp_down, x_h_base, 0u, 0u, 1.0f});
+                } else {
+                    vk.record_gemm_op(L.shexp_down, x_h_base, 0u, (uint32_t)B, (uint32_t)I, (uint32_t)H);
+                }
+                // Routed GPU Experts Down
                 for (const auto& gj : gpu_jobs) {
-                    uint32_t h_o = 524288u + (uint32_t)(gj.m_off * I);
-                    uint32_t y_o = (uint32_t)(gj.m_off * H);
+                    uint32_t h_o = x_h_base + (uint32_t)((B + gj.m_off) * I);
+                    uint32_t y_o = (uint32_t)((B + gj.m_off) * H);
                     if (gj.M == 1) {
                         vk.record_gemv_op({gj.sl->w_down, h_o, y_o, 0u, 1.0f});
                     } else {
                         vk.record_gemm_op(gj.sl->w_down, h_o, y_o, (uint32_t)gj.M, (uint32_t)I, (uint32_t)H);
                     }
                 }
-                vk.submit_chain(0u, (size_t)tot_gpu_m * H);
+                vk.submit_chain(0u, (size_t)tot_all_m * H);
             }
 
-            // CONCURRENTLY ON CPU: Parallel NVMe prefetch + FUSED 2-barrier AVX-512 MoE across RAM/SSD + DDR5 HostGPU slots!
-            if (!cpu_views.empty()) {
-                auto t_ssd0 = clk();
-                if (!cpu_ssd_eids.empty()) prefetch_experts_parallel(il, cpu_ssd_eids);
-                for (size_t ci = 0; ci < cpu_views.size(); ++ci) {
-                    if (!cpu_views[ci].gpu_packed) {
-                        const RamExpertData& ed = get_expert_ram(il, cpu_views[ci].eid);
-                        cpu_views[ci].g = ed.gate.data(); cpu_views[ci].u = ed.up.data(); cpu_views[ci].d = ed.down.data();
-                        cpu_views[ci].tg = ed.type_gate; cpu_views[ci].tu = ed.type_up; cpu_views[ci].td = ed.type_down;
-                        cpu_views[ci].rbg = row_bytes(ed.type_gate, H);
-                        cpu_views[ci].rbu = row_bytes(ed.type_up,   H);
-                        cpu_views[ci].rbd = row_bytes(ed.type_down, I);
-                    }
+            // Initialize FFN accumulator to 0 (Shared Expert & GPU experts scatter-add after Submit 3 wait_fence!)
+            std::memset(ffn_acc.data(), 0, (size_t)B * H * 4ULL);
+
+            // 3-WAY CONCURRENCY: GPU Submit 3 || Async O_DIRECT NVMe DirectIoPool || CPU AVX-512 MoE!
+            struct AsyncMiss { int eid; RamExpertData data; };
+            std::vector<AsyncMiss> async_misses;
+            std::vector<SliceReq> async_reqs;
+            GgufShardSet::AsyncSliceJob async_io;
+            if (!cpu_ssd_eids.empty()) {
+                auto t_s0 = clk();
+                const size_t need_one = (size_t)L.exp_gate_stride + (size_t)L.exp_up_stride + (size_t)L.exp_down_stride;
+                size_t pending_bytes = 0;
+                async_misses.reserve(cpu_ssd_eids.size());
+                async_reqs.reserve(cpu_ssd_eids.size() * 3);
+                for (int eid : cpu_ssd_eids) {
+                    async_misses.push_back({eid, recycle_ram_slot(pending_bytes + need_one, /*protect_layer=*/il)});
+                    pending_bytes += need_one;
+                    auto& m = async_misses.back();
+                    m.data.type_gate = tg_l; m.data.type_up = tu_l; m.data.type_down = td_l;
+                    fit_exact(m.data.gate, (size_t)L.exp_gate_stride);
+                    fit_exact(m.data.up,   (size_t)L.exp_up_stride);
+                    fit_exact(m.data.down, (size_t)L.exp_down_stride);
+                    m.data.bytes = need_one;
+                    async_reqs.push_back({&L.exp_gate_loc, m.data.gate.data(), (uint64_t)eid * L.exp_gate_stride, m.data.gate.size()});
+                    async_reqs.push_back({&L.exp_up_loc,   m.data.up.data(),   (uint64_t)eid * L.exp_up_stride,   m.data.up.size()});
+                    async_reqs.push_back({&L.exp_down_loc, m.data.down.data(), (uint64_t)eid * L.exp_down_stride, m.data.down.size()});
                 }
-                prof_ssd_ms += dms(t_ssd0, clk());
+                shards.start_slices_async(async_reqs.data(), (int)async_reqs.size(), async_io);
+                prof_ssd_ms += dms(t_s0, clk());
+            }
 
+            // Compute ALL resident RAM / mmap / DDR5 HostGPU experts IMMEDIATELY while NVMe & GPU run!
+            if (!cpu_res_views.empty()) {
                 auto t_cm0 = clk();
-                for (int t = 0; t < B; ++t) vp_x[t].prepare(xn_ffn.data() + (size_t)t * H, H);
-
-                // Flatten all (cpu_view, token_m) slots so ALL M==1 & M>=2 run with ZERO per-expert barriers!
-                std::vector<int> c_m_off(cpu_views.size() + 1, 0);
-                for (size_t ci = 0; ci < cpu_views.size(); ++ci)
-                    c_m_off[ci + 1] = c_m_off[ci] + (int)buckets[cpu_views[ci].eid].size();
-                int tot_cpu_m = c_m_off.back();
-                std::vector<float> exp_h_all((size_t)tot_cpu_m * I);
-
-                // SINGLE fused Gate+Up+SwiGLU pass over ALL cpu_views x I rows using AVX-512 VNNI!
-                const size_t tot_gu = cpu_views.size() * (size_t)I;
-                pool.run([&](int tid, int nt) {
-                    size_t r0 = (size_t)tid * tot_gu / (size_t)nt;
-                    size_t r1 = (size_t)(tid + 1) * tot_gu / (size_t)nt;
-                    const VecPrep* mvps[12];
-                    float gs[12], us[12];
-                    for (size_t idx = r0; idx < r1; ++idx) {
-                        size_t ci = idx / (size_t)I;
-                        int r = (int)(idx % (size_t)I);
-                        const auto& v = cpu_views[ci];
-                        const auto& bk = buckets[v.eid];
-                        const int M = (int)bk.size();
-                        int mbase = c_m_off[ci];
-                        if (v.gpu_packed) {
-                            // M == 1 zero-copy HOST_CACHED HostGPU slot (50 GB/s DDR5!)
-                            float g, u;
-                            dot2_gpu_packed_row(v.g + (size_t)r * v.rbg, v.tg,
-                                                v.u + (size_t)r * v.rbu, v.tu, vp_x[bk[0].first], g, u);
-                            float gc = std::min(g, exp_lim);
-                            float uc = std::max(-exp_lim, std::min(exp_lim, u));
-                            exp_h_all[(size_t)mbase * I + r] = (gc / (1.0f + std::exp(-gc))) * uc;
-                        } else {
-                            for (int m = 0; m < M; ++m) mvps[m] = &vp_x[bk[m].first];
-                            dot2M_row_quant(v.g + (size_t)r * v.rbg, v.tg,
-                                            v.u + (size_t)r * v.rbu, v.tu, mvps, M, gs, us);
-                            for (int m = 0; m < M; ++m) {
-                                float gc = std::min(gs[m], exp_lim);
-                                float uc = std::max(-exp_lim, std::min(exp_lim, us[m]));
-                                exp_h_all[(size_t)(mbase + m) * I + r] = (gc / (1.0f + std::exp(-gc))) * uc;
-                            }
-                        }
-                    }
-                });
-
-                std::vector<VecPrep> vp_h(tot_cpu_m);
-                for (int m = 0; m < tot_cpu_m; ++m)
-                    vp_h[m].prepare(exp_h_all.data() + (size_t)m * I, I);
-
-                // SINGLE fused Down pass over ALL cpu_views x H rows using AVX-512 VNNI!
-                pool.run([&](int tid, int nt) {
-                    int r0 = (tid * H / nt) & ~1;
-                    int r1 = ((tid + 1) == nt) ? H : (((tid + 1) * H / nt) & ~1);
-                    const VecPrep* mvps[12];
-                    float v0s[12], v1s[12];
-                    for (size_t ci = 0; ci < cpu_views.size(); ++ci) {
-                        const auto& v = cpu_views[ci];
-                        const auto& bk = buckets[v.eid];
-                        const int M = (int)bk.size();
-                        int mbase = c_m_off[ci];
-                        int r = r0;
-                        if (v.gpu_packed) {
-                            float* acc = ffn_acc.data() + (size_t)bk[0].first * H;
-                            float w = bk[0].second;
-                            const VecPrep& vh = vp_h[mbase];
-                            for (; r + 1 < r1; r += 2) {
-                                float d0, d1;
-                                dot2_gpu_packed_row(v.d + (size_t)r * v.rbd, v.td,
-                                                    v.d + (size_t)(r + 1) * v.rbd, v.td, vh, d0, d1);
-                                acc[r]     += w * d0;
-                                acc[r + 1] += w * d1;
-                            }
-                            if (r < r1) acc[r] += w * dot_gpu_packed_row(v.d + (size_t)r * v.rbd, v.td, vh);
-                        } else {
-                            for (int m = 0; m < M; ++m) mvps[m] = &vp_h[mbase + m];
-                            for (; r + 1 < r1; r += 2) {
-                                dot2M_row_quant(v.d + (size_t)r * v.rbd, v.td,
-                                                v.d + (size_t)(r + 1) * v.rbd, v.td, mvps, M, v0s, v1s);
-                                for (int m = 0; m < M; ++m) {
-                                    float* acc = ffn_acc.data() + (size_t)bk[m].first * H;
-                                    float w = bk[m].second;
-                                    acc[r]     += w * v0s[m];
-                                    acc[r + 1] += w * v1s[m];
-                                }
-                            }
-                            if (r < r1) {
-                                for (int m = 0; m < M; ++m) {
-                                    ffn_acc[(size_t)bk[m].first * H + r] +=
-                                        bk[m].second * dot_row_quant(v.d + (size_t)r * v.rbd, v.td, *mvps[m]);
-                                }
-                            }
-                        }
-                    }
-                });
+                run_cpu_views_batch(cpu_res_views, exp_lim);
                 prof_cpu_moe_ms += dms(t_cm0, clk());
             }
 
-            // Collect async GPU MoE outputs & scatter-add!
-            if (!gpu_jobs.empty()) {
+            // Complete overlapped NVMe reads -> insert into ram_cache -> compute newly fetched experts!
+            if (!async_misses.empty()) {
+                auto t_s1 = clk();
+                shards.wait_slices_async(async_io);
+                std::vector<BatchCpuExpView> cpu_miss_views;
+                cpu_miss_views.reserve(async_misses.size());
+                for (auto& m : async_misses) {
+                    ExpertKey k{il, m.eid};
+                    ram_lru.push_front(k);
+                    ram_used_bytes += m.data.bytes;
+                    auto ins = ram_cache.emplace(k, std::make_pair(std::move(m.data), ram_lru.begin()));
+                    const RamExpertData& ed = ins.first->second.first;
+                    stat_ssd_hits += (uint64_t)buckets[m.eid].size();
+                    cpu_miss_views.push_back({m.eid, ed.gate.data(), ed.up.data(), ed.down.data(),
+                                              ed.type_gate, ed.type_up, ed.type_down,
+                                              rbg_l, rbu_l, rbd_l, false});
+                }
+                prof_ssd_ms += dms(t_s1, clk());
+                auto t_cm1 = clk();
+                run_cpu_views_batch(cpu_miss_views, exp_lim);
+                prof_cpu_moe_ms += dms(t_cm1, clk());
+            }
+
+            // Collect async GPU Submit 3 outputs (Shared Expert + Routed GPU Experts) & AVX-512 scatter-add!
+            {
                 auto t_vm0 = clk();
                 vk.wait_fence();
                 const float* y_out = (const float*)vk.b_io.mapped;
+                // Add Shared Expert output [0 .. B*H)
+                {
+                    float* acc = ffn_acc.data();
+                    const int BH = B * H;
+#if defined(__AVX512F__)
+                    int i = 0;
+                    for (; i + 16 <= BH; i += 16)
+                        _mm512_storeu_ps(acc + i, _mm512_add_ps(_mm512_loadu_ps(acc + i), _mm512_loadu_ps(y_out + i)));
+                    for (; i < BH; ++i) acc[i] += y_out[i];
+#else
+                    for (int i = 0; i < BH; ++i) acc[i] += y_out[i];
+#endif
+                }
+                // Scatter-add Routed GPU Expert outputs [B*H .. (B+tot_gpu_m)*H)
                 for (const auto& gj : gpu_jobs) {
                     const auto& bk = buckets[gj.eid];
                     for (int m = 0; m < gj.M; ++m) {
                         float* acc = ffn_acc.data() + (size_t)bk[m].first * H;
-                        const float* src = y_out + (size_t)(gj.m_off + m) * H;
+                        const float* src = y_out + (size_t)(B + gj.m_off + m) * H;
                         float w = bk[m].second;
 #if defined(__AVX512F__)
                         __m512 vw = _mm512_set1_ps(w);
@@ -4917,36 +5314,49 @@ public:
             // Clear buckets used in this layer (O(active_eids)!)
             for (int eid : active_eids) buckets[eid].clear();
 
-            // F. Post-FFN mHC inline (zero 11-thread wakeup overhead for B <= 6!)
-            for (int t = 0; t < B; ++t) {
-                const float* fa = ffn_acc.data() + (size_t)t * H;
-                const float* rs = res_all.data() + (size_t)t * 4 * H;
-                const float* po = ffn_post_all.data() + (size_t)t * 4;
-                const float* cb = ffn_comb_all.data() + (size_t)t * 16;
-                float* dst_base = cur_inpL.data() + (size_t)t * 4 * H;
-                for (int dst = 0; dst < 4; ++dst) {
-                    float* od = dst_base + (size_t)dst * H;
-                    float pd = po[dst];
-                    float c0 = cb[0*4+dst], c1 = cb[1*4+dst], c2 = cb[2*4+dst], c3 = cb[3*4+dst];
-                    for (int i = 0; i < H; ++i)
-                        od[i] = fa[i]*pd + rs[i]*c0 + rs[H+i]*c1 + rs[2*H+i]*c2 + rs[3*H+i]*c3;
+            // F. Vectorized Post-FFN mHC (AVX-512 mhc_combine_fast, parallel for B>=3!)
+            if (B >= 3) {
+                pool.run([&](int tid, int nt) {
+                    for (int t = tid; t < B; t += nt) {
+                        mhc_combine_fast(ffn_acc.data() + (size_t)t * H,
+                                         res_all.data() + (size_t)t * 4 * H,
+                                         ffn_post_all.data() + (size_t)t * 4,
+                                         ffn_comb_all.data() + (size_t)t * 16,
+                                         cur_inpL.data() + (size_t)t * 4 * H, H);
+                    }
+                });
+            } else {
+                for (int t = 0; t < B; ++t) {
+                    mhc_combine_fast(ffn_acc.data() + (size_t)t * H,
+                                     res_all.data() + (size_t)t * 4 * H,
+                                     ffn_post_all.data() + (size_t)t * 4,
+                                     ffn_comb_all.data() + (size_t)t * 16,
+                                     cur_inpL.data() + (size_t)t * 4 * H, H);
                 }
             }
         }
 
         // 2. Final Collapse + Output RMSNorm + Batched GPU LM Head for all B tokens!
         auto t_lm0 = clk();
-        std::vector<float> out_xn((size_t)B * H);
-        std::vector<float> cur_v(H);
-        for (int t = 0; t < B; ++t) {
-            const float* ip = cur_inpL.data() + (size_t)t * 4 * H;
-            const float* pp = cur_pre_prev.data() + (size_t)t * 4;
-            for (int i = 0; i < H; ++i)
-                cur_v[i] = ip[i]*pp[0] + ip[H+i]*pp[1] + ip[2*H+i]*pp[2] + ip[3*H+i]*pp[3];
-            rms_norm(cur_v.data(), output_norm.data(), out_xn.data() + (size_t)t * H, H, C.rms_eps);
+        scr_v_out_xn.resize((size_t)B * H);
+        auto& out_xn = scr_v_out_xn;
+        {
+            alignas(64) float cur_stk[5120];
+            std::vector<float> cur_dyn;
+            float* cur_v = cur_stk;
+            if (H > 5120) { cur_dyn.resize(H); cur_v = cur_dyn.data(); }
+            for (int t = 0; t < B; ++t) {
+                mhc_collapse4_fast(cur_inpL.data() + (size_t)t * 4 * H,
+                                   cur_pre_prev.data() + (size_t)t * 4, cur_v, H);
+                rms_norm(cur_v, output_norm.data(), out_xn.data() + (size_t)t * H, H, C.rms_eps);
+            }
         }
         vk.begin_chain_opt_upload(out_xn.data(), 0u, (size_t)B * H);
-        vk.record_gemm_op(lm_head, 0u, 0u, (uint32_t)B, (uint32_t)H, (uint32_t)C.n_vocab);
+        if (B == 1) {
+            vk.record_gemv_op({lm_head, 0u, 0u, 0u, 1.0f});
+        } else {
+            vk.record_gemm_op(lm_head, 0u, 0u, (uint32_t)B, (uint32_t)H, (uint32_t)C.n_vocab);
+        }
         vk.submit_chain(0u, (size_t)B * C.n_vocab);
         vk.wait_fence();
         std::memcpy(out_logits.data(), vk.b_io.mapped, (size_t)B * C.n_vocab * 4);

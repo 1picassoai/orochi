@@ -312,10 +312,12 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Native DeepSeek-V4.1-Flash-1214 (763B), Qwen3.5-397B-A17B (397B), & Ling-3.0-Flash (bailingmoe3) Dispatch
+    // Native DeepSeek-V4.1-Flash-1214 (763B), GLM-5 (744B, glm-dsa), Qwen3.5-397B-A17B (397B), & Ling-3.0-Flash (bailingmoe3) Dispatch
     {
         auto ds_shards = discover_gguf_shards(opt.spec);
         bool is_dsv41 = false;
+        bool is_glm5 = false;
+        bool is_kimi1t = false;
         bool is_qwen35_tiered = false;
         bool is_ling3 = false;
         if (!ds_shards.empty()) {
@@ -327,6 +329,8 @@ int main(int argc, char** argv) {
                 if (n > 24 && std::memcmp(buf, "GGUF", 4) == 0) {
                     std::string hdr(buf, n);
                     if (hdr.find("deepseek41") != std::string::npos) is_dsv41 = true;
+                    else if (hdr.find("glm-dsa") != std::string::npos) is_glm5 = true;
+                    else if (hdr.find("deepseek2") != std::string::npos) is_kimi1t = true;
                     else if (hdr.find("bailingmoe3") != std::string::npos) is_ling3 = true;
                     else if (hdr.find("qwen35moe") != std::string::npos) {
                         uint64_t total_b = 0;
@@ -344,6 +348,8 @@ int main(int argc, char** argv) {
             return run_ouro_ling(opt);
         }
         if (is_qwen35_tiered) return run_qwen35(opt);
+        if (is_kimi1t) return run_kimi1t(opt);
+        if (is_glm5) return run_glm5(opt);
         if (is_dsv41) return run_dsv41(opt);
     }
 

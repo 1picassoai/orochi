@@ -44,11 +44,11 @@ SPVS  := $(BUILD)/gemv_s4_off.spv $(BUILD)/gemv_s4_swiglu.spv $(BUILD)/gemv_s2_o
          $(BUILD)/iq_gemv_q5k.spv $(BUILD)/iq_gemv_dense.spv $(BUILD)/iq_gemv_q1_0.spv $(BUILD)/iq_gemv_iq1_s.spv $(BUILD)/iq_elem.spv $(BUILD)/iq_mla_attn.spv $(BUILD)/iq_gemv_q4.spv $(BUILD)/iq_gemv_iq_ext.spv $(BUILD)/iq_mhc.spv $(BUILD)/iq_gemm_q4.spv $(BUILD)/iq_gemm_dense.spv $(BUILD)/iq_gemm_iq.spv $(BUILD)/iq_qwen35_ops.spv \
          $(BUILD)/iq_gemv_q2k.spv $(BUILD)/iq_gemv_q3k.spv $(BUILD)/iq_gemm_q2k.spv $(BUILD)/iq_gemm_q3k.spv \
          $(BUILD)/mgpu_gemv_k23.spv $(BUILD)/mgpu_gemv_k24_dp4a.spv $(BUILD)/mgpu_gemm_k23.spv $(BUILD)/mgpu_ops.spv $(BUILD)/mgpu_attn_gqa.spv \
-         $(BUILD)/ouro_ops.spv $(BUILD)/iq_ling3_ops.spv $(BUILD)/train_matmul.spv $(BUILD)/train_adamw.spv $(BUILD)/train_s4_bwd.spv $(BUILD)/train_ops_bwd.spv $(BUILD)/train_lora_gemv.spv $(BUILD)/train_adamw_off.spv $(BUILD)/train_lora_proj.spv $(BUILD)/train_attn_bwd.spv $(BUILD)/gemm_s4_coopmat.spv $(BUILD)/gemm_s3_coopmat.spv \
+         $(BUILD)/ouro_ops.spv $(BUILD)/iq_ling3_ops.spv $(BUILD)/iq_glm5_ops.spv $(BUILD)/iq_kimi1t_ops.spv $(BUILD)/train_matmul.spv $(BUILD)/train_adamw.spv $(BUILD)/train_s4_bwd.spv $(BUILD)/train_ops_bwd.spv $(BUILD)/train_lora_gemv.spv $(BUILD)/train_adamw_off.spv $(BUILD)/train_lora_proj.spv $(BUILD)/train_attn_bwd.spv $(BUILD)/gemm_s4_coopmat.spv $(BUILD)/gemm_s3_coopmat.spv \
          $(BUILD)/gemv_s3_q8_dp4a_fast.spv $(BUILD)/gemv_s3_swiglu_q8_dp4a_fast.spv $(BUILD)/fwht128_q8_fast.spv $(BUILD)/post_norm_add_norm_q8.spv $(BUILD)/add_rmsnorm_q8.spv $(BUILD)/attn_gqa_step_q8.spv \
          $(BUILD)/qwen4_gemv_bf16.spv $(BUILD)/qwen4_gemv_s4.spv $(BUILD)/qwen4_gemm_s4.spv $(BUILD)/qwen4_ops.spv $(BUILD)/qwen4_qsa_splitk.spv $(BUILD)/qwen4_qsa_s4_splitk.spv
 
-SRCS := src/main.cpp src/server/tiered_http.cpp src/run_dsv41.cpp src/run_qwen35.cpp src/run_qwen4_exp.cpp src/run_dense.cpp src/run_drift.cpp src/run_ouro_ling.cpp src/run_mgpu.cpp
+SRCS := src/main.cpp src/server/tiered_http.cpp src/run_dsv41.cpp src/run_glm5.cpp src/run_kimi1t.cpp src/run_qwen35.cpp src/run_qwen4_exp.cpp src/run_dense.cpp src/run_drift.cpp src/run_ouro_ling.cpp src/run_mgpu.cpp
 OBJS := $(patsubst src/%.cpp,$(OBJ)/%.o,$(SRCS)) $(OBJ)/embedded_spv.o
 DEPS := $(patsubst src/%.cpp,$(OBJ)/%.d,$(SRCS))
 
@@ -121,7 +121,7 @@ $(OBJ)/server/tiered_http.o: src/server/tiered_http.cpp | $(OBJ)/server
 $(OBJ)/%.o: src/%.cpp | $(OBJ) $(OBJ)/server
 	$(CXX) $(CXXFLAGS) -MMD -MP -MF $(@:.o=.d) -I$(BUILD) -Isrc -c $< -o $@
 
-$(OBJ)/run_dsv41.o $(OBJ)/run_qwen35.o $(OBJ)/run_qwen4_exp.o $(OBJ)/run_dense.o $(OBJ)/run_drift.o $(OBJ)/run_ouro_ling.o $(OBJ)/run_mgpu.o: $(BUILD)/embedded_spv.hpp
+$(OBJ)/run_dsv41.o $(OBJ)/run_glm5.o $(OBJ)/run_kimi1t.o $(OBJ)/run_qwen35.o $(OBJ)/run_qwen4_exp.o $(OBJ)/run_dense.o $(OBJ)/run_drift.o $(OBJ)/run_ouro_ling.o $(OBJ)/run_mgpu.o: $(BUILD)/embedded_spv.hpp
 
 $(OBJ)/embedded_spv.o: $(BUILD)/embedded_spv.cpp $(BUILD)/embedded_spv.hpp | $(OBJ)
 	$(CXX) $(CXXFLAGS) -I$(BUILD) -c $< -o $@

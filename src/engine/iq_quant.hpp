@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 #if defined(__AVX512F__) || defined(__AVX2__)
@@ -1035,9 +1036,9 @@ static inline float dot_iq1_s(const uint8_t* src, const VecPrep& vp) {
 
 static inline float dot_iq1_m(const uint8_t* src, const VecPrep& vp) {
     const float* x = vp.x;
+#if defined(__AVX512F__)
     const float* s8 = vp.sum8;
     int nb = vp.K >> 8;
-#if defined(__AVX512F__)
     __m512 row_acc0 = _mm512_setzero_ps();
     __m512 row_acc1 = _mm512_setzero_ps();
     float delta_acc = 0.0f;
@@ -1083,8 +1084,8 @@ static inline float dot_iq1_m(const uint8_t* src, const VecPrep& vp) {
 
 static inline float dot_iq2_xxs(const uint8_t* src, const VecPrep& vp) {
     const float* x = vp.x;
-    int nb = vp.K >> 8;
 #if defined(__AVX512F__)
+    int nb = vp.K >> 8;
     __m512 row_acc0 = _mm512_setzero_ps();
     __m512 row_acc1 = _mm512_setzero_ps();
     const __m512 zero = _mm512_setzero_ps();
@@ -1128,8 +1129,8 @@ static inline float dot_iq2_xxs(const uint8_t* src, const VecPrep& vp) {
 
 static inline float dot_iq2_xs(const uint8_t* src, const VecPrep& vp) {
     const float* x = vp.x;
-    int nb = vp.K >> 8;
 #if defined(__AVX512F__)
+    int nb = vp.K >> 8;
     __m512 row_acc0 = _mm512_setzero_ps();
     __m512 row_acc1 = _mm512_setzero_ps();
     const __m512 zero = _mm512_setzero_ps();
@@ -1170,9 +1171,9 @@ static inline float dot_iq2_xs(const uint8_t* src, const VecPrep& vp) {
 }
 
 static inline float dot_q5_k(const uint8_t* src, const float* x, int K) {
-    int nb = K >> 8;
     float total = 0.0f;
 #if defined(__AVX512F__)
+    int nb = K >> 8;
     for (int b = 0; b < nb; ++b) {
         const uint8_t* bp = src + (size_t)b * 176;
         float d    = fp16_to_f32_fast(rd_u16(bp));
@@ -1868,8 +1869,8 @@ static inline float dot_mxfp4(const uint8_t* src, const float* x, int K) {
 }
 
 static inline void dot2_mxfp4(const uint8_t* s0, const uint8_t* s1, const float* x, int K, float& out0, float& out1) {
-    int nb = K >> 5;
 #if defined(__AVX512F__)
+    int nb = K >> 5;
     const __m512 lut = _mm512_setr_ps(
         0.f, 1.f, 2.f, 3.f, 4.f, 6.f, 8.f, 12.f,
         0.f, -1.f, -2.f, -3.f, -4.f, -6.f, -8.f, -12.f);
@@ -1897,12 +1898,21 @@ static inline void dot2_mxfp4(const uint8_t* s0, const uint8_t* s1, const float*
 #endif
 }
 
-// Multi-token (compile-time M = 2, 4, 8 -> 100% ZMM register-resident, zero stack spills!)
-template<int M>
+static inline void dot2_gpu_packed_q1_0(const uint8_t* s0, const uint8_t* s1, const VecPrep& vp, float& out0, float& out1);
+static inline void dot2_gpu_packed_iq1_s(const uint8_t* s0, const uint8_t* s1, const VecPrep& vp, float& out0, float& out1);
+static inline void dot2_gpu_packed_iq2_xxs(const uint8_t* s0, const uint8_t* s1, const VecPrep& vp, float& out0, float& out1);
+static inline void dot2_gpu_packed_iq2_xs(const uint8_t* s0, const uint8_t* s1, const VecPrep& vp, float& out0, float& out1);
+static inline void dot2_gpu_packed_iq2_s(const uint8_t* s0, const uint8_t* s1, const VecPrep& vp, float& out0, float& out1);
+
+// Multi-token (compile-time M = 2, 3, 4, 5, 6, 8 -> 100% ZMM register-resident, zero stack spills!)
+template<int M, bool GpuPacked = false>
 static inline void dot2M_iq1_s_t(const uint8_t* s0, const uint8_t* s1,
                                  const VecPrep* const* vps,
                                  float* out0, float* out1) {
 #if defined(__AVX512VNNI__) && defined(__AVX512BW__)
+    constexpr size_t BS = GpuPacked ? 52u : 50u;
+    constexpr size_t QSO = GpuPacked ? 4u : 2u;
+    constexpr size_t QHO = GpuPacked ? 36u : 34u;
     const uint64_t* gu = iq1s_f32_table().g_u8;
     int nb = vps[0]->K >> 8;
     __m512 racc[M];
@@ -1910,16 +1920,16 @@ static inline void dot2M_iq1_s_t(const uint8_t* s0, const uint8_t* s1,
     for (int m = 0; m < M; ++m) { racc[m] = _mm512_setzero_ps(); da0[m] = 0.0f; da1[m] = 0.0f; }
     const __m512i vzero = _mm512_setzero_si512();
     for (int b = 0; b < nb; ++b) {
-        const uint8_t* p0 = s0 + (size_t)b * 50;
-        const uint8_t* p1 = s1 + (size_t)b * 50;
+        const uint8_t* p0 = s0 + (size_t)b * BS;
+        const uint8_t* p1 = s1 + (size_t)b * BS;
         if (b + 1 < nb) {
-            _mm_prefetch((const char*)(p0 + 50), _MM_HINT_T0);
-            _mm_prefetch((const char*)(p1 + 50), _MM_HINT_T0);
+            _mm_prefetch((const char*)(p0 + BS), _MM_HINT_T0);
+            _mm_prefetch((const char*)(p1 + BS), _MM_HINT_T0);
         }
-        float d0 = fp16_to_f32_fast(rd_u16(p0));
-        float d1 = fp16_to_f32_fast(rd_u16(p1));
-        const uint8_t* qs0 = p0 + 2; const uint8_t* qh0 = p0 + 34;
-        const uint8_t* qs1 = p1 + 2; const uint8_t* qh1 = p1 + 34;
+        float d0 = GpuPacked ? rd_f32(p0) : fp16_to_f32_fast(rd_u16(p0));
+        float d1 = GpuPacked ? rd_f32(p1) : fp16_to_f32_fast(rd_u16(p1));
+        const uint8_t* qs0 = p0 + QSO; const uint8_t* qh0 = p0 + QHO;
+        const uint8_t* qs1 = p1 + QSO; const uint8_t* qh1 = p1 + QHO;
         for (int ib = 0; ib < 8; ++ib) {
             int b32 = (b << 3) + ib;
             uint16_t h0 = rd_u16(qh0 + ib * 2);
@@ -1952,7 +1962,10 @@ static inline void dot2M_iq1_s_t(const uint8_t* s0, const uint8_t* s1,
         out1[m] = hsum8_ps(_mm512_extractf32x8_ps(racc[m], 1)) + da1[m];
     }
 #else
-    for (int m = 0; m < M; ++m) dot2_iq1_s(s0, s1, *vps[m], out0[m], out1[m]);
+    for (int m = 0; m < M; ++m) {
+        if constexpr (GpuPacked) dot2_gpu_packed_iq1_s(s0, s1, *vps[m], out0[m], out1[m]);
+        else                     dot2_iq1_s(s0, s1, *vps[m], out0[m], out1[m]);
+    }
 #endif
 }
 
@@ -2019,25 +2032,27 @@ static inline void dot2M_iq1_m_t(const uint8_t* s0, const uint8_t* s1,
 #endif
 }
 
-// Multi-token (compile-time M = 2, 4, 8) fused 2-row AVX-512 VNNI INT16 Q1_0 (ZERO register spills!)
-template<int M>
+// Multi-token (compile-time M = 2, 3, 4, 5, 6, 8) fused 2-row AVX-512 VNNI INT16 Q1_0 (ZERO register spills!)
+template<int M, bool GpuPacked = false>
 static inline void dot2M_q1_0_t(const uint8_t* s0, const uint8_t* s1,
                                 const VecPrep* const* vps,
                                 float* out0, float* out1) {
 #if defined(__AVX512VNNI__) && defined(__AVX512BW__)
+    constexpr size_t BS = GpuPacked ? 20u : 18u;
+    constexpr size_t QO = GpuPacked ? 4u : 2u;
     int nb = vps[0]->K >> 7;
     __m512 r0[M], r1[M];
     for (int m = 0; m < M; ++m) { r0[m] = _mm512_setzero_ps(); r1[m] = _mm512_setzero_ps(); }
     const __m512i vp1 = _mm512_set1_epi16(1), vm1 = _mm512_set1_epi16(-1);
     for (int b = 0; b < nb; ++b) {
-        const uint8_t* p0 = s0 + (size_t)b * 18;
-        const uint8_t* p1 = s1 + (size_t)b * 18;
-        if (b + 2 < nb) { _mm_prefetch((const char*)(p0 + 36), _MM_HINT_T0); _mm_prefetch((const char*)(p1 + 36), _MM_HINT_T0); }
-        float d0 = fp16_to_f32_fast(rd_u16(p0));
-        float d1 = fp16_to_f32_fast(rd_u16(p1));
+        const uint8_t* p0 = s0 + (size_t)b * BS;
+        const uint8_t* p1 = s1 + (size_t)b * BS;
+        if (b + 2 < nb) { _mm_prefetch((const char*)(p0 + 2 * BS), _MM_HINT_T0); _mm_prefetch((const char*)(p1 + 2 * BS), _MM_HINT_T0); }
+        float d0 = GpuPacked ? rd_f32(p0) : fp16_to_f32_fast(rd_u16(p0));
+        float d1 = GpuPacked ? rd_f32(p1) : fp16_to_f32_fast(rd_u16(p1));
         __m512 vd0 = _mm512_set1_ps(d0), vd1 = _mm512_set1_ps(d1);
-        uint64_t m0l = rd_u64(p0 + 2), m0h = rd_u64(p0 + 10);
-        uint64_t m1l = rd_u64(p1 + 2), m1h = rd_u64(p1 + 10);
+        uint64_t m0l = rd_u64(p0 + QO), m0h = rd_u64(p0 + QO + 8);
+        uint64_t m1l = rd_u64(p1 + QO), m1h = rd_u64(p1 + QO + 8);
         __m512i w00 = _mm512_mask_blend_epi16((__mmask32)m0l, vm1, vp1);
         __m512i w01 = _mm512_mask_blend_epi16((__mmask32)(m0l >> 32), vm1, vp1);
         __m512i w02 = _mm512_mask_blend_epi16((__mmask32)m0h, vm1, vp1);
@@ -2073,19 +2088,21 @@ static inline void dot2M_q1_0_t(const uint8_t* s0, const uint8_t* s1,
         out1[m] = _mm512_reduce_add_ps(r1[m]);
     }
 #elif defined(__AVX512F__)
+    constexpr size_t BS = GpuPacked ? 20u : 18u;
+    constexpr size_t QO = GpuPacked ? 4u : 2u;
     int nb = vps[0]->K >> 7;
     __m512 r0[M], r1[M];
     float b0[M], b1[M];
     for (int m = 0; m < M; ++m) { r0[m] = _mm512_setzero_ps(); r1[m] = _mm512_setzero_ps(); b0[m] = 0.0f; b1[m] = 0.0f; }
     for (int b = 0; b < nb; ++b) {
-        const uint8_t* p0 = s0 + (size_t)b * 18;
-        const uint8_t* p1 = s1 + (size_t)b * 18;
-        if (b + 2 < nb) { _mm_prefetch((const char*)(p0 + 36), _MM_HINT_T0); _mm_prefetch((const char*)(p1 + 36), _MM_HINT_T0); }
-        float d0 = fp16_to_f32_fast(rd_u16(p0));
-        float d1 = fp16_to_f32_fast(rd_u16(p1));
+        const uint8_t* p0 = s0 + (size_t)b * BS;
+        const uint8_t* p1 = s1 + (size_t)b * BS;
+        if (b + 2 < nb) { _mm_prefetch((const char*)(p0 + 2 * BS), _MM_HINT_T0); _mm_prefetch((const char*)(p1 + 2 * BS), _MM_HINT_T0); }
+        float d0 = GpuPacked ? rd_f32(p0) : fp16_to_f32_fast(rd_u16(p0));
+        float d1 = GpuPacked ? rd_f32(p1) : fp16_to_f32_fast(rd_u16(p1));
         __m512 vd0 = _mm512_set1_ps(d0), vd1 = _mm512_set1_ps(d1);
-        uint64_t m0l = rd_u64(p0 + 2), m0h = rd_u64(p0 + 10);
-        uint64_t m1l = rd_u64(p1 + 2), m1h = rd_u64(p1 + 10);
+        uint64_t m0l = rd_u64(p0 + QO), m0h = rd_u64(p0 + QO + 8);
+        uint64_t m1l = rd_u64(p1 + QO), m1h = rd_u64(p1 + QO + 8);
         __mmask16 k00 = (__mmask16)(m0l),       k01 = (__mmask16)(m0l >> 16);
         __mmask16 k02 = (__mmask16)(m0l >> 32), k03 = (__mmask16)(m0l >> 48);
         __mmask16 k04 = (__mmask16)(m0h),       k05 = (__mmask16)(m0h >> 16);
@@ -2121,27 +2138,32 @@ static inline void dot2M_q1_0_t(const uint8_t* s0, const uint8_t* s1,
         out1[m] = 2.0f * _mm512_reduce_add_ps(r1[m]) + b1[m];
     }
 #else
-    for (int m = 0; m < M; ++m) dot2_q1_0(s0, s1, *vps[m], out0[m], out1[m]);
+    for (int m = 0; m < M; ++m) {
+        if constexpr (GpuPacked) dot2_gpu_packed_q1_0(s0, s1, *vps[m], out0[m], out1[m]);
+        else                     dot2_q1_0(s0, s1, *vps[m], out0[m], out1[m]);
+    }
 #endif
 }
 
-// Multi-token (compile-time M = 2, 4, 8) fused 2-row AVX-512 VNNI IQ2_XXS (hoisted vdl!)
-template<int M>
+// Multi-token (compile-time M = 2, 3, 4, 5, 6, 8) fused 2-row AVX-512 VNNI IQ2_XXS (hoisted vdl!)
+template<int M, bool GpuPacked = false>
 static inline void dot2M_iq2_xxs_t(const uint8_t* s0, const uint8_t* s1,
                                    const VecPrep* const* vps,
                                    float* out0, float* out1) {
 #if defined(__AVX512VNNI__) && defined(__AVX512BW__)
+    constexpr size_t BS = GpuPacked ? 68u : 66u;
+    constexpr size_t QO = GpuPacked ? 4u : 2u;
     int nb = vps[0]->K >> 8;
     __m512 racc[M];
     for (int m = 0; m < M; ++m) racc[m] = _mm512_setzero_ps();
     const __m512i vzero = _mm512_setzero_si512();
     for (int b = 0; b < nb; ++b) {
-        const uint8_t* p0 = s0 + (size_t)b * 66;
-        const uint8_t* p1 = s1 + (size_t)b * 66;
-        if (b + 1 < nb) { _mm_prefetch((const char*)(p0 + 66), _MM_HINT_T0); _mm_prefetch((const char*)(p1 + 66), _MM_HINT_T0); }
-        float d0 = fp16_to_f32_fast(rd_u16(p0)) * 0.25f;
-        float d1 = fp16_to_f32_fast(rd_u16(p1)) * 0.25f;
-        const uint8_t *qs0 = p0 + 2, *qs1 = p1 + 2;
+        const uint8_t* p0 = s0 + (size_t)b * BS;
+        const uint8_t* p1 = s1 + (size_t)b * BS;
+        if (b + 1 < nb) { _mm_prefetch((const char*)(p0 + BS), _MM_HINT_T0); _mm_prefetch((const char*)(p1 + BS), _MM_HINT_T0); }
+        float d0 = (GpuPacked ? rd_f32(p0) : fp16_to_f32_fast(rd_u16(p0))) * 0.25f;
+        float d1 = (GpuPacked ? rd_f32(p1) : fp16_to_f32_fast(rd_u16(p1))) * 0.25f;
+        const uint8_t *qs0 = p0 + QO, *qs1 = p1 + QO;
         for (int ib = 0; ib < 8; ++ib) {
             int b32 = (b << 3) + ib;
             uint32_t a00 = rd_u32(qs0 + ib * 8), a01 = rd_u32(qs0 + ib * 8 + 4);
@@ -2171,29 +2193,35 @@ static inline void dot2M_iq2_xxs_t(const uint8_t* s0, const uint8_t* s1,
         out1[m] = hsum8_ps(_mm512_extractf32x8_ps(racc[m], 1));
     }
 #else
-    for (int m = 0; m < M; ++m) dot2_iq2_xxs(s0, s1, *vps[m], out0[m], out1[m]);
+    for (int m = 0; m < M; ++m) {
+        if constexpr (GpuPacked) dot2_gpu_packed_iq2_xxs(s0, s1, *vps[m], out0[m], out1[m]);
+        else                     dot2_iq2_xxs(s0, s1, *vps[m], out0[m], out1[m]);
+    }
 #endif
 }
 
-// Multi-token (compile-time M = 2, 4, 8) fused 2-row AVX-512 VNNI IQ2_XS (hoisted vdl!)
-template<int M>
+// Multi-token (compile-time M = 2, 3, 4, 5, 6, 8) fused 2-row AVX-512 VNNI IQ2_XS (hoisted vdl!)
+template<int M, bool GpuPacked = false>
 static inline void dot2M_iq2_xs_t(const uint8_t* s0, const uint8_t* s1,
                                   const VecPrep* const* vps,
                                   float* out0, float* out1) {
 #if defined(__AVX512VNNI__) && defined(__AVX512BW__)
+    constexpr size_t BS = GpuPacked ? 76u : 74u;
+    constexpr size_t QO = GpuPacked ? 4u : 2u;
+    constexpr size_t SO = GpuPacked ? 68u : 66u;
     int nb = vps[0]->K >> 8;
     __m512 racc[M];
     for (int m = 0; m < M; ++m) racc[m] = _mm512_setzero_ps();
     const __m512i vzero = _mm512_setzero_si512();
     const __m512i vperm4 = _mm512_setr_epi32(0,0,0,0, 1,1,1,1, 2,2,2,2, 3,3,3,3);
     for (int b = 0; b < nb; ++b) {
-        const uint8_t* p0 = s0 + (size_t)b * 74;
-        const uint8_t* p1 = s1 + (size_t)b * 74;
-        if (b + 1 < nb) { _mm_prefetch((const char*)(p0 + 74), _MM_HINT_T0); _mm_prefetch((const char*)(p1 + 74), _MM_HINT_T0); }
-        float d0 = fp16_to_f32_fast(rd_u16(p0)) * 0.25f;
-        float d1 = fp16_to_f32_fast(rd_u16(p1)) * 0.25f;
-        const uint8_t *qs0 = p0 + 2, *sc0 = p0 + 66;
-        const uint8_t *qs1 = p1 + 2, *sc1 = p1 + 66;
+        const uint8_t* p0 = s0 + (size_t)b * BS;
+        const uint8_t* p1 = s1 + (size_t)b * BS;
+        if (b + 1 < nb) { _mm_prefetch((const char*)(p0 + BS), _MM_HINT_T0); _mm_prefetch((const char*)(p1 + BS), _MM_HINT_T0); }
+        float d0 = (GpuPacked ? rd_f32(p0) : fp16_to_f32_fast(rd_u16(p0))) * 0.25f;
+        float d1 = (GpuPacked ? rd_f32(p1) : fp16_to_f32_fast(rd_u16(p1))) * 0.25f;
+        const uint8_t *qs0 = p0 + QO, *sc0 = p0 + SO;
+        const uint8_t *qs1 = p1 + QO, *sc1 = p1 + SO;
         for (int ib = 0; ib < 8; ++ib) {
             int b32 = (b << 3) + ib;
             uint64_t qw0 = rd_u64(qs0 + ib * 8), qw1 = rd_u64(qs1 + ib * 8);
@@ -2227,45 +2255,91 @@ static inline void dot2M_iq2_xs_t(const uint8_t* s0, const uint8_t* s1,
         out1[m] = hsum8_ps(_mm512_extractf32x8_ps(racc[m], 1));
     }
 #else
-    for (int m = 0; m < M; ++m) dot2_iq2_xs(s0, s1, *vps[m], out0[m], out1[m]);
+    for (int m = 0; m < M; ++m) {
+        if constexpr (GpuPacked) dot2_gpu_packed_iq2_xs(s0, s1, *vps[m], out0[m], out1[m]);
+        else                     dot2_iq2_xs(s0, s1, *vps[m], out0[m], out1[m]);
+    }
 #endif
 }
 
-static inline void dot2M_q1_0(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
+template<bool GpuPacked = false>
+static inline void dot2M_q1_0_impl(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
     int off = 0;
-    while (M - off >= 8) { dot2M_q1_0_t<8>(s0, s1, vps + off, out0 + off, out1 + off); off += 8; }
-    if    (M - off >= 4) { dot2M_q1_0_t<4>(s0, s1, vps + off, out0 + off, out1 + off); off += 4; }
-    if    (M - off >= 2) { dot2M_q1_0_t<2>(s0, s1, vps + off, out0 + off, out1 + off); off += 2; }
-    if    (M - off == 1) { dot2_q1_0(s0, s1, *vps[off], out0[off], out1[off]); }
+    while (M - off >= 8) { dot2M_q1_0_t<8, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); off += 8; }
+    switch (M - off) {
+        case 7: dot2M_q1_0_t<4, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); dot2M_q1_0_t<3, GpuPacked>(s0, s1, vps + off + 4, out0 + off + 4, out1 + off + 4); break;
+        case 6: dot2M_q1_0_t<6, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 5: dot2M_q1_0_t<5, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 4: dot2M_q1_0_t<4, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 3: dot2M_q1_0_t<3, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 2: dot2M_q1_0_t<2, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 1: if constexpr (GpuPacked) dot2_gpu_packed_q1_0(s0, s1, *vps[off], out0[off], out1[off]); else dot2_q1_0(s0, s1, *vps[off], out0[off], out1[off]); break;
+        default: break;
+    }
 }
-static inline void dot2M_iq1_s(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
+template<bool GpuPacked = false>
+static inline void dot2M_iq1_s_impl(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
     int off = 0;
-    while (M - off >= 8) { dot2M_iq1_s_t<8>(s0, s1, vps + off, out0 + off, out1 + off); off += 8; }
-    if    (M - off >= 4) { dot2M_iq1_s_t<4>(s0, s1, vps + off, out0 + off, out1 + off); off += 4; }
-    if    (M - off >= 2) { dot2M_iq1_s_t<2>(s0, s1, vps + off, out0 + off, out1 + off); off += 2; }
-    if    (M - off == 1) { dot2_iq1_s(s0, s1, *vps[off], out0[off], out1[off]); }
+    while (M - off >= 8) { dot2M_iq1_s_t<8, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); off += 8; }
+    switch (M - off) {
+        case 7: dot2M_iq1_s_t<4, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); dot2M_iq1_s_t<3, GpuPacked>(s0, s1, vps + off + 4, out0 + off + 4, out1 + off + 4); break;
+        case 6: dot2M_iq1_s_t<6, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 5: dot2M_iq1_s_t<5, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 4: dot2M_iq1_s_t<4, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 3: dot2M_iq1_s_t<3, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 2: dot2M_iq1_s_t<2, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 1: if constexpr (GpuPacked) dot2_gpu_packed_iq1_s(s0, s1, *vps[off], out0[off], out1[off]); else dot2_iq1_s(s0, s1, *vps[off], out0[off], out1[off]); break;
+        default: break;
+    }
 }
 static inline void dot2M_iq1_m(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
     int off = 0;
     while (M - off >= 8) { dot2M_iq1_m_t<8>(s0, s1, vps + off, out0 + off, out1 + off); off += 8; }
-    if    (M - off >= 4) { dot2M_iq1_m_t<4>(s0, s1, vps + off, out0 + off, out1 + off); off += 4; }
-    if    (M - off >= 2) { dot2M_iq1_m_t<2>(s0, s1, vps + off, out0 + off, out1 + off); off += 2; }
-    if    (M - off == 1) { dot2_iq1_m(s0, s1, *vps[off], out0[off], out1[off]); }
+    switch (M - off) {
+        case 7: dot2M_iq1_m_t<4>(s0, s1, vps + off, out0 + off, out1 + off); dot2M_iq1_m_t<3>(s0, s1, vps + off + 4, out0 + off + 4, out1 + off + 4); break;
+        case 6: dot2M_iq1_m_t<6>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 5: dot2M_iq1_m_t<5>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 4: dot2M_iq1_m_t<4>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 3: dot2M_iq1_m_t<3>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 2: dot2M_iq1_m_t<2>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 1: dot2_iq1_m(s0, s1, *vps[off], out0[off], out1[off]); break;
+        default: break;
+    }
 }
-static inline void dot2M_iq2_xxs(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
+template<bool GpuPacked = false>
+static inline void dot2M_iq2_xxs_impl(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
     int off = 0;
-    while (M - off >= 8) { dot2M_iq2_xxs_t<8>(s0, s1, vps + off, out0 + off, out1 + off); off += 8; }
-    if    (M - off >= 4) { dot2M_iq2_xxs_t<4>(s0, s1, vps + off, out0 + off, out1 + off); off += 4; }
-    if    (M - off >= 2) { dot2M_iq2_xxs_t<2>(s0, s1, vps + off, out0 + off, out1 + off); off += 2; }
-    if    (M - off == 1) { dot2_iq2_xxs(s0, s1, *vps[off], out0[off], out1[off]); }
+    while (M - off >= 8) { dot2M_iq2_xxs_t<8, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); off += 8; }
+    switch (M - off) {
+        case 7: dot2M_iq2_xxs_t<4, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); dot2M_iq2_xxs_t<3, GpuPacked>(s0, s1, vps + off + 4, out0 + off + 4, out1 + off + 4); break;
+        case 6: dot2M_iq2_xxs_t<6, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 5: dot2M_iq2_xxs_t<5, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 4: dot2M_iq2_xxs_t<4, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 3: dot2M_iq2_xxs_t<3, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 2: dot2M_iq2_xxs_t<2, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 1: if constexpr (GpuPacked) dot2_gpu_packed_iq2_xxs(s0, s1, *vps[off], out0[off], out1[off]); else dot2_iq2_xxs(s0, s1, *vps[off], out0[off], out1[off]); break;
+        default: break;
+    }
 }
-static inline void dot2M_iq2_xs(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
+template<bool GpuPacked = false>
+static inline void dot2M_iq2_xs_impl(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
     int off = 0;
-    while (M - off >= 8) { dot2M_iq2_xs_t<8>(s0, s1, vps + off, out0 + off, out1 + off); off += 8; }
-    if    (M - off >= 4) { dot2M_iq2_xs_t<4>(s0, s1, vps + off, out0 + off, out1 + off); off += 4; }
-    if    (M - off >= 2) { dot2M_iq2_xs_t<2>(s0, s1, vps + off, out0 + off, out1 + off); off += 2; }
-    if    (M - off == 1) { dot2_iq2_xs(s0, s1, *vps[off], out0[off], out1[off]); }
+    while (M - off >= 8) { dot2M_iq2_xs_t<8, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); off += 8; }
+    switch (M - off) {
+        case 7: dot2M_iq2_xs_t<4, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); dot2M_iq2_xs_t<3, GpuPacked>(s0, s1, vps + off + 4, out0 + off + 4, out1 + off + 4); break;
+        case 6: dot2M_iq2_xs_t<6, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 5: dot2M_iq2_xs_t<5, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 4: dot2M_iq2_xs_t<4, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 3: dot2M_iq2_xs_t<3, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 2: dot2M_iq2_xs_t<2, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 1: if constexpr (GpuPacked) dot2_gpu_packed_iq2_xs(s0, s1, *vps[off], out0[off], out1[off]); else dot2_iq2_xs(s0, s1, *vps[off], out0[off], out1[off]); break;
+        default: break;
+    }
 }
+static inline void dot2M_q1_0(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) { dot2M_q1_0_impl<false>(s0, s1, vps, M, out0, out1); }
+static inline void dot2M_iq1_s(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) { dot2M_iq1_s_impl<false>(s0, s1, vps, M, out0, out1); }
+static inline void dot2M_iq2_xxs(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) { dot2M_iq2_xxs_impl<false>(s0, s1, vps, M, out0, out1); }
+static inline void dot2M_iq2_xs(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) { dot2M_iq2_xs_impl<false>(s0, s1, vps, M, out0, out1); }
 
 // ============================================================================
 // Direct CPU AVX-512 Kernels on GPU-Packed HOST_CACHED Slabs (Zero RAM Duplication!)
@@ -2672,24 +2746,29 @@ static inline void dot2_iq2_s(const uint8_t* s0, const uint8_t* s1, const VecPre
 #endif
 }
 
-template<int M>
+template<int M, bool GpuPacked = false>
 static inline void dot2M_iq2_s_t(const uint8_t* s0, const uint8_t* s1,
                                  const VecPrep* const* vps,
                                  float* out0, float* out1) {
 #if defined(__AVX512VNNI__) && defined(__AVX512BW__)
+    constexpr size_t BS  = GpuPacked ? 84u : 82u;
+    constexpr size_t QSO = GpuPacked ? 4u  : 2u;
+    constexpr size_t SGO = GpuPacked ? 36u : 34u;
+    constexpr size_t QHO = GpuPacked ? 68u : 66u;
+    constexpr size_t SCO = GpuPacked ? 76u : 74u;
     int nb = vps[0]->K >> 8;
     __m512 racc[M];
     for (int m = 0; m < M; ++m) racc[m] = _mm512_setzero_ps();
     const __m512i vzero = _mm512_setzero_si512();
     const __m512i vperm4 = _mm512_setr_epi32(0,0,0,0, 1,1,1,1, 2,2,2,2, 3,3,3,3);
     for (int b = 0; b < nb; ++b) {
-        const uint8_t* p0 = s0 + (size_t)b * 82;
-        const uint8_t* p1 = s1 + (size_t)b * 82;
-        if (b + 1 < nb) { _mm_prefetch((const char*)(p0 + 82), _MM_HINT_T0); _mm_prefetch((const char*)(p1 + 82), _MM_HINT_T0); }
-        float d0 = fp16_to_f32_fast(rd_u16(p0)) * 0.25f;
-        float d1 = fp16_to_f32_fast(rd_u16(p1)) * 0.25f;
-        const uint8_t *qs0 = p0 + 2, *sg0 = p0 + 34, *qh0 = p0 + 66, *sc0 = p0 + 74;
-        const uint8_t *qs1 = p1 + 2, *sg1 = p1 + 34, *qh1 = p1 + 66, *sc1 = p1 + 74;
+        const uint8_t* p0 = s0 + (size_t)b * BS;
+        const uint8_t* p1 = s1 + (size_t)b * BS;
+        if (b + 1 < nb) { _mm_prefetch((const char*)(p0 + BS), _MM_HINT_T0); _mm_prefetch((const char*)(p1 + BS), _MM_HINT_T0); }
+        float d0 = (GpuPacked ? rd_f32(p0) : fp16_to_f32_fast(rd_u16(p0))) * 0.25f;
+        float d1 = (GpuPacked ? rd_f32(p1) : fp16_to_f32_fast(rd_u16(p1))) * 0.25f;
+        const uint8_t *qs0 = p0 + QSO, *sg0 = p0 + SGO, *qh0 = p0 + QHO, *sc0 = p0 + SCO;
+        const uint8_t *qs1 = p1 + QSO, *sg1 = p1 + SGO, *qh1 = p1 + QHO, *sc1 = p1 + SCO;
         for (int ib = 0; ib < 8; ++ib) {
             int b32 = (b << 3) + ib;
             uint32_t m0 = rd_u32(sg0 + ib * 4), m1 = rd_u32(sg1 + ib * 4);
@@ -2725,15 +2804,28 @@ static inline void dot2M_iq2_s_t(const uint8_t* s0, const uint8_t* s1,
         out1[m] = hsum8_ps(_mm512_extractf32x8_ps(racc[m], 1));
     }
 #else
-    for (int m = 0; m < M; ++m) dot2_iq2_s(s0, s1, *vps[m], out0[m], out1[m]);
+    for (int m = 0; m < M; ++m) {
+        if constexpr (GpuPacked) dot2_gpu_packed_iq2_s(s0, s1, *vps[m], out0[m], out1[m]);
+        else                     dot2_iq2_s(s0, s1, *vps[m], out0[m], out1[m]);
+    }
 #endif
 }
 
-static inline void dot2M_iq2_s(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
+template<bool GpuPacked = false>
+static inline void dot2M_iq2_s_impl(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
     int off = 0;
-    while (M - off >= 4) { dot2M_iq2_s_t<4>(s0, s1, vps + off, out0 + off, out1 + off); off += 4; }
-    if    (M - off >= 2) { dot2M_iq2_s_t<2>(s0, s1, vps + off, out0 + off, out1 + off); off += 2; }
-    if    (M - off == 1) { dot2_iq2_s(s0, s1, *vps[off], out0[off], out1[off]); }
+    while (M - off >= 6) { dot2M_iq2_s_t<6, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); off += 6; }
+    switch (M - off) {
+        case 5: dot2M_iq2_s_t<5, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 4: dot2M_iq2_s_t<4, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 3: dot2M_iq2_s_t<3, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 2: dot2M_iq2_s_t<2, GpuPacked>(s0, s1, vps + off, out0 + off, out1 + off); break;
+        case 1: if constexpr (GpuPacked) dot2_gpu_packed_iq2_s(s0, s1, *vps[off], out0[off], out1[off]); else dot2_iq2_s(s0, s1, *vps[off], out0[off], out1[off]); break;
+        default: break;
+    }
+}
+static inline void dot2M_iq2_s(const uint8_t* s0, const uint8_t* s1, const VecPrep* const* vps, int M, float* out0, float* out1) {
+    dot2M_iq2_s_impl<false>(s0, s1, vps, M, out0, out1);
 }
 
 static inline void dot2_gpu_packed_iq2_s(const uint8_t* s0, const uint8_t* s1, const VecPrep& vp, float& out0, float& out1) {
@@ -2921,6 +3013,489 @@ static inline float dot_gpu_packed_q3_k(const uint8_t* src, const float* x, int 
     return total;
 }
 
+// ============================================================================
+// Zero-Alloc AVX-512F + Exact Scalar M-Token K-Quant Kernels (Q2_K, Q3_K, Q4_K, Q5_K, Q6_K)
+// Eliminates per-row std::vector<float> heap mallocs AND gives 2x-5x M-token GEMM reuse
+// across Unsloth UD-IQ1_S / UD-Q2_K_XL / UD-Q3_K_XL mixed-quant MoE layers!
+// ============================================================================
+template<int M>
+static inline void dot1M_q2_k_t(const uint8_t* src, const VecPrep* const* vps, float* out) {
+    const int nb = vps[0]->K >> 8;
+#if defined(__AVX512F__)
+    __m512 acc[M];
+    float bias[M];
+    for (int m = 0; m < M; ++m) { acc[m] = _mm512_setzero_ps(); bias[m] = 0.0f; }
+    const __m128i m3 = _mm_set1_epi8(3);
+    for (int b = 0; b < nb; ++b) {
+        const uint8_t* bp = src + (size_t)b * 84;
+        if (b + 1 < nb) _mm_prefetch((const char*)(bp + 84), _MM_HINT_T0);
+        const uint8_t* scales = bp;
+        const uint8_t* q = bp + 16;
+        const float d    = fp16_to_f32_fast(rd_u16(bp + 80));
+        const float dmin = fp16_to_f32_fast(rd_u16(bp + 82));
+        int is = 0;
+        int off = b << 8;
+        for (int n = 0; n < 256; n += 128) {
+            __m128i q0_raw = _mm_loadu_si128((const __m128i*)(q));
+            __m128i q1_raw = _mm_loadu_si128((const __m128i*)(q + 16));
+            for (int j = 0; j < 4; ++j) {
+                uint8_t sc0 = scales[is++];
+                uint8_t sc1 = scales[is++];
+                __m512 w0 = _mm512_mul_ps(_mm512_set1_ps(d * (float)(sc0 & 0x0Fu)),
+                                          _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_and_si128(q0_raw, m3))));
+                __m512 w1 = _mm512_mul_ps(_mm512_set1_ps(d * (float)(sc1 & 0x0Fu)),
+                                          _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_and_si128(q1_raw, m3))));
+                float ml0 = dmin * (float)(sc0 >> 4);
+                float ml1 = dmin * (float)(sc1 >> 4);
+                int s8 = off >> 3;
+                for (int m = 0; m < M; ++m) {
+                    const float* xm = vps[m]->x + off;
+                    acc[m] = _mm512_fmadd_ps(w0, _mm512_loadu_ps(xm),      acc[m]);
+                    acc[m] = _mm512_fmadd_ps(w1, _mm512_loadu_ps(xm + 16), acc[m]);
+                    bias[m] -= ml0 * (vps[m]->sum8[s8 + 0] + vps[m]->sum8[s8 + 1])
+                             + ml1 * (vps[m]->sum8[s8 + 2] + vps[m]->sum8[s8 + 3]);
+                }
+                q0_raw = _mm_srli_epi16(q0_raw, 2);
+                q1_raw = _mm_srli_epi16(q1_raw, 2);
+                off += 32;
+            }
+            q += 32;
+        }
+    }
+    for (int m = 0; m < M; ++m) out[m] = _mm512_reduce_add_ps(acc[m]) + bias[m];
+#else
+    float acc[M];
+    for (int m = 0; m < M; ++m) acc[m] = 0.0f;
+    for (int b = 0; b < nb; ++b) {
+        const uint8_t* bp = src + (size_t)b * 84;
+        const uint8_t* scales = bp;
+        const uint8_t* q = bp + 16;
+        const float d    = fp16_to_f32_fast(rd_u16(bp + 80));
+        const float dmin = fp16_to_f32_fast(rd_u16(bp + 82));
+        int is = 0;
+        int off = b << 8;
+        for (int n = 0; n < 256; n += 128) {
+            int shift = 0;
+            for (int j = 0; j < 4; ++j) {
+                uint8_t sc0 = scales[is++];
+                float dl0 = d * (float)(sc0 & 0x0Fu), ml0 = dmin * (float)(sc0 >> 4);
+                float w0[16];
+                for (int l = 0; l < 16; ++l) w0[l] = dl0 * (float)((q[l] >> shift) & 3u) - ml0;
+                uint8_t sc1 = scales[is++];
+                float dl1 = d * (float)(sc1 & 0x0Fu), ml1 = dmin * (float)(sc1 >> 4);
+                float w1[16];
+                for (int l = 0; l < 16; ++l) w1[l] = dl1 * (float)((q[l + 16] >> shift) & 3u) - ml1;
+                for (int m = 0; m < M; ++m) {
+                    const float* xm = vps[m]->x + off;
+                    float s = 0.0f;
+                    for (int l = 0; l < 16; ++l) s += w0[l] * xm[l] + w1[l] * xm[l + 16];
+                    acc[m] += s;
+                }
+                off += 32;
+                shift += 2;
+            }
+            q += 32;
+        }
+    }
+    for (int m = 0; m < M; ++m) out[m] = acc[m];
+#endif
+}
+
+template<int M, bool GpuPacked = false>
+static inline void dot1M_q3_k_t(const uint8_t* src, const VecPrep* const* vps, float* out) {
+    constexpr size_t BS = GpuPacked ? 112u : 110u;
+    constexpr uint32_t kmask1 = 0x03030303u;
+    constexpr uint32_t kmask2 = 0x0f0f0f0fu;
+    const int nb = vps[0]->K >> 8;
+#if defined(__AVX512F__)
+    __m512 acc[M];
+    for (int m = 0; m < M; ++m) acc[m] = _mm512_setzero_ps();
+    const __m128i m3 = _mm_set1_epi8(3);
+    const __m512i v4 = _mm512_set1_epi32(4);
+    for (int b = 0; b < nb; ++b) {
+        const uint8_t* bp = src + (size_t)b * BS;
+        if (b + 1 < nb) _mm_prefetch((const char*)(bp + BS), _MM_HINT_T0);
+        const float d_all = GpuPacked ? rd_f32(bp) : fp16_to_f32_fast(rd_u16(bp + 108));
+        const uint8_t* hm = bp + (GpuPacked ? 4 : 0);
+        const uint8_t* q  = bp + (GpuPacked ? 36 : 32);
+        const uint8_t* sc_raw = bp + (GpuPacked ? 100 : 96);
+        uint32_t aux[4];
+        std::memcpy(aux, sc_raw, 12);
+        uint32_t tmp = aux[2];
+        aux[2] = ((aux[0] >> 4) & kmask2) | (((tmp >> 4) & kmask1) << 4);
+        aux[3] = ((aux[1] >> 4) & kmask2) | (((tmp >> 6) & kmask1) << 4);
+        aux[0] = ( aux[0]       & kmask2) | (((tmp >> 0) & kmask1) << 4);
+        aux[1] = ( aux[1]       & kmask2) | (((tmp >> 2) & kmask1) << 4);
+        const uint8_t* scales = reinterpret_cast<const uint8_t*>(aux);
+        __m512i hm0 = _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(hm)));
+        __m512i hm1 = _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(hm + 16)));
+        int is = 0;
+        int off = b << 8;
+        uint32_t bit = 1u;
+        for (int n = 0; n < 256; n += 128) {
+            __m128i q0_raw = _mm_loadu_si128((const __m128i*)(q));
+            __m128i q1_raw = _mm_loadu_si128((const __m128i*)(q + 16));
+            for (int j = 0; j < 4; ++j) {
+                __m512i vbit = _mm512_set1_epi32((int)bit);
+                __mmask16 z0 = _mm512_cmpeq_epi32_mask(_mm512_and_si512(hm0, vbit), _mm512_setzero_si512());
+                __mmask16 z1 = _mm512_cmpeq_epi32_mask(_mm512_and_si512(hm1, vbit), _mm512_setzero_si512());
+                __m512i qi0 = _mm512_cvtepu8_epi32(_mm_and_si128(q0_raw, m3));
+                __m512i qi1 = _mm512_cvtepu8_epi32(_mm_and_si128(q1_raw, m3));
+                qi0 = _mm512_mask_sub_epi32(qi0, z0, qi0, v4);
+                qi1 = _mm512_mask_sub_epi32(qi1, z1, qi1, v4);
+                __m512 w0 = _mm512_mul_ps(_mm512_set1_ps(d_all * (float)((int)scales[is++] - 32)), _mm512_cvtepi32_ps(qi0));
+                __m512 w1 = _mm512_mul_ps(_mm512_set1_ps(d_all * (float)((int)scales[is++] - 32)), _mm512_cvtepi32_ps(qi1));
+                for (int m = 0; m < M; ++m) {
+                    const float* xm = vps[m]->x + off;
+                    acc[m] = _mm512_fmadd_ps(w0, _mm512_loadu_ps(xm),      acc[m]);
+                    acc[m] = _mm512_fmadd_ps(w1, _mm512_loadu_ps(xm + 16), acc[m]);
+                }
+                q0_raw = _mm_srli_epi16(q0_raw, 2);
+                q1_raw = _mm_srli_epi16(q1_raw, 2);
+                off += 32;
+                bit <<= 1;
+            }
+            q += 32;
+        }
+    }
+    for (int m = 0; m < M; ++m) out[m] = _mm512_reduce_add_ps(acc[m]);
+#else
+    float acc[M];
+    for (int m = 0; m < M; ++m) acc[m] = 0.0f;
+    for (int b = 0; b < nb; ++b) {
+        const uint8_t* bp = src + (size_t)b * BS;
+        const float d_all = GpuPacked ? rd_f32(bp) : fp16_to_f32_fast(rd_u16(bp + 108));
+        const uint8_t* hm = bp + (GpuPacked ? 4 : 0);
+        const uint8_t* q  = bp + (GpuPacked ? 36 : 32);
+        const uint8_t* sc_raw = bp + (GpuPacked ? 100 : 96);
+        uint32_t aux[4];
+        std::memcpy(aux, sc_raw, 12);
+        uint32_t tmp = aux[2];
+        aux[2] = ((aux[0] >> 4) & kmask2) | (((tmp >> 4) & kmask1) << 4);
+        aux[3] = ((aux[1] >> 4) & kmask2) | (((tmp >> 6) & kmask1) << 4);
+        aux[0] = ( aux[0]       & kmask2) | (((tmp >> 0) & kmask1) << 4);
+        aux[1] = ( aux[1]       & kmask2) | (((tmp >> 2) & kmask1) << 4);
+        const uint8_t* scales = reinterpret_cast<const uint8_t*>(aux);
+        int is = 0;
+        int off = b << 8;
+        uint8_t mask = 1u;
+        for (int n = 0; n < 256; n += 128) {
+            int shift = 0;
+            for (int j = 0; j < 4; ++j) {
+                float dl0 = d_all * (float)((int)scales[is++] - 32);
+                float dl1 = d_all * (float)((int)scales[is++] - 32);
+                float w0[16], w1[16];
+                for (int l = 0; l < 16; ++l) {
+                    w0[l] = dl0 * (float)((int)((q[l] >> shift) & 3u) - ((hm[l] & mask) ? 0 : 4));
+                    w1[l] = dl1 * (float)((int)((q[l + 16] >> shift) & 3u) - ((hm[l + 16] & mask) ? 0 : 4));
+                }
+                for (int m = 0; m < M; ++m) {
+                    const float* xm = vps[m]->x + off;
+                    float s = 0.0f;
+                    for (int l = 0; l < 16; ++l) s += w0[l] * xm[l] + w1[l] * xm[l + 16];
+                    acc[m] += s;
+                }
+                off += 32;
+                shift += 2;
+                mask <<= 1;
+            }
+            q += 32;
+        }
+    }
+    for (int m = 0; m < M; ++m) out[m] = acc[m];
+#endif
+}
+
+template<int M>
+static inline void dot1M_q4_k_t(const uint8_t* src, const VecPrep* const* vps, float* out) {
+    const int nb = vps[0]->K >> 8;
+#if defined(__AVX512F__)
+    __m512 acc[M];
+    float bias[M];
+    for (int m = 0; m < M; ++m) { acc[m] = _mm512_setzero_ps(); bias[m] = 0.0f; }
+    const __m128i m0f = _mm_set1_epi8(0x0F);
+    for (int b = 0; b < nb; ++b) {
+        const uint8_t* bp = src + (size_t)b * 144;
+        if (b + 1 < nb) _mm_prefetch((const char*)(bp + 144), _MM_HINT_T0);
+        const float d    = fp16_to_f32_fast(rd_u16(bp));
+        const float dmin = fp16_to_f32_fast(rd_u16(bp + 2));
+        const uint8_t* scales = bp + 4;
+        const uint8_t* q = bp + 16;
+        int is = 0;
+        for (int j = 0; j < 256; j += 64) {
+            uint8_t sc, mv;
+            get_scale_min_k4(is + 0, scales, &sc, &mv);
+            const __m512 vd1 = _mm512_set1_ps(d * (float)sc);
+            const float m1 = dmin * (float)mv;
+            get_scale_min_k4(is + 1, scales, &sc, &mv);
+            const __m512 vd2 = _mm512_set1_ps(d * (float)sc);
+            const float m2 = dmin * (float)mv;
+
+            __m128i qa = _mm_loadu_si128((const __m128i*)(q));
+            __m128i qb = _mm_loadu_si128((const __m128i*)(q + 16));
+            __m512 w00 = _mm512_mul_ps(vd1, _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_and_si128(qa, m0f))));
+            __m512 w01 = _mm512_mul_ps(vd1, _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_and_si128(qb, m0f))));
+            __m512 w10 = _mm512_mul_ps(vd2, _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_and_si128(_mm_srli_epi16(qa, 4), m0f))));
+            __m512 w11 = _mm512_mul_ps(vd2, _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_and_si128(_mm_srli_epi16(qb, 4), m0f))));
+
+            const int off = (b << 8) + j;
+            const int b32 = (b << 3) + is;
+            for (int m = 0; m < M; ++m) {
+                const float* xm = vps[m]->x + off;
+                acc[m] = _mm512_fmadd_ps(w00, _mm512_loadu_ps(xm +  0), acc[m]);
+                acc[m] = _mm512_fmadd_ps(w01, _mm512_loadu_ps(xm + 16), acc[m]);
+                acc[m] = _mm512_fmadd_ps(w10, _mm512_loadu_ps(xm + 32), acc[m]);
+                acc[m] = _mm512_fmadd_ps(w11, _mm512_loadu_ps(xm + 48), acc[m]);
+                bias[m] -= m1 * vps[m]->sum32[b32] + m2 * vps[m]->sum32[b32 + 1];
+            }
+            q += 32; is += 2;
+        }
+    }
+    for (int m = 0; m < M; ++m) out[m] = _mm512_reduce_add_ps(acc[m]) + bias[m];
+#else
+    float acc[M];
+    for (int m = 0; m < M; ++m) acc[m] = 0.0f;
+    for (int b = 0; b < nb; ++b) {
+        const uint8_t* bp = src + (size_t)b * 144;
+        const float d    = fp16_to_f32_fast(rd_u16(bp));
+        const float dmin = fp16_to_f32_fast(rd_u16(bp + 2));
+        const uint8_t* scales = bp + 4;
+        const uint8_t* q = bp + 16;
+        int is = 0;
+        for (int j = 0; j < 256; j += 64) {
+            uint8_t sc, mv;
+            get_scale_min_k4(is + 0, scales, &sc, &mv);
+            float d1 = d * (float)sc, m1 = dmin * (float)mv;
+            get_scale_min_k4(is + 1, scales, &sc, &mv);
+            float d2 = d * (float)sc, m2 = dmin * (float)mv;
+            float w0[32], w1[32];
+            for (int l = 0; l < 32; ++l) {
+                w0[l] = d1 * (float)(q[l] & 0x0F) - m1;
+                w1[l] = d2 * (float)(q[l] >> 4)   - m2;
+            }
+            const int off = (b << 8) + j;
+            for (int m = 0; m < M; ++m) {
+                const float* xm = vps[m]->x + off;
+                float s = 0.0f;
+                for (int l = 0; l < 32; ++l) s += w0[l] * xm[l] + w1[l] * xm[l + 32];
+                acc[m] += s;
+            }
+            q += 32; is += 2;
+        }
+    }
+    for (int m = 0; m < M; ++m) out[m] = acc[m];
+#endif
+}
+
+template<int M>
+static inline void dot1M_q5_k_t(const uint8_t* src, const VecPrep* const* vps, float* out) {
+    const int nb = vps[0]->K >> 8;
+#if defined(__AVX512F__)
+    __m512 acc[M];
+    float bias[M];
+    for (int m = 0; m < M; ++m) { acc[m] = _mm512_setzero_ps(); bias[m] = 0.0f; }
+    const __m128i m0f = _mm_set1_epi8(0x0F);
+    const __m512i v16 = _mm512_set1_epi32(16);
+    const __m512i vz  = _mm512_setzero_si512();
+    for (int b = 0; b < nb; ++b) {
+        const uint8_t* bp = src + (size_t)b * 176;
+        if (b + 1 < nb) _mm_prefetch((const char*)(bp + 176), _MM_HINT_T0);
+        const float d    = fp16_to_f32_fast(rd_u16(bp));
+        const float dmin = fp16_to_f32_fast(rd_u16(bp + 2));
+        const uint8_t* scales = bp + 4;
+        const uint8_t* qh = bp + 16;
+        const uint8_t* ql = bp + 48;
+        __m512i qha = _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(qh)));
+        __m512i qhb = _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(qh + 16)));
+        int is = 0;
+        uint32_t u1 = 1u, u2 = 2u;
+        for (int j = 0; j < 256; j += 64) {
+            uint8_t sc, mv;
+            get_scale_min_k4(is + 0, scales, &sc, &mv);
+            const __m512 vd1 = _mm512_set1_ps(d * (float)sc);
+            const float m1 = dmin * (float)mv;
+            get_scale_min_k4(is + 1, scales, &sc, &mv);
+            const __m512 vd2 = _mm512_set1_ps(d * (float)sc);
+            const float m2 = dmin * (float)mv;
+
+            __m128i qa = _mm_loadu_si128((const __m128i*)(ql));
+            __m128i qb = _mm_loadu_si128((const __m128i*)(ql + 16));
+            __m512i vu1 = _mm512_set1_epi32((int)u1), vu2 = _mm512_set1_epi32((int)u2);
+            __mmask16 h00 = _mm512_cmpneq_epi32_mask(_mm512_and_si512(qha, vu1), vz);
+            __mmask16 h01 = _mm512_cmpneq_epi32_mask(_mm512_and_si512(qhb, vu1), vz);
+            __mmask16 h10 = _mm512_cmpneq_epi32_mask(_mm512_and_si512(qha, vu2), vz);
+            __mmask16 h11 = _mm512_cmpneq_epi32_mask(_mm512_and_si512(qhb, vu2), vz);
+
+            __m512i q00 = _mm512_cvtepu8_epi32(_mm_and_si128(qa, m0f));
+            __m512i q01 = _mm512_cvtepu8_epi32(_mm_and_si128(qb, m0f));
+            __m512i q10 = _mm512_cvtepu8_epi32(_mm_and_si128(_mm_srli_epi16(qa, 4), m0f));
+            __m512i q11 = _mm512_cvtepu8_epi32(_mm_and_si128(_mm_srli_epi16(qb, 4), m0f));
+
+            __m512 w00 = _mm512_mul_ps(vd1, _mm512_cvtepi32_ps(_mm512_mask_add_epi32(q00, h00, q00, v16)));
+            __m512 w01 = _mm512_mul_ps(vd1, _mm512_cvtepi32_ps(_mm512_mask_add_epi32(q01, h01, q01, v16)));
+            __m512 w10 = _mm512_mul_ps(vd2, _mm512_cvtepi32_ps(_mm512_mask_add_epi32(q10, h10, q10, v16)));
+            __m512 w11 = _mm512_mul_ps(vd2, _mm512_cvtepi32_ps(_mm512_mask_add_epi32(q11, h11, q11, v16)));
+
+            const int off = (b << 8) + j;
+            const int b32 = (b << 3) + is;
+            for (int m = 0; m < M; ++m) {
+                const float* xm = vps[m]->x + off;
+                acc[m] = _mm512_fmadd_ps(w00, _mm512_loadu_ps(xm +  0), acc[m]);
+                acc[m] = _mm512_fmadd_ps(w01, _mm512_loadu_ps(xm + 16), acc[m]);
+                acc[m] = _mm512_fmadd_ps(w10, _mm512_loadu_ps(xm + 32), acc[m]);
+                acc[m] = _mm512_fmadd_ps(w11, _mm512_loadu_ps(xm + 48), acc[m]);
+                bias[m] -= m1 * vps[m]->sum32[b32] + m2 * vps[m]->sum32[b32 + 1];
+            }
+            ql += 32; is += 2; u1 <<= 2; u2 <<= 2;
+        }
+    }
+    for (int m = 0; m < M; ++m) out[m] = _mm512_reduce_add_ps(acc[m]) + bias[m];
+#else
+    float acc[M];
+    for (int m = 0; m < M; ++m) acc[m] = 0.0f;
+    for (int b = 0; b < nb; ++b) {
+        const uint8_t* bp = src + (size_t)b * 176;
+        const float d    = fp16_to_f32_fast(rd_u16(bp));
+        const float dmin = fp16_to_f32_fast(rd_u16(bp + 2));
+        const uint8_t* scales = bp + 4;
+        const uint8_t* qh = bp + 16;
+        const uint8_t* ql = bp + 48;
+        int is = 0;
+        uint8_t u1 = 1u, u2 = 2u;
+        for (int j = 0; j < 256; j += 64) {
+            uint8_t sc, mv;
+            get_scale_min_k4(is + 0, scales, &sc, &mv);
+            float d1 = d * (float)sc, m1 = dmin * (float)mv;
+            get_scale_min_k4(is + 1, scales, &sc, &mv);
+            float d2 = d * (float)sc, m2 = dmin * (float)mv;
+            float w0[32], w1[32];
+            for (int l = 0; l < 32; ++l) {
+                w0[l] = d1 * (float)((ql[l] & 0x0F) + ((qh[l] & u1) ? 16 : 0)) - m1;
+                w1[l] = d2 * (float)((ql[l] >> 4)   + ((qh[l] & u2) ? 16 : 0)) - m2;
+            }
+            const int off = (b << 8) + j;
+            for (int m = 0; m < M; ++m) {
+                const float* xm = vps[m]->x + off;
+                float s = 0.0f;
+                for (int l = 0; l < 32; ++l) s += w0[l] * xm[l] + w1[l] * xm[l + 32];
+                acc[m] += s;
+            }
+            ql += 32; is += 2; u1 <<= 2; u2 <<= 2;
+        }
+    }
+    for (int m = 0; m < M; ++m) out[m] = acc[m];
+#endif
+}
+
+template<int M, bool GpuPacked = false>
+static inline void dot1M_q6_k_t(const uint8_t* src, const VecPrep* const* vps, float* out) {
+    constexpr size_t BS = GpuPacked ? 212u : 210u;
+    const int nb = vps[0]->K >> 8;
+#if defined(__AVX512F__)
+    __m512 acc[M];
+    for (int m = 0; m < M; ++m) acc[m] = _mm512_setzero_ps();
+    const __m128i m0f = _mm_set1_epi8(0x0F);
+    const __m128i m03 = _mm_set1_epi8(0x03);
+    const __m512i v32 = _mm512_set1_epi32(32);
+    for (int b = 0; b < nb; ++b) {
+        const uint8_t* bp = src + (size_t)b * BS;
+        if (b + 1 < nb) _mm_prefetch((const char*)(bp + BS), _MM_HINT_T0);
+        const float d = GpuPacked ? rd_f32(bp) : fp16_to_f32_fast(rd_u16(bp + 208));
+        const uint8_t* ql = bp + (GpuPacked ? 4 : 0);
+        const uint8_t* qh = bp + (GpuPacked ? 132 : 128);
+        const int8_t*  sc = (const int8_t*)(bp + (GpuPacked ? 196 : 192));
+        for (int n = 0; n < 256; n += 128) {
+            for (int is = 0; is < 2; ++is) {
+                const int lo = is << 4;
+                __m128i ql0 = _mm_loadu_si128((const __m128i*)(ql + lo));
+                __m128i ql1 = _mm_loadu_si128((const __m128i*)(ql + 32 + lo));
+                __m128i qhv = _mm_loadu_si128((const __m128i*)(qh + lo));
+
+                __m512i q1 = _mm512_sub_epi32(_mm512_or_si512(_mm512_cvtepu8_epi32(_mm_and_si128(ql0, m0f)),
+                             _mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm_and_si128(qhv, m03)), 4)), v32);
+                __m512i q2 = _mm512_sub_epi32(_mm512_or_si512(_mm512_cvtepu8_epi32(_mm_and_si128(ql1, m0f)),
+                             _mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm_and_si128(_mm_srli_epi16(qhv, 2), m03)), 4)), v32);
+                __m512i q3 = _mm512_sub_epi32(_mm512_or_si512(_mm512_cvtepu8_epi32(_mm_and_si128(_mm_srli_epi16(ql0, 4), m0f)),
+                             _mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm_and_si128(_mm_srli_epi16(qhv, 4), m03)), 4)), v32);
+                __m512i q4 = _mm512_sub_epi32(_mm512_or_si512(_mm512_cvtepu8_epi32(_mm_and_si128(_mm_srli_epi16(ql1, 4), m0f)),
+                             _mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm_and_si128(_mm_srli_epi16(qhv, 6), m03)), 4)), v32);
+
+                __m512 w1 = _mm512_mul_ps(_mm512_set1_ps(d * (float)sc[is + 0]), _mm512_cvtepi32_ps(q1));
+                __m512 w2 = _mm512_mul_ps(_mm512_set1_ps(d * (float)sc[is + 2]), _mm512_cvtepi32_ps(q2));
+                __m512 w3 = _mm512_mul_ps(_mm512_set1_ps(d * (float)sc[is + 4]), _mm512_cvtepi32_ps(q3));
+                __m512 w4 = _mm512_mul_ps(_mm512_set1_ps(d * (float)sc[is + 6]), _mm512_cvtepi32_ps(q4));
+
+                const int off = (b << 8) + n + lo;
+                for (int m = 0; m < M; ++m) {
+                    const float* xm = vps[m]->x + off;
+                    acc[m] = _mm512_fmadd_ps(w1, _mm512_loadu_ps(xm +  0), acc[m]);
+                    acc[m] = _mm512_fmadd_ps(w2, _mm512_loadu_ps(xm + 32), acc[m]);
+                    acc[m] = _mm512_fmadd_ps(w3, _mm512_loadu_ps(xm + 64), acc[m]);
+                    acc[m] = _mm512_fmadd_ps(w4, _mm512_loadu_ps(xm + 96), acc[m]);
+                }
+            }
+            ql += 64; qh += 32; sc += 8;
+        }
+    }
+    for (int m = 0; m < M; ++m) out[m] = _mm512_reduce_add_ps(acc[m]);
+#else
+    float acc[M];
+    for (int m = 0; m < M; ++m) acc[m] = 0.0f;
+    for (int b = 0; b < nb; ++b) {
+        const uint8_t* bp = src + (size_t)b * BS;
+        const float d = GpuPacked ? rd_f32(bp) : fp16_to_f32_fast(rd_u16(bp + 208));
+        const uint8_t* ql = bp + (GpuPacked ? 4 : 0);
+        const uint8_t* qh = bp + (GpuPacked ? 132 : 128);
+        const int8_t*  sc = (const int8_t*)(bp + (GpuPacked ? 196 : 192));
+        for (int n = 0; n < 256; n += 128) {
+            float w[128];
+            for (int l = 0; l < 32; ++l) {
+                int is = l >> 4;
+                int q1 = (int)((ql[l +  0] & 0xF) | (((qh[l] >> 0) & 3) << 4)) - 32;
+                int q2 = (int)((ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4)) - 32;
+                int q3 = (int)((ql[l +  0] >> 4)  | (((qh[l] >> 4) & 3) << 4)) - 32;
+                int q4 = (int)((ql[l + 32] >> 4)  | (((qh[l] >> 6) & 3) << 4)) - 32;
+                w[l +  0] = d * (float)sc[is + 0] * (float)q1;
+                w[l + 32] = d * (float)sc[is + 2] * (float)q2;
+                w[l + 64] = d * (float)sc[is + 4] * (float)q3;
+                w[l + 96] = d * (float)sc[is + 6] * (float)q4;
+            }
+            const int off = (b << 8) + n;
+            for (int m = 0; m < M; ++m) {
+                const float* xm = vps[m]->x + off;
+                float s = 0.0f;
+                for (int l = 0; l < 128; ++l) s += w[l] * xm[l];
+                acc[m] += s;
+            }
+            ql += 64; qh += 32; sc += 8;
+        }
+    }
+    for (int m = 0; m < M; ++m) out[m] = acc[m];
+#endif
+}
+
+template<bool GpuPacked = false>
+static inline bool dot1M_kquant(const uint8_t* src, uint32_t t, const VecPrep* const* vps, int M, float* out) {
+    auto dispatch = [&](auto fn_tag) {
+        int off = 0;
+        while (M - off >= 6) { fn_tag(std::integral_constant<int, 6>{}, src, vps + off, out + off); off += 6; }
+        switch (M - off) {
+            case 5: fn_tag(std::integral_constant<int, 5>{}, src, vps + off, out + off); break;
+            case 4: fn_tag(std::integral_constant<int, 4>{}, src, vps + off, out + off); break;
+            case 3: fn_tag(std::integral_constant<int, 3>{}, src, vps + off, out + off); break;
+            case 2: fn_tag(std::integral_constant<int, 2>{}, src, vps + off, out + off); break;
+            case 1: fn_tag(std::integral_constant<int, 1>{}, src, vps + off, out + off); break;
+            default: break;
+        }
+    };
+    if (t == GGML_Q2_K) { dispatch([](auto ic, const uint8_t* s, const VecPrep* const* v, float* o){ dot1M_q2_k_t<ic.value>(s, v, o); }); return true; }
+    if (t == GGML_Q3_K) { dispatch([](auto ic, const uint8_t* s, const VecPrep* const* v, float* o){ dot1M_q3_k_t<ic.value, GpuPacked>(s, v, o); }); return true; }
+    if (t == GGML_Q4_K) { dispatch([](auto ic, const uint8_t* s, const VecPrep* const* v, float* o){ dot1M_q4_k_t<ic.value>(s, v, o); }); return true; }
+    if (t == GGML_Q5_K) { dispatch([](auto ic, const uint8_t* s, const VecPrep* const* v, float* o){ dot1M_q5_k_t<ic.value>(s, v, o); }); return true; }
+    if (t == GGML_Q6_K) { dispatch([](auto ic, const uint8_t* s, const VecPrep* const* v, float* o){ dot1M_q6_k_t<ic.value, GpuPacked>(s, v, o); }); return true; }
+    return false;
+}
+
 static inline float dot_row_quant(const uint8_t* src, uint32_t t, const VecPrep& vp);
 
 static inline float dot_gpu_packed_row(const uint8_t* src, uint32_t t, const VecPrep& vp) {
@@ -2931,8 +3506,8 @@ static inline float dot_gpu_packed_row(const uint8_t* src, uint32_t t, const Vec
     if (t == GGML_IQ2_XXS)      { dot2_gpu_packed_iq2_xxs(src, src, vp, o0, o1); return o0; }
     if (t == GGML_IQ2_XS)       { dot2_gpu_packed_iq2_xs(src, src, vp, o0, o1); return o0; }
     if (t == GGML_IQ2_S)        { dot2_gpu_packed_iq2_s(src, src, vp, o0, o1); return o0; }
-    if (t == GGML_Q2_K)         return dot_q2_k(src, vp.x, vp.K);
-    if (t == GGML_Q3_K)         return dot_gpu_packed_q3_k(src, vp.x, vp.K);
+    const VecPrep* p = &vp;
+    if (dot1M_kquant<true>(src, t, &p, 1, &o0)) return o0;
     return dot_row_quant(src, t, vp);
 }
 
@@ -2950,7 +3525,27 @@ static inline void dot2_gpu_packed_row(const uint8_t* s0, uint32_t t0, const uin
     out1 = dot_gpu_packed_row(s1, t1, vp);
 }
 
-static inline float dot_row_quant(const uint8_t* src, uint32_t t, const VecPrep& vp);
+static inline void dot2M_gpu_packed_row(const uint8_t* s0, uint32_t t0, const uint8_t* s1, uint32_t t1,
+                                        const VecPrep* const* vps, int M, float* out0, float* out1) {
+    if (M <= 0) return;
+    if (M == 1) { dot2_gpu_packed_row(s0, t0, s1, t1, *vps[0], out0[0], out1[0]); return; }
+    if (t0 == t1) {
+        if (t0 == GGML_Q1_0)    { dot2M_q1_0_impl<true>(s0, s1, vps, M, out0, out1); return; }
+        if (t0 == GGML_IQ1_S)   { dot2M_iq1_s_impl<true>(s0, s1, vps, M, out0, out1); return; }
+        if (t0 == GGML_IQ1_M)   { dot2M_iq1_m(s0, s1, vps, M, out0, out1); return; }
+        if (t0 == GGML_IQ2_XXS) { dot2M_iq2_xxs_impl<true>(s0, s1, vps, M, out0, out1); return; }
+        if (t0 == GGML_IQ2_XS)  { dot2M_iq2_xs_impl<true>(s0, s1, vps, M, out0, out1); return; }
+        if (t0 == GGML_IQ2_S)   { dot2M_iq2_s_impl<true>(s0, s1, vps, M, out0, out1); return; }
+    }
+    // Even for mixed-type rows (e.g., gate=Q4_K, up=Q3_K), K-quants still get full M-way weight reuse!
+    bool d0 = dot1M_kquant<true>(s0, t0, vps, M, out0);
+    bool d1 = dot1M_kquant<true>(s1, t1, vps, M, out1);
+    if (d0 && d1) return;
+    for (int m = 0; m < M; ++m) {
+        if (!d0) out0[m] = dot_gpu_packed_row(s0, t0, *vps[m]);
+        if (!d1) out1[m] = dot_gpu_packed_row(s1, t1, *vps[m]);
+    }
+}
 
 static inline void dot2_row_quant(const uint8_t* s0, uint32_t t0, const uint8_t* s1, uint32_t t1,
                                   const VecPrep& vp, float& out0, float& out1) {
@@ -2979,7 +3574,13 @@ static inline void dot2M_row_quant(const uint8_t* s0, uint32_t t0, const uint8_t
         if (t0 == GGML_IQ2_XS)       { dot2M_iq2_xs(s0, s1, vps, M, out0, out1); return; }
         if (t0 == GGML_IQ2_S)        { dot2M_iq2_s(s0, s1, vps, M, out0, out1); return; }
     }
-    for (int m = 0; m < M; ++m) dot2_row_quant(s0, t0, s1, t1, *vps[m], out0[m], out1[m]);
+    bool d0 = dot1M_kquant<false>(s0, t0, vps, M, out0);
+    bool d1 = dot1M_kquant<false>(s1, t1, vps, M, out1);
+    if (d0 && d1) return;
+    for (int m = 0; m < M; ++m) {
+        if (!d0) out0[m] = dot_row_quant(s0, t0, *vps[m]);
+        if (!d1) out1[m] = dot_row_quant(s1, t1, *vps[m]);
+    }
 }
 
 static inline float dot_row_quant(const uint8_t* src, uint32_t t, const VecPrep& vp) {
@@ -2991,16 +3592,21 @@ static inline float dot_row_quant(const uint8_t* src, uint32_t t, const VecPrep&
         case GGML_IQ2_XS:  return dot_iq2_xs(src, vp);
         case GGML_IQ2_S:   { float o0 = 0.0f, o1 = 0.0f; dot2_iq2_s(src, src, vp, o0, o1); return o0; }
         case GGML_MXFP4:   return dot_mxfp4(src, vp.x, vp.K);
-        case GGML_Q2_K:    return dot_q2_k(src, vp.x, vp.K);
-        case GGML_Q3_K:    return dot_q3_k(src, vp.x, vp.K);
-        case GGML_Q5_K:    return dot_q5_k(src, vp.x, vp.K);
+        case GGML_Q2_K:    { float o = 0.0f; const VecPrep* p = &vp; dot1M_q2_k_t<1>(src, &p, &o); return o; }
+        case GGML_Q3_K:    { float o = 0.0f; const VecPrep* p = &vp; dot1M_q3_k_t<1, false>(src, &p, &o); return o; }
+        case GGML_Q4_K:    { float o = 0.0f; const VecPrep* p = &vp; dot1M_q4_k_t<1>(src, &p, &o); return o; }
+        case GGML_Q5_K:    { float o = 0.0f; const VecPrep* p = &vp; dot1M_q5_k_t<1>(src, &p, &o); return o; }
+        case GGML_Q6_K:    { float o = 0.0f; const VecPrep* p = &vp; dot1M_q6_k_t<1, false>(src, &p, &o); return o; }
         case GGML_Q8_0:    return dot_q8_0(src, vp.x, vp.K);
         case GGML_BF16:    return dot_bf16(src, vp.x, vp.K);
         case GGML_F32:     return dot_f32(src, vp.x, vp.K);
         default: {
-            std::vector<float> tmp(vp.K);
-            dequant_row(src, t, vp.K, tmp.data());
-            return dot_f32((const uint8_t*)tmp.data(), vp.x, vp.K);
+            alignas(64) float tmp_stk[8192];
+            std::vector<float> tmp_dyn;
+            float* tmp = tmp_stk;
+            if (vp.K > 8192) { tmp_dyn.resize((size_t)vp.K); tmp = tmp_dyn.data(); }
+            dequant_row(src, t, vp.K, tmp);
+            return dot_f32((const uint8_t*)tmp, vp.x, vp.K);
         }
     }
 }

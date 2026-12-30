@@ -31,7 +31,11 @@ int run_qwen35(const CliOptions& opt) {
                       iq_gemm_dense_spv, iq_gemm_dense_spv_len,
                       iq_gemm_iq_spv, iq_gemm_iq_spv_len,
                       iq_qwen35_ops_spv, iq_qwen35_ops_spv_len,
-                      opt.threads, q35_ctx)) {
+                      opt.threads, q35_ctx,
+                      iq_gemv_q2k_spv, iq_gemv_q2k_spv_len,
+                      iq_gemv_q3k_spv, iq_gemv_q3k_spv_len,
+                      iq_gemm_q2k_spv, iq_gemm_q2k_spv_len,
+                      iq_gemm_q3k_spv, iq_gemm_q3k_spv_len)) {
         return 1;
     }
     if (opt.run_selftest) {
