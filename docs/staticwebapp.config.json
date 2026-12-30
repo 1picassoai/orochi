@@ -26,7 +26,8 @@
     },
     {
       "route": "/models",
-      "rewrite": "/models.html"
+      "redirect": "/#models",
+      "statusCode": 301
     },
     {
       "route": "/benchmarks",

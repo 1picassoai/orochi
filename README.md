@@ -13,6 +13,7 @@
   </p>
 
   <p>
+    <a href="https://orochi.juvina.ai/synapse"><img src="https://img.shields.io/badge/Live%20Demo-OROCHI%20Synapse-C8232C.svg" alt="OROCHI Synapse Live Demo" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-215440.svg" alt="License" /></a>
     <a href="https://github.com/1picassoai/orochi/releases/tag/v0.4.1"><img src="https://img.shields.io/badge/Release-v0.4.1-FF6B00.svg" alt="Release v0.4.1" /></a>
     <a href="https://better-engines.online/engines/orochi"><img src="https://img.shields.io/badge/Listed%20on-Better%20Engines-10B981.svg" alt="Better Engines" /></a>
