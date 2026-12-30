@@ -5,109 +5,32 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>OROCHI 大蛇 — Verified Benchmark Audit &amp; Rubric</title>
 <link rel="icon" type="image/png" href="./favicon.png" />
+<link rel="stylesheet" href="./orochi-theme.css" />
 <script src="./orochi-theme.js"></script>
 <meta name="description" content="Full 164/164 OpenAI HumanEval pass@1 audit, evaluation rubric, and downloadable raw CSV/JSON results verified on an 8 GB RTX 3070." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700;800&family=Yuji+Boku&display=swap" rel="stylesheet" />
-<style>
-  :root {
-    --paper: #F4EFE4; --sheet: #FBF8F1; --ink: #191714; --ink-soft: #4C453C; --ink-muted: #7A6F61;
-    --rule: #D3C8B4; --rule-dark: #23201C; --vermilion: #B8351A; --vermilion-soft: rgba(184, 53, 26, 0.10);
-    --pine: #215440; --pine-soft: rgba(33, 84, 64, 0.10);
-    --brush: "Yuji Boku", "Shippori Mincho", Georgia, serif;
-    --serif: "Shippori Mincho", Georgia, serif;
-    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; overflow-x: hidden; background-color: var(--paper); color: var(--ink); font-family: var(--serif); line-height: 1.6;
-    background-image: linear-gradient(to right, rgba(95,84,68,0.055) 1px, transparent 1px), linear-gradient(to bottom, rgba(95,84,68,0.055) 1px, transparent 1px);
-    background-size: 32px 32px;
-  }
-  a { color: inherit; text-decoration: none; }
-  .container { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
-  .hanko { display: inline-grid; place-items: center; border: 2px solid var(--vermilion); color: var(--vermilion); font-family: var(--brush); line-height: 1; border-radius: 3px; transform: rotate(-4deg); background: rgba(184,53,26,0.04); }
-  .hanko-sm { width: 32px; height: 32px; font-size: 13px; writing-mode: vertical-rl; letter-spacing: 0.04em; }
-  .orochi-word { font-family: var(--brush); letter-spacing: 0.12em; font-weight: 400; }
-
-  .nav { position: sticky; top: 0; z-index: 60; background: rgba(244,239,228,0.94); backdrop-filter: blur(8px); border-bottom: 1.5px solid var(--rule-dark); }
-  .nav-inner { display: flex; align-items: center; justify-content: space-between; height: 66px; gap: 16px; }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .brand-text { font-family: var(--brush); font-size: 24px; letter-spacing: 0.14em; line-height: 1; }
-  .nav-links { display: flex; align-items: center; gap: 26px; font-family: var(--mono); font-size: 12px; color: var(--ink-soft); }
-  .nav-links a:hover, .nav-links a.active { color: var(--vermilion); }
-  .nav-cta { display: flex; align-items: center; gap: 10px; }
-
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-family: var(--mono); font-size: 12px; font-weight: 600; padding: 10px 16px; border: 1.5px solid var(--rule-dark); border-radius: 2px; cursor: pointer; background: var(--sheet); color: var(--ink); }
-  .btn:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--rule-dark); }
-  .btn-primary { background: var(--ink); color: var(--sheet); }
-  .btn-accent { background: var(--vermilion); border-color: #932710; color: #FFFDF9; }
-
-  .head { padding: 44px 0 28px; }
-  .sheet { background: var(--sheet); border: 1.5px solid var(--rule-dark); box-shadow: 6px 6px 0 rgba(25,23,20,0.09); padding: 34px 36px; }
-  .kicker { font-family: var(--mono); font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--vermilion); font-weight: 700; }
-  h1 { margin: 8px 0 12px; font-size: clamp(26px, 4vw, 40px); line-height: 1.16; font-weight: 800; }
-  .lead { margin: 0 0 22px; max-width: 760px; font-size: 16px; color: var(--ink-soft); }
-
-  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
-  .kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--rule-dark); border: 1.5px solid var(--rule-dark); }
-  .kpi { background: var(--paper); padding: 14px 16px; }
-  .kpi-k { font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-muted); }
-  .kpi-v { font-family: var(--mono); font-size: 22px; font-weight: 800; margin-top: 4px; }
-  .pine { color: var(--pine); }
-  .red { color: var(--vermilion); }
-
-  .sec { padding: 14px 0 46px; }
-  .rubric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-bottom: 28px; }
-  .card { background: var(--sheet); border: 1.5px solid var(--rule-dark); box-shadow: 5px 5px 0 rgba(25,23,20,0.07); padding: 22px 20px; min-width: 0; }
-  .card h2 { margin: 0 0 10px; font-size: 18px; font-weight: 800; }
-  .card h3 { margin: 0 0 8px; font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--vermilion); }
-  .card p, .card li { font-size: 14px; color: var(--ink-soft); margin: 0; }
-  .card ul { padding-left: 18px; margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
-
-  .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
-  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
-  .pill-btn { font-family: var(--mono); font-size: 11.5px; padding: 7px 13px; border: 1.5px solid var(--rule-dark); background: var(--paper); color: var(--ink); cursor: pointer; font-weight: 700; }
-  .pill-btn.active { background: var(--ink); color: var(--sheet); }
-  .search { font-family: var(--mono); font-size: 12px; padding: 8px 12px; border: 1.5px solid var(--rule-dark); background: var(--paper); min-width: 220px; }
-
-  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; }
-  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--rule); }
-  th { font-size: 10.5px; text-transform: uppercase; color: var(--ink-muted); letter-spacing: 0.08em; }
-  .tag-pass { display: inline-block; padding: 2px 8px; background: var(--pine-soft); color: var(--pine); font-weight: 700; border-radius: 2px; }
-  .tag-fail { display: inline-block; padding: 2px 8px; background: var(--vermilion-soft); color: var(--vermilion); font-weight: 700; border-radius: 2px; }
-
-  footer { padding: 32px 0 44px; border-top: 1.5px solid var(--rule-dark); font-family: var(--mono); font-size: 12px; color: var(--ink-muted); }
-  .foot-inner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
-  .foot-links { display: flex; flex-wrap: wrap; gap: 22px; }
-
-  @media (max-width: 860px) {
-    .kpi-row { grid-template-columns: repeat(2, 1fr); }
-    .rubric-grid { grid-template-columns: 1fr; }
-    .nav-links { display: none; }
-    .sheet { padding: 24px 16px; }
-  }
-</style>
+<link rel="stylesheet" href="./benchmarks.css" />
 </head>
 <body>
 
 <nav class="nav">
   <div class="container nav-inner">
     <a class="brand" href="./index.html">
-      <img src="./assets/orochi-icon.png" alt="OROCHI" width="36" height="36" style="display:block;object-fit:contain;" />
+      <img class="u-s1" src="./assets/orochi-icon.png" alt="OROCHI" width="36" height="36" />
       <span class="brand-text">OROCHI</span>
     </a>
     <div class="nav-links">
       <a href="./index.html#models-live">Models</a>
-      <a href="./proof.html" style="color:var(--vermilion);font-weight:700;">Real Work Proof</a>
+      <a class="u-s2" href="./proof.html">Real Work Proof</a>
       <a href="./benchmarks.html" class="active">Benchmarks</a>
       <a href="https://github.com/1picassoai/orochi/blob/main/INSTALL.md" target="_blank" rel="noopener">Install</a>
     </div>
     <div class="nav-cta">
-      <a class="btn" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener" style="gap:6px;" aria-label="Star OROCHI on GitHub">
+      <a class="btn u-s3" href="https://github.com/1picassoai/orochi" target="_blank" rel="noopener" aria-label="Star OROCHI on GitHub">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-        <span style="color:var(--vermilion);">&#9733;</span><span>Star</span>
+        <span class="u-s4">&#9733;</span><span>Star</span>
       </a>
       <a id="nav-csv" class="btn btn-accent" href="./benchmarks/qwen38_27b_humaneval_164.csv" download>Download CSV</a>
     </div>
@@ -124,9 +47,9 @@
       </p>
 
       <div class="actions">
-        <button id="sw-gemma4" class="btn btn-primary" onclick="loadAudit('gemma4')">Gemma-4-31B Dense (96.34% &middot; 18.37 tok/s)</button>
-        <button id="sw-qwen27" class="btn" onclick="loadAudit('qwen')">Qwen3.8-27B Dense (78.05% &middot; 16.77 tok/s)</button>
-        <button id="sw-qwen35" class="btn" onclick="loadAudit('qwen35')">Qwen3.5-35B-A3B MoE (90.85% &middot; 21.35 tok/s)</button>
+        <button id="sw-gemma4" class="btn btn-primary" data-audit-key="gemma4">Gemma-4-31B Dense (96.34% &middot; 18.37 tok/s)</button>
+        <button id="sw-qwen27" class="btn" data-audit-key="qwen">Qwen3.8-27B Dense (78.05% &middot; 16.77 tok/s)</button>
+        <button id="sw-qwen35" class="btn" data-audit-key="qwen35">Qwen3.5-35B-A3B MoE (90.85% &middot; 21.35 tok/s)</button>
         <a id="btn-csv" class="btn btn-accent" href="./benchmarks/gemma4_31b_humaneval_164.csv" download>Download Full 164-Task CSV &darr;</a>
         <a id="btn-json" class="btn" href="./benchmarks/gemma4_31b_humaneval_164.json" download>Download Raw JSON &darr;</a>
         <a class="btn" href="https://github.com/1picassoai/orochi/tree/main/benchmarks" target="_blank" rel="noopener">View Harness on GitHub &rarr;</a>
@@ -144,18 +67,18 @@
 
 <main class="sec">
   <div class="container">
-    <div class="card" style="margin-bottom:22px;">
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
+    <div class="card u-s5">
+      <div class="u-s6">
         <div>
-          <h3 style="margin:0 0 4px;">Hardware &amp; Model Matrix &middot; Everyday 8 GB&ndash;16 GB GPUs First</h3>
-          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Measured bare-metal single-user (<code>B=1</code>) results with <code>0.0 MiB</code> PCIe weight streaming. Toggle by Hardware or by Model.</p>
+          <h3 class="u-s7">Hardware &amp; Model Matrix &middot; Everyday 8 GB&ndash;16 GB GPUs First</h3>
+          <p class="u-s8">Measured bare-metal single-user (<code>B=1</code>) results with <code>0.0 MiB</code> PCIe weight streaming. Toggle by Hardware or by Model.</p>
         </div>
         <div class="pills" role="group" aria-label="Matrix view">
-          <button class="pill-btn active" onclick="setMatrixView('hardware', this)">By Hardware</button>
-          <button class="pill-btn" onclick="setMatrixView('model', this)">By Model</button>
+          <button class="pill-btn active" data-matrix-view="hardware">By Hardware</button>
+          <button class="pill-btn" data-matrix-view="model">By Model</button>
         </div>
       </div>
-      <div style="overflow-x:auto;">
+      <div class="u-s9">
         <table>
           <thead>
             <tr>
@@ -171,9 +94,9 @@
           <tbody id="matrix-body"></tbody>
         </table>
       </div>
-      <div style="margin-top:12px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;font-family:var(--mono);font-size:11.5px;color:var(--ink-muted);">
+      <div class="u-s10">
         <span>Pure Vulkan 1.2 Compute engine (0% CUDA) verified on RTX 3070 at <strong>437.1 GB/s</strong> peak BW &amp; <strong>388.2 GB/s</strong> 4-bit S4 GEMV.</span>
-        <a href="./models.html#request-model" style="color:var(--vermilion);font-weight:700;">Don't see your GPU or model? Request it &rarr;</a>
+        <a class="u-s2" href="./models.html#request-model">Don't see your GPU or model? Request it &rarr;</a>
       </div>
     </div>
 
@@ -206,11 +129,11 @@
     <div class="card">
       <div class="toolbar">
         <div class="pills" id="status-pills">
-          <button id="f-all" class="pill-btn active" onclick="setFilter('all', this)">All (164)</button>
-          <button id="f-pass" class="pill-btn" onclick="setFilter('pass', this)">Passed (146)</button>
-          <button id="f-fail" class="pill-btn" onclick="setFilter('fail', this)">Failed (18)</button>
+          <button id="f-all" class="pill-btn active" data-filter="all">All (164)</button>
+          <button id="f-pass" class="pill-btn" data-filter="pass">Passed (146)</button>
+          <button id="f-fail" class="pill-btn" data-filter="fail">Failed (18)</button>
         </div>
-        <input id="q" class="search" type="search" placeholder="Filter task ID or error..." oninput="renderTable()" />
+        <input id="q" class="search" type="search" placeholder="Filter task ID or error..." />
       </div>
 
       <div class="table-wrap">
@@ -235,9 +158,9 @@
 
 <footer>
   <div class="container foot-inner">
-    <div style="display:flex;align-items:center;gap:10px;">
-      <span class="hanko hanko-sm" style="width:24px;height:24px;font-size:10px;">大蛇</span>
-      <span><strong class="orochi-word" style="font-size:15px;color:var(--ink);">OROCHI</strong> &middot; Bare-Metal AI Runtime &middot; UK</span>
+    <div class="u-s11">
+      <span class="hanko hanko-sm u-s12">大蛇</span>
+      <span><strong class="orochi-word u-s13">OROCHI</strong> &middot; Bare-Metal AI Runtime &middot; UK</span>
     </div>
     <div class="foot-links">
       <a href="./index.html">Home</a>
@@ -248,128 +171,7 @@
   </div>
 </footer>
 
-<script>
-let allRows = [];
-let curFilter = 'all';
-
-function esc(s) {
-  return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
-
-function setFilter(f, btn) {
-  curFilter = f;
-  document.querySelectorAll('#status-pills .pill-btn').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  renderTable();
-}
-
-function renderTable() {
-  const q = (document.getElementById('q').value || '').trim().toLowerCase();
-  const rows = allRows.filter(r => {
-    if (curFilter === 'pass' && !r.passed) return false;
-    if (curFilter === 'fail' && r.passed) return false;
-    if (q && !(r.task_id.toLowerCase().includes(q) || (r.err || '').toLowerCase().includes(q))) return false;
-    return true;
-  });
-  document.getElementById('tb').innerHTML = rows.map(r => `
-    <tr>
-      <td><strong>${esc(r.task_id)}</strong></td>
-      <td><span class="${r.passed ? 'tag-pass' : 'tag-fail'}">${r.passed ? 'PASS' : 'FAIL'}</span></td>
-      <td>${r.tokens} tok</td>
-      <td><strong>${Number(r.tps).toFixed(2)} tok/s</strong></td>
-      <td style="color:var(--ink-muted);max-width:420px;white-space:normal;">${esc(r.err || '—')}</td>
-    </tr>
-  `).join('') || '<tr><td colspan="5">No matching tasks.</td></tr>';
-}
-
-const MATRIX_ROWS = [
-  { hw: 'RTX A4000 (16 GB · Ampere)', model: 'google/gemma-4-31B-it (Full Dense · 0% CUDA · v0.2.2)', pack: '62.55 GB BF16 → 100% All-GPU Pure 4-bit S4 (0% 2-bit)', vram: '15.15 / 16 GB', prefill: '8K Context · 0.00 GiB RAM', decode: '18.37 avg (19.31 peak)', status: 'v0.2.2 Verified · 96.34% HumanEval (158/164)' },
-  { hw: 'RTX A4000 (12 GB Cap · Ampere)', model: 'google/gemma-4-31B-it (Full Dense · 0% CUDA · v0.2.2)', pack: '62.55 GB BF16 → 100% Pure 4-bit S4 (VRAM + Zero-Copy PCIe)', vram: '11.49 / 12 GB', prefill: '4K Context · 3.15 GiB Cold', decode: '10.70 tok/s (zero drafter)', status: 'v0.2.2 Silicon Verified · 100% Pure 4-bit S4' },
-  { hw: 'RTX 3070 (8 GB · Ampere)', model: 'Qwen/Qwen3.8-27B (Full Dense · 0% CUDA · v0.2.0)', pack: '55.6 GB BF16 → Mixed 4-bit / 2-bit · Dual-Brain', vram: '7.47 / 8 GB', prefill: '24K Context', decode: '16.77 avg (17.62 peak)', status: 'v0.2.0 Verified · 78.05% HumanEval (128/164)' },
-  { hw: 'RTX 3070 (8 GB · Ampere)', model: 'Qwen/Qwen3.5-35B-A3B (MoE · 0% CUDA · v0.2.0)', pack: '71.9 GB BF16 → 100% Full 4-bit S4', vram: '7.38 / 8 GB', prefill: '32K S4 KV + Prefix Cache', decode: '21.35 avg (31.15 peak)', status: 'v0.2.0 Verified · 90.85% HumanEval (149/164)' },
-  { hw: 'RTX 5060 (8 GB · Blackwell)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 423.7 GB/s Peak', vram: '7.96 GB', prefill: '1.18 ms DeltaNet', decode: '323.2 GB/s S4 (76.3%)', status: 'Verified Bare-Metal · 46.1 tok/s MLP' },
-  { hw: 'RTX 4060 (8 GB · Ada)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 266.3 GB/s Peak', vram: '8.00 GB', prefill: '0.88 ms DeltaNet', decode: '257.6 GB/s S4 (96.7%)', status: 'Verified Bare-Metal · 43.6 tok/s MLP' },
-  { hw: 'RTX 3060 Ti (8 GB · Ampere)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 437.3 GB/s Peak', vram: '8.00 GB', prefill: '0.83 ms DeltaNet', decode: '291.4 GB/s S4 (66.6%)', status: 'Verified Bare-Metal · 45.1 tok/s MLP' },
-  { hw: 'RTX 2070 SUPER (8 GB · Turing)', model: 'Vulkan 1.2 Roofline + Qwen3.5 MoE', pack: '0% CUDA · 436.8 GB/s Peak', vram: '8.00 GB', prefill: '1.16 ms DeltaNet', decode: '181.3 GB/s S4 (41.5%)', status: 'Verified Bare-Metal · 26.8 tok/s MLP' },
-];
-let matrixView = 'hardware';
-function setMatrixView(v, btn) {
-  matrixView = v;
-  btn.parentElement.querySelectorAll('.pill-btn').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  renderMatrix();
-}
-function renderMatrix() {
-  const sorted = [...MATRIX_ROWS].sort((a, b) =>
-    matrixView === 'hardware' ? a.hw.localeCompare(b.hw) : a.model.localeCompare(b.model)
-  );
-  document.getElementById('matrix-body').innerHTML = sorted.map(r => `
-    <tr>
-      <td><strong>${esc(r.hw)}</strong></td>
-      <td><strong>${esc(r.model)}</strong></td>
-      <td style="font-family:var(--mono);font-size:12px;">${esc(r.pack)}</td>
-      <td style="font-family:var(--mono);font-weight:700;color:var(--pine);">${esc(r.vram)}</td>
-      <td style="font-family:var(--mono);">${esc(r.prefill)}</td>
-      <td style="font-family:var(--mono);font-weight:700;color:var(--vermilion);">${esc(r.decode)}</td>
-      <td style="font-size:12.5px;color:var(--ink-muted);">${esc(r.status)}</td>
-    </tr>
-  `).join('');
-}
-renderMatrix();
-
-const AUDITS = {
-  gemma4: {
-    json: './benchmarks/gemma4_31b_humaneval_164.json',
-    csv:  './benchmarks/gemma4_31b_humaneval_164.csv',
-    vram: '15.15 / 16 GB',
-    lead: 'Every single one of the 164 official OpenAI HumanEval tasks executed live on official unmodified <strong>google/gemma-4-31B-it</strong> (<code>31B</code> full-dense, <code>62.55 GB</code> native BF16 JIT-quantized to <strong>100% All-GPU Pure 4-bit S4</strong>, 0% 2-bit, <code>0.00 GiB</code> Host RAM) on a single <strong>16 GB RTX A4000</strong> using OROCHI Pure C++17 + Vulkan 1.2 (<strong>0% CUDA, 0% Python, 0% PyTorch</strong>) at greedy (<code>temp=0.0</code>, <code>B=1</code>) decode &mdash; inspect every PASS and FAIL below, or download the raw CSV directly.'
-  },
-  qwen: {
-    json: './benchmarks/qwen38_27b_humaneval_164.json',
-    csv:  './benchmarks/qwen38_27b_humaneval_164.csv',
-    vram: '7.47 / 8 GB',
-    lead: 'Every single one of the 164 official OpenAI HumanEval tasks executed live on official unmodified <strong>Qwen/Qwen3.8-27B</strong> (<code>27.8B</code> full-dense, <code>55.6 GB</code> native BF16 via OROCHI Dual-Brain GPU+RAM execution) on a single consumer <strong>8 GB RTX 3070</strong> using our shipped <strong><code>847 KB</code> Pure C++17 + Vulkan 1.2 binary (0% CUDA, 0% Python, 0% PyTorch)</strong> &mdash; inspect every PASS and FAIL below, or download the raw CSV directly.'
-  },
-  qwen35: {
-    json: './benchmarks/moe_humaneval_164.json',
-    csv:  './benchmarks/moe_humaneval_164.csv',
-    vram: '7.38 / 8 GB',
-    lead: 'Every single one of the 164 official OpenAI HumanEval tasks executed live on official unmodified <strong>Qwen/Qwen3.5-35B-A3B</strong> (<code>35B</code> MoE / <code>3B</code> active, <code>71.9 GB</code> native BF16 streamed &amp; compressed on the fly to 100% Full 4-bit S4, 0% 2-bit) on a single consumer <strong>8 GB RTX 3070</strong> using our shipped <strong><code>847 KB</code> Pure C++17 + Vulkan 1.2 binary (0% CUDA, 0% Python, 0% PyTorch, 32K S4 KV)</strong> &mdash; inspect every PASS and FAIL below, or download the raw CSV directly.'
-  }
-};
-
-function loadAudit(key) {
-  const cfg = AUDITS[key] || AUDITS.gemma4;
-  document.getElementById('sw-gemma4').className = key === 'gemma4' ? 'btn btn-primary' : 'btn';
-  document.getElementById('sw-qwen35').className = key === 'qwen35' ? 'btn btn-primary' : 'btn';
-  document.getElementById('sw-qwen27').className = key === 'qwen' ? 'btn btn-primary' : 'btn';
-  document.getElementById('btn-csv').href = cfg.csv;
-  document.getElementById('nav-csv').href = cfg.csv;
-  document.getElementById('btn-json').href = cfg.json;
-  document.getElementById('model-lead').innerHTML = cfg.lead;
-  document.getElementById('kpi-vram').textContent = cfg.vram;
-  fetch(cfg.json)
-    .then(r => r.json())
-    .then(d => {
-      allRows = d.results || [];
-      const nPass = d.passed || allRows.filter(r => r.passed).length;
-      const nTot = d.total || allRows.length;
-      const nFail = nTot - nPass;
-      document.getElementById('kpi-pass').textContent = Number(d.pass_at_1_pct || (100*nPass/nTot)).toFixed(2) + '%';
-      document.getElementById('kpi-count').textContent = `${nPass} / ${nTot}`;
-      document.getElementById('kpi-tps').textContent = `${Number(d.avg_tps).toFixed(2)} tok/s`;
-      document.getElementById('f-all').textContent = `All (${nTot})`;
-      document.getElementById('f-pass').textContent = `Passed (${nPass})`;
-      document.getElementById('f-fail').textContent = `Failed (${nFail})`;
-      renderTable();
-    })
-    .catch(() => { document.getElementById('tb').innerHTML = '<tr><td colspan="5">Failed to load benchmark JSON.</td></tr>'; });
-}
-const qModel = new URLSearchParams(location.search).get('model');
-const initModel = AUDITS[qModel] ? qModel : 'gemma4';
-loadAudit(initModel);
-// Star count intentionally hidden on public pages
-</script>
+<script defer src="./benchmarks.js"></script>
 <script src="./orochi-telemetry.js" defer></script>
 </body>
 </html>

@@ -1,24 +1,31 @@
 const crypto = require("crypto");
+const net = require("net");
 const { TableClient } = require("@azure/data-tables");
 
 const TABLE_NAME = "OrochiRequests";
 const CONTACT_EMAIL = "vinn.joseph@Juvina.onmicrosoft.com";
+const MAX_BODY_BYTES = 4096;
+
+const JSON_HEADERS = {
+  "Content-Type": "application/json; charset=utf-8",
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+};
 
 function cleanStr(v, maxLen = 240) {
   if (v === undefined || v === null) return "";
-  return String(v).replace(/[\r\n\t]+/g, " ").trim().slice(0, maxLen);
+  return String(v).replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, maxLen);
 }
 
 function checkAuth(req) {
-  const expected = process.env.OROCHI_STATS_KEY || "";
+  const expected = (process.env.OROCHI_STATS_KEY || "").trim();
   if (!expected || expected.length < 8) return false;
-  const auth = req.headers["authorization"] || "";
-  const hdr = req.headers["x-admin-key"] || "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : String(hdr).trim();
+  const auth = String(req.headers["authorization"] || "");
+  const hdr = String(req.headers["x-admin-key"] || "");
+  const token = hdr ? hdr.trim() : (auth.startsWith("Bearer ") ? auth.slice(7).trim() : "");
   if (!token) return false;
-  const a = Buffer.from(token);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return false;
+  const a = crypto.createHash("sha256").update(token, "utf8").digest();
+  const b = crypto.createHash("sha256").update(expected, "utf8").digest();
   return crypto.timingSafeEqual(a, b);
 }
 
@@ -28,7 +35,11 @@ function getClientIp(req) {
     req.headers["cf-connecting-ip"] ||
     req.headers["x-forwarded-for"] ||
     "";
-  return String(raw).split(",")[0].trim().replace(/:\d+$/, "");
+  const first = String(raw).split(",")[0].trim();
+  const candidate = first.includes(".") && first.includes(":")
+    ? first.replace(/:\d+$/, "")
+    : first.replace(/^\[|\]$/g, "");
+  return net.isIP(candidate) ? candidate : "";
 }
 
 function hashIp(ip) {
@@ -36,14 +47,33 @@ function hashIp(ip) {
   return crypto.createHash("sha256").update(`${ip}|${salt}`).digest("hex").slice(0, 16);
 }
 
-module.exports = async function (context, req) {
-  const headers = {
-    "Content-Type": "application/json",
-    "Cache-Control": "no-store",
-  };
+function parseBoundedBody(req) {
+  const raw = req.rawBody !== undefined ? req.rawBody : req.body;
+  if (typeof raw === "string") {
+    if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES) return { tooLarge: true, body: {} };
+    try {
+      const parsed = JSON.parse(raw);
+      return { tooLarge: false, body: parsed && typeof parsed === "object" ? parsed : {} };
+    } catch (_) {
+      return { tooLarge: false, body: {} };
+    }
+  }
+  if (raw && typeof raw === "object") {
+    try {
+      if (Buffer.byteLength(JSON.stringify(raw), "utf8") > MAX_BODY_BYTES) {
+        return { tooLarge: true, body: {} };
+      }
+    } catch (_) {
+      return { tooLarge: false, body: {} };
+    }
+    return { tooLarge: false, body: raw };
+  }
+  return { tooLarge: false, body: {} };
+}
 
+module.exports = async function (context, req) {
   if (req.method === "OPTIONS") {
-    context.res = { status: 204 };
+    context.res = { status: 204, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } };
     return;
   }
 
@@ -52,11 +82,11 @@ module.exports = async function (context, req) {
   // Admin GET: list all submitted community model/hardware requests
   if (req.method === "GET") {
     if (!checkAuth(req)) {
-      context.res = { status: 401, headers, body: JSON.stringify({ error: "Unauthorized" }) };
+      context.res = { status: 401, headers: JSON_HEADERS, body: JSON.stringify({ error: "Unauthorized" }) };
       return;
     }
     if (!conn) {
-      context.res = { status: 503, headers, body: JSON.stringify({ error: "Storage not configured" }) };
+      context.res = { status: 503, headers: JSON_HEADERS, body: JSON.stringify({ error: "Service unavailable" }) };
       return;
     }
     try {
@@ -76,37 +106,43 @@ module.exports = async function (context, req) {
         });
       }
       rows.sort((a, b) => (b.ts > a.ts ? 1 : -1));
-      context.res = { status: 200, headers, body: JSON.stringify({ count: rows.length, requests: rows }) };
+      context.res = { status: 200, headers: JSON_HEADERS, body: JSON.stringify({ count: rows.length, requests: rows }) };
     } catch (err) {
-      context.res = { status: 500, headers, body: JSON.stringify({ error: "Failed to read requests" }) };
+      context.log.error("OrochiRequests read failed:", err && err.message ? err.message : "unknown");
+      context.res = { status: 500, headers: JSON_HEADERS, body: JSON.stringify({ error: "Failed to read requests" }) };
     }
     return;
   }
 
-  // Public POST: submit a community model + hardware request
-  let body = req.body;
-  if (typeof body === "string") {
-    try { body = JSON.parse(body); } catch (_) { body = {}; }
+  if (req.method !== "POST") {
+    context.res = { status: 405, headers: JSON_HEADERS, body: JSON.stringify({ ok: false, error: "Method not allowed" }) };
+    return;
   }
-  body = body && typeof body === "object" ? body : {};
+
+  const parsed = parseBoundedBody(req);
+  if (parsed.tooLarge) {
+    context.res = { status: 413, headers: JSON_HEADERS, body: JSON.stringify({ ok: false, error: "Payload too large" }) };
+    return;
+  }
+  const body = parsed.body;
 
   // Honeypot spam trap
   if (body.website && String(body.website).trim().length > 0) {
-    context.res = { status: 200, headers, body: JSON.stringify({ ok: true }) };
+    context.res = { status: 200, headers: JSON_HEADERS, body: JSON.stringify({ ok: true }) };
     return;
   }
 
   const model_name   = cleanStr(body.model_name, 140);
-  const hf_url       = cleanStr(body.hf_url, 260);
+  const raw_hf_url   = cleanStr(body.hf_url, 260);
   const gpu_specs    = cleanStr(body.gpu_specs, 180);
   const system_specs = cleanStr(body.system_specs, 200);
   const contact      = cleanStr(body.contact, 120);
   const use_case     = cleanStr(body.use_case, 280);
 
-  if (!model_name || !hf_url || !gpu_specs) {
+  if (!model_name || !raw_hf_url || !gpu_specs) {
     context.res = {
       status: 400,
-      headers,
+      headers: JSON_HEADERS,
       body: JSON.stringify({
         ok: false,
         error: "Please provide the model name, Hugging Face link, and your GPU/hardware specs.",
@@ -115,21 +151,22 @@ module.exports = async function (context, req) {
     return;
   }
 
-  // Validate Hugging Face link format
-  let validHf = false;
+  // Strictly validate Hugging Face HTTPS URL (reject javascript:/data:/http:)
+  let normalizedHfUrl = "";
   try {
-    const u = new URL(hf_url.startsWith("http") ? hf_url : `https://${hf_url}`);
-    validHf = /(^|\.)huggingface\.co$/i.test(u.hostname);
-  } catch (_) {
-    validHf = false;
-  }
-  if (!validHf) {
+    const u = new URL(raw_hf_url.includes("://") ? raw_hf_url : `https://${raw_hf_url}`);
+    if (u.protocol === "https:" && /(^|\.)huggingface\.co$/i.test(u.hostname)) {
+      normalizedHfUrl = u.toString().slice(0, 260);
+    }
+  } catch (_) {}
+
+  if (!normalizedHfUrl) {
     context.res = {
       status: 400,
-      headers,
+      headers: JSON_HEADERS,
       body: JSON.stringify({
         ok: false,
-        error: "Please enter a valid Hugging Face model URL (e.g. https://huggingface.co/Qwen/Qwen3.5-35B-A3B).",
+        error: "Please enter a valid https://huggingface.co model URL (e.g. https://huggingface.co/Qwen/Qwen3.5-35B-A3B).",
       }),
     };
     return;
@@ -139,7 +176,9 @@ module.exports = async function (context, req) {
   const day = now.toISOString().slice(0, 10);
   const rowKey = `${String(now.getTime()).padStart(14, "0")}_${crypto.randomBytes(4).toString("hex")}`;
   const ipHash = hashIp(getClientIp(req) || "unknown");
-  const country = cleanStr(req.headers["x-azure-fd-country"] || req.headers["cf-ipcountry"] || "XX", 8).toUpperCase();
+  const country = cleanStr(req.headers["x-azure-fd-country"] || req.headers["cf-ipcountry"] || "XX", 8)
+    .replace(/[^A-Za-z]/g, "")
+    .toUpperCase() || "XX";
 
   let saved = false;
   if (conn) {
@@ -151,7 +190,7 @@ module.exports = async function (context, req) {
         rowKey,
         ts: now.toISOString(),
         model_name,
-        hf_url,
+        hf_url: normalizedHfUrl,
         gpu_specs,
         system_specs,
         contact,
@@ -161,13 +200,13 @@ module.exports = async function (context, req) {
       });
       saved = true;
     } catch (err) {
-      context.log.error("OrochiRequests write failed:", err.message);
+      context.log.error("OrochiRequests write failed:", err && err.message ? err.message : "unknown");
     }
   }
 
   context.res = {
     status: 200,
-    headers,
+    headers: JSON_HEADERS,
     body: JSON.stringify({
       ok: true,
       saved,

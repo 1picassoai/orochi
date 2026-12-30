@@ -2,29 +2,34 @@
   "use strict";
 
   var CONTAINER_IMAGE = "ghcr.io/1picassoai/orochi-serve-public:latest";
+  var HF_ENDPOINTS_BASE = "https://ui.endpoints.huggingface.co/new?repository=";
 
   var FRONTIER_PRESETS = {
     "kimi-k2": {
       name: "Kimi-K2 / K2.5",
       scale: "1T (1,026B)",
+      repo: "moonshotai/Kimi-K2-Instruct",
       cardUrl: "https://huggingface.co/moonshotai/Kimi-K2-Instruct",
       gpu: "1x NVIDIA H100 (80 GB)"
     },
     "deepseek-v41": {
       name: "DeepSeek-V4.1",
       scale: "763B",
+      repo: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
       cardUrl: "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
       gpu: "1x NVIDIA L40S (48 GB)"
     },
     "glm-5": {
       name: "GLM-5",
       scale: "744B",
+      repo: "zai-org/GLM-5",
       cardUrl: "https://huggingface.co/zai-org/GLM-5",
       gpu: "1x NVIDIA L40S (48 GB)"
     },
     "deepseek-r1": {
       name: "DeepSeek-R1 / V3",
       scale: "671B",
+      repo: "deepseek-ai/DeepSeek-R1-0528",
       cardUrl: "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528",
       gpu: "1x NVIDIA L40S (48 GB)"
     }
@@ -45,12 +50,17 @@
     return document.getElementById(id);
   }
 
-  function escapeHtml(s) {
-    return String(s == null ? "" : s)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
   }
 
   function switchTab(tabName) {
@@ -96,10 +106,14 @@
 
     var elSummary = byId("cfg-model-summary");
     var elCardLink = byId("cfg-model-card");
+    var elHfLaunch = byId("cfg-hf-launch");
     if (elSummary) {
       elSummary.textContent = meta.name + " · " + meta.scale + " · Recommended: " + meta.gpu;
     }
     if (elCardLink) elCardLink.href = meta.cardUrl;
+    if (elHfLaunch && meta.repo) {
+      elHfLaunch.href = HF_ENDPOINTS_BASE + encodeURIComponent(meta.repo);
+    }
   }
 
   function selectBillingPlan(planKey) {
@@ -115,40 +129,61 @@
   function updateStripeMount() {
     var mount = byId("orochi-stripe-mount");
     if (!mount) return;
+    clearNode(mount);
+
     var meta = PLAN_META[state.selectedPlan] || PLAN_META.starter;
     var priceLine = meta.netGbp === 0 ? "£0 / forever" : "£" + meta.netGbp + "/mo + VAT";
     var hasLiveKey = Boolean(window.OROCHI_STRIPE_PK && window.Stripe);
 
+    var header = el("div", "stripe-mount-header");
+
     if (meta.netGbp === 0) {
-      mount.innerHTML =
-        '<div class="stripe-mount-header">' +
-          "<strong>Free Tier Active Immediately</strong>" +
-          '<span class="tag tag-crimson">No Card Required</span>' +
-        "</div>" +
-        '<p class="card-desc">Use license key <code class="inline-code">trial</code> inside Hugging Face Endpoints to run privately with unlimited tokens.</p>' +
-        '<div><button type="button" class="btn btn-primary btn-sm" data-console-tab="deploy">Launch Model</button></div>';
+      header.appendChild(el("strong", "", "Free Tier Active Immediately"));
+      header.appendChild(el("span", "tag tag-crimson", "No Card Required"));
+
+      var desc = el("p", "card-desc");
+      desc.appendChild(document.createTextNode("Use license key "));
+      desc.appendChild(el("code", "inline-code", "trial"));
+      desc.appendChild(
+        document.createTextNode(" inside Hugging Face Endpoints to run privately with unlimited tokens.")
+      );
+
+      var actionWrap = el("div");
+      var launchBtn = el("button", "btn btn-primary btn-sm", "Launch Model");
+      launchBtn.type = "button";
+      launchBtn.setAttribute("data-console-tab", "deploy");
+      actionWrap.appendChild(launchBtn);
+
+      mount.appendChild(header);
+      mount.appendChild(desc);
+      mount.appendChild(actionWrap);
       return;
     }
 
     if (hasLiveKey) {
-      mount.innerHTML =
-        '<div class="stripe-mount-header">' +
-          "<strong>" + escapeHtml(meta.name) + " · " + escapeHtml(priceLine) + "</strong>" +
-          '<span class="tag tag-crimson">Stripe Live</span>' +
-        "</div>" +
-        '<div id="stripe-payment-element"></div>';
+      header.appendChild(el("strong", "", meta.name + " · " + priceLine));
+      header.appendChild(el("span", "tag tag-crimson", "Stripe Live"));
+
+      var paymentSlot = el("div");
+      paymentSlot.id = "stripe-payment-element";
+
+      mount.appendChild(header);
+      mount.appendChild(paymentSlot);
       return;
     }
 
-    mount.innerHTML =
-      '<div class="stripe-mount-header">' +
-        "<strong>" + escapeHtml(meta.name) + " Plan · " + escapeHtml(priceLine) + "</strong>" +
-        '<span class="tag">Stripe Checkout Slot</span>' +
-      "</div>" +
-      '<p class="card-desc">' +
-        "Native embedded card and Apple Pay checkout activates automatically here once Stripe keys are connected. " +
-        "Every completed payment automatically issues a Dataverse Consulting Limited UK VAT PDF receipt below." +
-      "</p>";
+    header.appendChild(el("strong", "", meta.name + " Plan · " + priceLine));
+    header.appendChild(el("span", "tag", "Stripe Checkout Slot"));
+
+    var info = el(
+      "p",
+      "card-desc",
+      "Native embedded card and Apple Pay checkout activates automatically here once Stripe keys are connected. " +
+        "Every completed payment automatically issues a Dataverse Consulting Limited UK VAT PDF receipt below."
+    );
+
+    mount.appendChild(header);
+    mount.appendChild(info);
   }
 
   function boot() {

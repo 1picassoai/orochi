@@ -1,0 +1,15 @@
+body {
+  margin: 0;
+  background: #0D1117;
+  color: #E6EDF3;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  font-size: 13px;
+}
+
+a {
+  color: #58A6FF;
+  text-decoration: none;
+}

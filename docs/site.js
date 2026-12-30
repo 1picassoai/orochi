@@ -38,8 +38,7 @@
       var ta = document.createElement("textarea");
       ta.value = text;
       ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
+      ta.className = "sr-copy-helper";
       document.body.appendChild(ta);
       ta.select();
       document.execCommand("copy");

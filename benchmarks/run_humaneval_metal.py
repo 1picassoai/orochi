@@ -15,11 +15,11 @@ import time
 import urllib.request
 
 API_URL   = os.environ.get("OROCHI_API", "http://127.0.0.1:8085/v1/chat/completions")
+_ROOT    = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_PATH = os.environ.get(
     "HUMANEVAL_DATA",
-    "/Users/vinn/.gemini/antigravity/scratch/orochi_bench/HumanEval.jsonl.gz",
+    os.path.join(_ROOT, "benchmarks", "HumanEval.jsonl.gz"),
 )
-_ROOT    = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_JSON = os.environ.get(
     "OUT_JSON",
     os.path.join(_ROOT, "docs/benchmarks/muse_glimmer_30b_m5_metal_humaneval_164.json"),

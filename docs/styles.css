@@ -1904,3 +1904,49 @@ button, input, select {
     max-width: none;
   }
 }
+
+/* CSP-Safe Utility Classes (Zero inline style= attributes) */
+.section-pt-0 {
+  padding-top: 0;
+}
+
+.panel-pb-64 {
+  padding-bottom: 64px;
+}
+
+.card-head-sm {
+  margin-bottom: 14px;
+}
+
+.card-head-xs {
+  margin-bottom: 12px;
+}
+
+.card-title-mb-12 {
+  margin-bottom: 12px;
+}
+
+.card-title-sm {
+  font-size: 1rem;
+}
+
+.plan-price-compact {
+  font-size: 1.65rem;
+  margin-bottom: 4px;
+}
+
+.copy-row-empty {
+  padding: 20px 18px;
+}
+
+.card-mb-28 {
+  margin-bottom: 28px;
+}
+
+.sr-copy-helper {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  opacity: 0;
+  pointer-events: none;
+}

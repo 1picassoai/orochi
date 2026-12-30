@@ -4,99 +4,8 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>OROCHI — Pen &amp; Ink Concept Sheet</title>
-<style>
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0; padding: 0;
-    background: #F6F1E7;
-    color: #22201D;
-    font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
-    -webkit-font-smoothing: antialiased;
-  }
-  .sheet {
-    max-width: 960px;
-    margin: 18px auto;
-    padding: 28px 30px 24px;
-    background-color: #FBF8F1;
-    background-image:
-      linear-gradient(to right, rgba(120, 108, 90, 0.07) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(120, 108, 90, 0.07) 1px, transparent 1px);
-    background-size: 24px 24px;
-    border: 1.5px solid #D5CBB8;
-    box-shadow: 0 8px 28px rgba(42, 34, 22, 0.08);
-  }
-  .top-bar {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: flex-end;
-    gap: 12px;
-    padding-bottom: 14px;
-    border-bottom: 1.5px solid #2A2723;
-  }
-  .kicker {
-    font-family: ui-monospace, "SF Mono", Menlo, monospace;
-    font-size: 11px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: #7D6E5D;
-  }
-  h1 {
-    margin: 4px 0 0;
-    font-size: 24px;
-    font-weight: 600;
-    letter-spacing: -0.015em;
-    color: #1B1917;
-  }
-  .subtitle {
-    font-style: italic;
-    font-size: 14px;
-    color: #5E554B;
-    margin-top: 3px;
-  }
-  .btn {
-    font-family: ui-monospace, "SF Mono", Menlo, monospace;
-    font-size: 11px;
-    letter-spacing: 0.05em;
-    padding: 6px 12px;
-    background: transparent;
-    color: #2A2723;
-    border: 1px solid #8C7F6E;
-    border-radius: 3px;
-    cursor: pointer;
-  }
-  .btn:hover { background: #EFE8D9; }
-  .svg-wrap { margin-top: 16px; width: 100%; overflow-x: auto; }
-  .foot {
-    margin-top: 12px;
-    padding-top: 10px;
-    border-top: 1px dashed #BDB19E;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 10px;
-    font-family: ui-monospace, "SF Mono", Menlo, monospace;
-    font-size: 11px;
-    color: #6B5F52;
-  }
-  .hand-font { font-family: "Bradley Hand", "Segoe Print", "Chalkboard SE", Georgia, serif; }
-  .mono-font { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-  .serif-font { font-family: Georgia, "Iowan Old Style", serif; }
-
-  @keyframes inkFlow  { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
-  @keyframes inkCrawl { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
-  @keyframes stampPulse { 0%, 100% { opacity: 0.92; } 50% { opacity: 0.55; } }
-  .flow-fast { stroke-dasharray: 6 12; animation: inkFlow 0.72s linear infinite; }
-  .flow-med  { stroke-dasharray: 6 12; animation: inkFlow 1.15s linear infinite; }
-  .flow-slow { stroke-dasharray: 4 14; animation: inkCrawl 3.6s linear infinite; }
-  .stamp     { animation: stampPulse 1.5s ease-in-out infinite; }
-  @media (max-width: 640px) {
-    .sheet { margin: 0; padding: 14px 12px 12px; border: 0; box-shadow: none; }
-    h1 { font-size: 16px; }
-    .subtitle { font-size: 12px; }
-    .kicker { font-size: 9.5px; }
-  }
-</style>
+<link rel="icon" type="image/png" href="./favicon.png" />
+<link rel="stylesheet" href="./schematic.css" />
 </head>
 <body>
 <div class="sheet">
@@ -111,7 +20,7 @@
   </div>
 
   <div class="svg-wrap">
-    <svg viewBox="0 0 920 420" width="100%" height="auto" role="img" aria-label="Pen and ink sketch comparing Legacy GPU-Only, Standard Paging, and OROCHI">
+    <svg viewBox="0 0 920 420" width="100%" role="img" aria-label="Pen and ink sketch comparing Legacy GPU-Only, Standard Paging, and OROCHI">
       <defs>
         <filter id="penWobble" x="-2%" y="-2%" width="104%" height="104%">
           <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="7" result="noise"/>
@@ -298,15 +207,6 @@
   </div>
 </div>
 
-<script>
-  let paused = false;
-  document.getElementById('pauseBtn').addEventListener('click', (e) => {
-    paused = !paused;
-    document.querySelectorAll('.anim, .stamp').forEach(el => {
-      el.style.animationPlayState = paused ? 'paused' : 'running';
-    });
-    e.target.textContent = paused ? 'Resume Ink' : 'Pause Ink';
-  });
-</script>
+<script defer src="./schematic.js"></script>
 </body>
 </html>
