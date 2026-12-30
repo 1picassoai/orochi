@@ -4,10 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OROCHI | Cut your Hugging Face GPU bill by 75%</title>
-  <meta name="description" content="Run Qwen, Gemma, and Llama on a 4× smaller GPU inside your own Hugging Face account. Swap in orochi-serve on 1× NVIDIA L4 24 GB and keep the savings." />
+  <meta name="description" content="Same models. Full quality. A quarter of the cost. Cut your Hugging Face GPU bill by 75% inside your own Hugging Face account." />
   <meta property="og:title" content="OROCHI | Cut your Hugging Face GPU bill by 75%" />
-  <meta property="og:description" content="Run Qwen, Gemma, and Llama on a 4× smaller GPU inside your own Hugging Face account. Swap in our container. Keep the savings." />
+  <meta property="og:description" content="Same models. Full quality. A quarter of the cost. Runs inside your own Hugging Face account." />
   <meta name="twitter:card" content="summary_large_image" />
+  <meta name="color-scheme" content="light dark" />
+  <script>(function(){try{var t=localStorage.getItem("orochi_theme");if(t!=="dark"&&t!=="light"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -30,7 +32,13 @@
         <a href="./deploy.html">Deploy on HF</a>
         <a href="./pricing.html">Pricing</a>
       </nav>
-      <a class="btn btn-accent btn-sm" href="./pricing.html#pro">Get License · £199/mo</a>
+      <div class="header-actions">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch color theme" title="Toggle dark / light theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <a class="btn btn-accent btn-sm" href="./pricing.html#pro">Get License · £199/mo</a>
+      </div>
     </div>
   </header>
 
@@ -43,18 +51,18 @@
         </div>
         <h1 id="hero-title">Cut your Hugging Face GPU bill by 75%.</h1>
         <p class="hero-sub">
-          Run Qwen, Gemma, and Llama on a 4× smaller GPU inside your own Hugging Face account. Swap in our container. Keep the savings.
+          Same models. Full quality. A quarter of the cost. Runs inside your own Hugging Face account.
         </p>
 
         <div class="price-anchor" aria-label="Monthly endpoint cost comparison">
-          <span class="price-old"><del>$1,825–$3,200/mo (A100 / H100)</del></span>
+          <span class="price-old"><del>$2,500+/mo</del></span>
           <span class="price-arrow" aria-hidden="true">→</span>
-          <span class="price-new"><strong>$584/mo (1× L4 24 GB)</strong> <span class="price-plus">+ £199/mo license</span></span>
+          <span class="price-new"><strong>$584/mo</strong> <span class="price-plus">+ £199/mo flat license</span></span>
         </div>
 
         <div class="hero-actions">
           <a class="btn btn-primary" href="./deploy.html">Try Free on HF (2-Slot Trial)</a>
-          <a class="btn btn-outline" href="./pricing.html">Calculate Your Savings · £199/mo</a>
+          <a class="btn btn-outline" href="./pricing.html">View Pricing · £199/mo</a>
         </div>
       </section>
 
@@ -63,7 +71,7 @@
           <div class="catalog-title-group">
             <span class="catalog-label">Container Catalog</span>
             <span class="catalog-name">orochi-serve</span>
-            <span class="pill-green">1× L4 24 GB Ready</span>
+            <span class="pill-green">Production Ready</span>
           </div>
           <div class="image-copy-box">
             <code>ghcr.io/1picassoai/orochi-serve:latest</code>
@@ -71,43 +79,43 @@
           </div>
         </div>
 
-        <div class="catalog-stats" aria-label="Container specifications">
+        <div class="catalog-stats" aria-label="Key outcomes">
           <div class="stat-cell">
-            <span class="stat-val">47 MB</span>
-            <span class="stat-desc">container (instant cold start)</span>
+            <span class="stat-val">Save $1,200–$2,600/mo</span>
+            <span class="stat-desc">per endpoint</span>
           </div>
           <div class="stat-cell">
-            <span class="stat-val">Up to 32</span>
-            <span class="stat-desc">concurrent users/GPU</span>
+            <span class="stat-val">Full quality</span>
+            <span class="stat-desc">Qwen, Gemma &amp; Llama</span>
           </div>
           <div class="stat-cell">
-            <span class="stat-val">0 bytes</span>
-            <span class="stat-desc">leave your HF account</span>
+            <span class="stat-val">2-minute swap</span>
+            <span class="stat-desc">inside your HF account</span>
           </div>
         </div>
 
         <div class="catalog-grid">
           <article class="catalog-item">
-            <div class="catalog-item-kicker">01 · RIGHT-SIZED HARDWARE</div>
-            <h2>1× L4 24 GB instead of A100 / 4× L4</h2>
+            <div class="catalog-item-kicker">01 · CUT YOUR BILL BY 75%</div>
+            <h2>Save thousands every month</h2>
             <p>
-              Drop-in custom container for Hugging Face Inference Endpoints, replacing A100 80 GB or 4× L4 nodes. Runs <strong>Qwen</strong>, <strong>Gemma</strong>, and <strong>Llama</strong> (<code class="inline-code">safetensors</code> &amp; <code class="inline-code">GGUF</code>).
+              Swap in our container and run the exact same models for a fraction of your current Hugging Face compute bill. Keep every dollar you save.
             </p>
           </article>
 
           <article class="catalog-item">
-            <div class="catalog-item-kicker">02 · DROP-IN API</div>
-            <h2>OpenAI-compatible &amp; HF health ready</h2>
+            <div class="catalog-item-kicker">02 · FULL QUALITY, MULTI-USER</div>
+            <h2>Drop-in ready in 2 minutes</h2>
             <p>
-              Exposes standard <code class="inline-code">/v1/chat/completions</code> with streaming SSE plus <code class="inline-code">/health</code> on port <code class="inline-code">80</code>. Point your existing SDK at the endpoint and go live.
+              Built for real production traffic with fast multi-user streaming and standard OpenAI API compatibility. Zero code rewrites.
             </p>
           </article>
 
           <article class="catalog-item">
-            <div class="catalog-item-kicker">03 · ZERO DATA EXPOSURE</div>
-            <h2>Offline Ed25519 key, private by design</h2>
+            <div class="catalog-item-kicker">03 · PRIVATE &amp; HARDENED</div>
+            <h2>Runs 100% inside your account</h2>
             <p>
-              Licensed offline with a signed key (2-slot free trial or 32-slot Pro). Zero outbound calls. Prompts and weights never leave your Hugging Face account.
+              Zero prompts or data ever touch our servers. Non-root, Trivy-verified zero-CVE container with signed SBOM. Works in private VPCs.
             </p>
           </article>
         </div>

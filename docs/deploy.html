@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Deploy on Hugging Face | OROCHI</title>
   <meta name="description" content="4-step Hugging Face Inference Endpoints setup for orochi-serve on 1× NVIDIA L4 24 GB." />
+  <meta name="color-scheme" content="light dark" />
+  <script>(function(){try{var t=localStorage.getItem("orochi_theme");if(t!=="dark"&&t!=="light"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -27,7 +29,13 @@
         <a href="./deploy.html" class="is-active">Deploy on HF</a>
         <a href="./pricing.html">Pricing</a>
       </nav>
-      <a class="btn btn-accent btn-sm" href="./pricing.html#pro">Get License · £199/mo</a>
+      <div class="header-actions">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch color theme" title="Toggle dark / light theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <a class="btn btn-accent btn-sm" href="./pricing.html#pro">Get License · £199/mo</a>
+      </div>
     </div>
   </header>
 
@@ -181,8 +189,8 @@
       </div>
 
       <div class="cta-strip">
-        <p><strong>Ready for 32 concurrent slots?</strong> Calculate your annual GPU savings and request an offline Pro Endpoint key.</p>
-        <a class="btn btn-accent btn-sm" href="./pricing.html#pro">View Pricing · £199/mo</a>
+        <p><strong>Ready for 32 concurrent users?</strong> Upgrade from 2 trial users to a signed offline Pro Endpoint key.</p>
+        <a class="btn btn-accent btn-sm" href="./pricing.html#request-license">Get Pro License · £199/mo</a>
       </div>
     </div>
   </main>
