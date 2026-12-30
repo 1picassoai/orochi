@@ -188,37 +188,41 @@ static inline void s4_row_dot_batch_avx2_i8(const uint32_t* __restrict__ qs, con
                                             const float* const* __restrict__ xb128_b, int B, int K, float* __restrict__ out_v) {
     const __m128i mask0f = _mm_set1_epi8(0x0F);
     const __m256i ones16 = _mm256_set1_epi16(1);
-    __m256 acc[8];
-    float bsum[8];
-    for (int t = 0; t < B; ++t) { acc[t] = _mm256_setzero_ps(); bsum[t] = 0.0f; }
-    int nb128 = K >> 7;
-    for (int b = 0; b < nb128; ++b) {
-        if (b + 2 < nb128) _mm_prefetch((const char*)(qs + ((size_t)(b + 2) << 4)), _MM_HINT_T0);
-        float scg = fp16_to_f32(sc16[b]);
-        const uint32_t* bq = qs + ((size_t)b << 4);
-        __m128i r0 = _mm_loadu_si128((const __m128i*)(bq +  0));
-        __m128i r1 = _mm_loadu_si128((const __m128i*)(bq +  4));
-        __m128i r2 = _mm_loadu_si128((const __m128i*)(bq +  8));
-        __m128i r3 = _mm_loadu_si128((const __m128i*)(bq + 12));
-        __m256i w0 = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_and_si128(r0, mask0f)), _mm_and_si128(_mm_srli_epi16(r0, 4), mask0f), 1);
-        __m256i w1 = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_and_si128(r1, mask0f)), _mm_and_si128(_mm_srli_epi16(r1, 4), mask0f), 1);
-        __m256i w2 = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_and_si128(r2, mask0f)), _mm_and_si128(_mm_srli_epi16(r2, 4), mask0f), 1);
-        __m256i w3 = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_and_si128(r3, mask0f)), _mm_and_si128(_mm_srli_epi16(r3, 4), mask0f), 1);
-        int xo = b << 7;
-        for (int t = 0; t < B; ++t) {
-            const int8_t* xb = xq_b[t] + xo;
-            __m256i s01 = _mm256_add_epi16(
-                _mm256_maddubs_epi16(w0, _mm256_loadu_si256((const __m256i*)(xb +  0))),
-                _mm256_maddubs_epi16(w1, _mm256_loadu_si256((const __m256i*)(xb + 32))));
-            __m256i s23 = _mm256_add_epi16(
-                _mm256_maddubs_epi16(w2, _mm256_loadu_si256((const __m256i*)(xb + 64))),
-                _mm256_maddubs_epi16(w3, _mm256_loadu_si256((const __m256i*)(xb + 96))));
-            __m256i p32 = _mm256_madd_epi16(_mm256_add_epi16(s01, s23), ones16);
-            acc[t]  = _mm256_fmadd_ps(_mm256_cvtepi32_ps(p32), _mm256_set1_ps(scg * xs128_b[t][b]), acc[t]);
-            bsum[t] = fmaf(scg, xb128_b[t][b], bsum[t]);
+    const int nb128 = K >> 7;
+    for (int b0 = 0; b0 < B; b0 += 8) {
+        const int bn = std::min(8, B - b0);
+        __m256 acc[8];
+        float bsum[8];
+        for (int t = 0; t < bn; ++t) { acc[t] = _mm256_setzero_ps(); bsum[t] = 0.0f; }
+        for (int b = 0; b < nb128; ++b) {
+            if (b + 2 < nb128) _mm_prefetch((const char*)(qs + ((size_t)(b + 2) << 4)), _MM_HINT_T0);
+            float scg = fp16_to_f32(sc16[b]);
+            const uint32_t* bq = qs + ((size_t)b << 4);
+            __m128i r0 = _mm_loadu_si128((const __m128i*)(bq +  0));
+            __m128i r1 = _mm_loadu_si128((const __m128i*)(bq +  4));
+            __m128i r2 = _mm_loadu_si128((const __m128i*)(bq +  8));
+            __m128i r3 = _mm_loadu_si128((const __m128i*)(bq + 12));
+            __m256i w0 = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_and_si128(r0, mask0f)), _mm_and_si128(_mm_srli_epi16(r0, 4), mask0f), 1);
+            __m256i w1 = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_and_si128(r1, mask0f)), _mm_and_si128(_mm_srli_epi16(r1, 4), mask0f), 1);
+            __m256i w2 = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_and_si128(r2, mask0f)), _mm_and_si128(_mm_srli_epi16(r2, 4), mask0f), 1);
+            __m256i w3 = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_and_si128(r3, mask0f)), _mm_and_si128(_mm_srli_epi16(r3, 4), mask0f), 1);
+            int xo = b << 7;
+            for (int t = 0; t < bn; ++t) {
+                const int tb = b0 + t;
+                const int8_t* xb = xq_b[tb] + xo;
+                __m256i s01 = _mm256_add_epi16(
+                    _mm256_maddubs_epi16(w0, _mm256_loadu_si256((const __m256i*)(xb +  0))),
+                    _mm256_maddubs_epi16(w1, _mm256_loadu_si256((const __m256i*)(xb + 32))));
+                __m256i s23 = _mm256_add_epi16(
+                    _mm256_maddubs_epi16(w2, _mm256_loadu_si256((const __m256i*)(xb + 64))),
+                    _mm256_maddubs_epi16(w3, _mm256_loadu_si256((const __m256i*)(xb + 96))));
+                __m256i p32 = _mm256_madd_epi16(_mm256_add_epi16(s01, s23), ones16);
+                acc[t]  = _mm256_fmadd_ps(_mm256_cvtepi32_ps(p32), _mm256_set1_ps(scg * xs128_b[tb][b]), acc[t]);
+                bsum[t] = fmaf(scg, xb128_b[tb][b], bsum[t]);
+            }
         }
+        for (int t = 0; t < bn; ++t) out_v[b0 + t] = hsum256(acc[t]) + bsum[t];
     }
-    for (int t = 0; t < B; ++t) out_v[t] = hsum256(acc[t]) + bsum[t];
 }
 
 __attribute__((target("avx512f"), noinline))
@@ -244,20 +248,23 @@ static void lm_stage1_tile_batch_avx512(const int8_t* lm_col_i8, size_t V, int v
     for (int k = 0; k < C_ACT; ++k) {
         const int8_t* col = lm_col_i8 + (size_t)act_idx[k] * V + v0;
         const float* wk = act_w_flat + (size_t)k * B;
-        __m512 vw[8];
-        for (int b = 0; b < B; ++b) vw[b] = _mm512_set1_ps(wk[b]);
-        int j = 0;
-        for (; j + 16 <= vn; j += 16) {
-            __m128i b16 = _mm_loadu_si128((const __m128i*)(col + j));
-            __m512 f32  = _mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(b16));
-            for (int b = 0; b < B; ++b) {
-                float* ob = out_b[b] + j;
-                _mm512_storeu_ps(ob, _mm512_fmadd_ps(f32, vw[b], _mm512_loadu_ps(ob)));
+        for (int b0 = 0; b0 < B; b0 += 8) {
+            const int bn = std::min(8, B - b0);
+            __m512 vw[8];
+            for (int b = 0; b < bn; ++b) vw[b] = _mm512_set1_ps(wk[b0 + b]);
+            int j = 0;
+            for (; j + 16 <= vn; j += 16) {
+                __m128i b16 = _mm_loadu_si128((const __m128i*)(col + j));
+                __m512 f32  = _mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(b16));
+                for (int b = 0; b < bn; ++b) {
+                    float* ob = out_b[b0 + b] + j;
+                    _mm512_storeu_ps(ob, _mm512_fmadd_ps(f32, vw[b], _mm512_loadu_ps(ob)));
+                }
             }
-        }
-        for (; j < vn; ++j) {
-            float fv = (float)col[j];
-            for (int b = 0; b < B; ++b) out_b[b][j] += fv * wk[b];
+            for (; j < vn; ++j) {
+                float fv = (float)col[j];
+                for (int b = 0; b < bn; ++b) out_b[b0 + b][j] += fv * wk[b0 + b];
+            }
         }
     }
 }
