@@ -61,6 +61,7 @@ static inline bool is_native_gpu_quant(uint32_t t) {
         case GGML_IQ2_XXS:
         case GGML_IQ2_XS:
         case GGML_IQ2_S:
+        case GGML_IQ3_XXS:
             return true;
         default:
             return false;

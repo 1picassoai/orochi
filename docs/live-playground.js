@@ -252,7 +252,7 @@
       {
         role: "system",
         content:
-          "You are OROCHI (GLM-5.3-Flash 321B), a principal full-stack software engineer. Return complete, bug-free, production-ready code in clean fenced code blocks with minimal prose.",
+          "You are OROCHI (GLM-5.3-Flash 321B), a principal full-stack engineer. Return complete, bug-free, concise production code in a single fenced code block with zero filler.",
       },
     ];
     var recent = chatHistory.slice(-6);

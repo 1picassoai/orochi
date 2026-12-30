@@ -322,14 +322,15 @@ public:
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, b_x)) return false;
         if (!create_buf(IO_FLOATS * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, b_y)) return false;
-        // Combined IQ lookup grid buffer (30.8 KB): iq1s_grid[2048] + iq2xxs_grid[256] + iq2xs_grid[512] + ksigns_iq2xs[128] + iq2s_grid[1024]
-        std::vector<uint8_t> grid_blob(sizeof(iq1s_grid) + sizeof(iq2xxs_grid) + sizeof(iq2xs_grid) + sizeof(ksigns_iq2xs) + sizeof(iq2s_grid), 0);
+        // Combined IQ lookup grid buffer (31.8 KB): iq1s_grid[2048] + iq2xxs_grid[256] + iq2xs_grid[512] + ksigns_iq2xs[128] + iq2s_grid[1024] + iq3xxs_grid[256]
+        std::vector<uint8_t> grid_blob(sizeof(iq1s_grid) + sizeof(iq2xxs_grid) + sizeof(iq2xs_grid) + sizeof(ksigns_iq2xs) + sizeof(iq2s_grid) + sizeof(iq3xxs_grid), 0);
         size_t go = 0;
         std::memcpy(grid_blob.data() + go, iq1s_grid, sizeof(iq1s_grid)); go += sizeof(iq1s_grid);
         std::memcpy(grid_blob.data() + go, iq2xxs_grid, sizeof(iq2xxs_grid)); go += sizeof(iq2xxs_grid);
         std::memcpy(grid_blob.data() + go, iq2xs_grid, sizeof(iq2xs_grid)); go += sizeof(iq2xs_grid);
         std::memcpy(grid_blob.data() + go, ksigns_iq2xs, sizeof(ksigns_iq2xs)); go += sizeof(ksigns_iq2xs);
-        std::memcpy(grid_blob.data() + go, iq2s_grid, sizeof(iq2s_grid));
+        std::memcpy(grid_blob.data() + go, iq2s_grid, sizeof(iq2s_grid)); go += sizeof(iq2s_grid);
+        std::memcpy(grid_blob.data() + go, iq3xxs_grid, sizeof(iq3xxs_grid));
         if (!create_buf(grid_blob.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, b_grid)) return false;
         VkDeviceSize kv_bytes = (kv_bytes_override > 0)
@@ -624,6 +625,17 @@ public:
             }
             return total_blk * 84ULL;
         }
+        if (ggml_type == GGML_IQ3_XXS) {
+            size_t total_blk = (size_t)N * (K >> 8);
+            for (size_t b = 0; b < total_blk; ++b) {
+                const uint8_t* sp = src + b * 98;
+                uint8_t* dp = dst + b * 100;
+                float d = fp16_to_f32_fast(rd_u16(sp));
+                std::memcpy(dp, &d, 4);
+                std::memcpy(dp + 4, sp + 2, 96); // qs[64] + scales_and_signs[32]
+            }
+            return total_blk * 100ULL;
+        }
         return 0;
     }
 
@@ -646,6 +658,7 @@ public:
         if (ggml_type == GGML_IQ2_XXS)  return (size_t)N * (K >> 8) * 68ULL;
         if (ggml_type == GGML_IQ2_XS)   return (size_t)N * (K >> 8) * 76ULL;
         if (ggml_type == GGML_IQ2_S)    return (size_t)N * (K >> 8) * 84ULL;
+        if (ggml_type == GGML_IQ3_XXS)  return (size_t)N * (K >> 8) * 100ULL;
         return row_bytes(ggml_type, K) * (size_t)N;
     }
 
@@ -842,6 +855,10 @@ public:
             pipe = pipe_iq_ext;
             pc.mode_or_qt = (op.mode & 0xFu) | (3u << 4);
             rows_per_wg = 8u;
+        } else if (op.mat.ggml_type == GGML_IQ3_XXS) {
+            pipe = pipe_iq_ext;
+            pc.mode_or_qt = (op.mode & 0xFu) | (4u << 4);
+            rows_per_wg = 8u;
         }
         if (pipe == VK_NULL_HANDLE || op.mat.slab_id < 0 || op.mat.slab_id >= MAX_SLABS) return;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
@@ -967,6 +984,8 @@ public:
             pipe = pipe_gemm_iq; pc.qt = 4u;
         } else if (mat.ggml_type == GGML_IQ2_S) {
             pipe = pipe_gemm_iq; pc.qt = 5u;
+        } else if (mat.ggml_type == GGML_IQ3_XXS) {
+            pipe = pipe_gemm_iq; pc.qt = 6u;
         } else {
             for (uint32_t t = 0; t < B; ++t) record_gemv_op({mat, x_off + t * x_stride, y_off + t * y_stride, 0u, 1.0f});
             return;

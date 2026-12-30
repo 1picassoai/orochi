@@ -55,6 +55,10 @@ void main() {
     } else if (pc.qt == 5u) {
         for (uint i = lid; i < 1024u; i += 128u) s_grid[i] = grid_u64[2832u + i];
         barrier();
+    } else if (pc.qt == 6u) {
+        s_grid[lid] = grid_u64[3856u + lid];
+        if (lid < 16u) s_grid[2816u + lid] = grid_u64[2816u + lid];
+        barrier();
     } else if (pc.qt >= 3u) {
         for (uint i = 2048u + lid; i < 2832u; i += 128u) s_grid[i] = grid_u64[i];
         barrier();
@@ -209,7 +213,7 @@ void main() {
                 if (bt > 6u) { uint x6 = xb + xs4 * 6u; a6 += dot(w0, x4[x6]) + dot(w1, x4[x6 + 1u]); }
                 if (bt > 7u) { uint x7 = xb + xs4 * 7u; a7 += dot(w0, x4[x7]) + dot(w1, x4[x7 + 1u]); }
             }
-        } else {
+        } else if (pc.qt == 5u) {
             // pc.qt == 5u: IQ2_S (21 u32 per 256 weights)
             uint r_base = pc.w_off_u32 + row * nb * 21u;
             uint qh_sh = 8u - 2u * l;
@@ -225,6 +229,32 @@ void main() {
                 uint sg  = (sgw >> (8u * l)) & 0xFFu;
                 vec4 w0, w1;
                 unpack_signed_iq2(s_grid[gi], sg, db, w0, w1);
+                uint xb = x4_off + (b << 6);
+                a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 1u]);
+                if (bt > 1u) { uint x1 = xb + xs4;      a1 += dot(w0, x4[x1]) + dot(w1, x4[x1 + 1u]); }
+                if (bt > 2u) { uint x2 = xb + xs4 * 2u; a2 += dot(w0, x4[x2]) + dot(w1, x4[x2 + 1u]); }
+                if (bt > 3u) { uint x3 = xb + xs4 * 3u; a3 += dot(w0, x4[x3]) + dot(w1, x4[x3 + 1u]); }
+                if (bt > 4u) { uint x4i = xb + xs4 * 4u; a4 += dot(w0, x4[x4i]) + dot(w1, x4[x4i + 1u]); }
+                if (bt > 5u) { uint x5 = xb + xs4 * 5u; a5 += dot(w0, x4[x5]) + dot(w1, x4[x5 + 1u]); }
+                if (bt > 6u) { uint x6 = xb + xs4 * 6u; a6 += dot(w0, x4[x6]) + dot(w1, x4[x6 + 1u]); }
+                if (bt > 7u) { uint x7 = xb + xs4 * 7u; a7 += dot(w0, x4[x7]) + dot(w1, x4[x7 + 1u]); }
+            }
+        } else {
+            // pc.qt == 6u: IQ3_XXS (25 u32 per 256 weights)
+            uint r_base = pc.w_off_u32 + row * nb * 25u;
+            for (uint b = 0u; b < nb; ++b) {
+                uint blk = r_base + b * 25u;
+                float d = uintBitsToFloat(w_u32[blk]);
+                uint aux = w_u32[blk + 17u + ib];
+                float db = d * (0.5 + float(aux >> 28)) * 0.5;
+                uint sg = get_ksign((aux >> (7u * l)) & 127u);
+                uint qw = w_u32[blk + 1u + ib * 2u + (l >> 1)];
+                uint qp = ((l & 1u) == 0u) ? (qw & 0xFFFFu) : (qw >> 16);
+                uint i1 = qp & 0xFFu; uint i2 = qp >> 8;
+                uvec2 p1 = s_grid[i1 >> 1]; uint g1 = ((i1 & 1u) == 0u) ? p1.x : p1.y;
+                uvec2 p2 = s_grid[i2 >> 1]; uint g2 = ((i2 & 1u) == 0u) ? p2.x : p2.y;
+                vec4 w0, w1;
+                unpack_signed_iq2(uvec2(g1, g2), sg, db, w0, w1);
                 uint xb = x4_off + (b << 6);
                 a0 += dot(w0, x4[xb]) + dot(w1, x4[xb + 1u]);
                 if (bt > 1u) { uint x1 = xb + xs4;      a1 += dot(w0, x4[x1]) + dot(w1, x4[x1 + 1u]); }
