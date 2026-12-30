@@ -32,6 +32,7 @@
 
       <nav class="nav" aria-label="Primary">
         <a href="./index.html" class="is-active">Overview</a>
+        <a href="./console.html">Console</a>
         <a href="./deploy.html">Setup</a>
         <a href="./pricing.html">Pricing</a>
         <a href="./legal.html">Trust &amp; Legal</a>
@@ -42,7 +43,10 @@
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <a class="btn btn-primary btn-sm header-cta" href="#request-invoice">Lock £29/mo</a>
+        <div class="auth-slot" data-auth-slot>
+          <button type="button" class="btn btn-secondary btn-sm auth-signin-btn" data-open-signin>Sign in</button>
+          <a class="btn btn-primary btn-sm header-cta" href="./console.html">Launch</a>
+        </div>
       </div>
     </div>
   </header>
@@ -75,11 +79,11 @@
             </div>
 
             <div class="hero-actions">
-              <a class="btn btn-primary" href="#request-invoice">
-                <span>Lock £29/mo Founding Rate</span>
+              <a class="btn btn-primary" href="./console.html">
+                <span>Launch in 1 Click</span>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
               </a>
-              <a class="btn btn-secondary" href="./deploy.html">Start Free on Hugging Face</a>
+              <a class="btn btn-secondary" href="#request-invoice">Lock £29/mo Founding Rate</a>
             </div>
 
             <div class="hero-footnotes">
@@ -239,19 +243,19 @@
             </div>
           </div>
 
-          <div class="spec-card" aria-label="Quick Deployment Summary">
+          <div class="spec-card" aria-label="One-Click Deployment Summary">
             <div class="spec-head">
-              <span class="spec-head-title">Hugging Face Container</span>
-              <span class="spec-head-meta">3-minute setup</span>
+              <span class="spec-head-title">One-Click Hugging Face Launch</span>
+              <span class="spec-head-meta">Web Console or CLI</span>
             </div>
             <div class="spec-uri-block">
               <div class="spec-label">
-                <span>Container Address</span>
-                <span>Public Registry</span>
+                <span>One-Line Terminal Launcher</span>
+                <span>Zero Dependencies</span>
               </div>
               <div class="spec-uri-row">
-                <code>ghcr.io/1picassoai/orochi-serve-public:latest</code>
-                <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
+                <code>curl -fsSL https://orochi.juvina.ai/install.sh | sh</code>
+                <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy</button>
               </div>
             </div>
             <div class="spec-rows">
@@ -277,7 +281,7 @@
               </div>
             </div>
             <div style="padding: 16px 22px; border-top: 1px solid var(--border); background: var(--surface-2);">
-              <a class="btn btn-primary btn-full btn-sm" href="./deploy.html">View 3-Step Setup Guide</a>
+              <a class="btn btn-primary btn-full btn-sm" href="./console.html">Open 1-Click Launch Console</a>
             </div>
           </div>
         </div>
@@ -378,6 +382,7 @@
       <div class="footer-bottom">
         <div>© 2026 Dataverse Consulting Limited, 26 Platters Close, Ipswich, IP3 0SG, United Kingdom</div>
         <div class="footer-links">
+          <a href="./console.html">Console</a>
           <a href="./deploy.html">Setup</a>
           <a href="./pricing.html">Pricing &amp; Invoice</a>
           <a href="./legal.html">Trust &amp; Legal</a>

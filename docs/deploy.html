@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Setup on Hugging Face | OROCHI</title>
-  <meta name="description" content="Connect OROCHI inside your own Hugging Face Inference Endpoints account in 3 simple steps. Works with your standard OpenAI client." />
+  <title>1-Click Setup on Hugging Face | OROCHI</title>
+  <meta name="description" content="Launch private single-GPU frontier AI inside your own Hugging Face account in one click from the OROCHI Console or via a single terminal command." />
   <meta name="color-scheme" content="light dark" />
   <script>(function(){try{var t=localStorage.getItem("orochi_theme_v2");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(_){document.documentElement.setAttribute("data-theme","light");}})();</script>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
@@ -29,6 +29,7 @@
 
       <nav class="nav" aria-label="Primary">
         <a href="./index.html">Overview</a>
+        <a href="./console.html">Console</a>
         <a href="./deploy.html" class="is-active">Setup</a>
         <a href="./pricing.html">Pricing</a>
         <a href="./legal.html">Trust &amp; Legal</a>
@@ -39,7 +40,10 @@
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <a class="btn btn-primary btn-sm header-cta" href="./pricing.html#request-invoice">Lock £29/mo</a>
+        <div class="auth-slot" data-auth-slot>
+          <button type="button" class="btn btn-secondary btn-sm auth-signin-btn" data-open-signin>Sign in</button>
+          <a class="btn btn-primary btn-sm header-cta" href="./console.html">Launch</a>
+        </div>
       </div>
     </div>
   </header>
@@ -47,96 +51,118 @@
   <main>
     <div class="wrap">
       <div class="page-intro">
-        <div class="eyebrow">3-Step Hugging Face Setup</div>
-        <h1>Launch inside your Hugging Face account <span class="tone-muted">in three steps.</span></h1>
+        <div class="eyebrow">Zero Manual Forms / Private to Your Hugging Face Account</div>
+        <h1>Launch in one click. <span class="tone-muted">Not across eight screens.</span></h1>
         <p>
-          Everything runs privately inside your own Hugging Face environment. Start free with zero card required, and connect using your existing OpenAI client.
+          Deploy frontier open models on a single GPU directly inside your own Hugging Face account using our Customer Console or a single terminal line. Your prompts and customer data never leave your environment.
         </p>
       </div>
 
       <div class="steps-stack">
-        <section class="step-card" aria-labelledby="step-1">
-          <div class="step-num">01</div>
-          <div class="step-body">
-            <h2 id="step-1">Paste our container address in Hugging Face Inference Endpoints</h2>
+        <!-- OPTION 1: HERO ONE-CLICK WEB CONSOLE -->
+        <section class="deploy-hero-card" aria-labelledby="opt-console">
+          <div class="deploy-hero-copy">
+            <div class="eyebrow">Option 01 / Recommended</div>
+            <h2 id="opt-console">One-Click Web Console</h2>
             <p>
-              Open <strong>Hugging Face Inference Endpoints</strong>, click <strong>New Endpoint</strong>, choose <strong>Custom Container</strong>, and paste the container address below.
+              Sign in with Google or GitHub, connect your Hugging Face token in memory, pick your model, single GPU, and region, and watch real deployment logs until your private OpenAI-compatible URL goes live.
             </p>
-            <div class="kv-grid">
-              <div class="kv-item" style="grid-column: 1 / -1;">
-                <span class="kv-label">Container Address</span>
-                <div class="kv-value-row">
-                  <code>ghcr.io/1picassoai/orochi-serve-public:latest</code>
-                  <button type="button" class="copy-btn" data-copy="ghcr.io/1picassoai/orochi-serve-public:latest">Copy</button>
-                </div>
-                <span class="kv-note">Public registry image, independently scanned before every release.</span>
-              </div>
+            <div class="hero-actions" style="margin-bottom: 16px;">
+              <a class="btn btn-primary" href="./console.html">
+                <span>Sign in &amp; Launch in 1 Click</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+              </a>
+              <a class="btn btn-secondary" href="./console.html#billing">Self-Serve UK Invoice</a>
+            </div>
+            <div class="hero-footnotes">
+              <span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                HF token stays in memory only
+              </span>
+              <span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                Live container logs + 1-click test
+              </span>
+              <span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                Pause, resume, or delete anytime
+              </span>
+            </div>
+          </div>
+
+          <div class="deploy-preview-terminal" aria-label="One-Click Deployment Console Preview">
+            <div class="deploy-preview-bar">
+              <span>orochi.juvina.ai / console</span>
+              <span class="state-pill is-running" style="background:rgba(123,185,154,0.15);border-color:rgba(123,185,154,0.38);color:#96D4B5;">running</span>
+            </div>
+            <div class="deploy-preview-body">
+              <div class="deploy-preview-line"><span class="log-line-time">[10:14:02]</span><span>Connected to Hugging Face namespace acme-ai</span></div>
+              <div class="deploy-preview-line"><span class="log-line-time">[10:14:03]</span><span>Model: deepseek-ai/DeepSeek-V3 | GPU: 1x L40S</span></div>
+              <div class="deploy-preview-line"><span class="log-line-time">[10:14:04]</span><span>Provisioning dedicated GPU node in eu-west-1...</span></div>
+              <div class="deploy-preview-line"><span class="log-line-time">[10:15:48]</span><span>Starting container on port 8000 (/health OK)</span></div>
+              <div class="deploy-preview-line"><span class="log-line-time">[10:16:12]</span><span class="log-line-ok">Live at https://acme-deepseek.endpoints.huggingface.cloud</span></div>
+              <div class="deploy-preview-line"><span class="log-line-time">[10:16:15]</span><span class="log-line-ok">Verified OpenAI /v1/chat/completions in 312 ms</span></div>
             </div>
           </div>
         </section>
 
-        <section class="step-card" aria-labelledby="step-2">
-          <div class="step-num">02</div>
-          <div class="step-body">
-            <h2 id="step-2">Pick your model, set port 8000, and enter your license key</h2>
-            <p>
-              Select your model repository and single GPU (for example <strong>1x L40S</strong> or <strong>1x L4</strong>), set container port to <code class="inline-code">8000</code>, and add your license key under Environment Variables. Enter <code class="inline-code">trial</code> to start free with 2 concurrent users and no expiry.
-            </p>
-            <div class="kv-grid kv-grid-3">
-              <div class="kv-item">
-                <span class="kv-label">Container Port</span>
-                <div class="kv-value-row">
-                  <code>8000</code>
-                  <button type="button" class="copy-btn" data-copy="8000">Copy</button>
-                </div>
-                <span class="kv-note">Health route: /health</span>
-              </div>
-              <div class="kv-item">
-                <span class="kv-label">Environment Variable</span>
-                <div class="kv-value-row">
-                  <code>OROCHI_LICENSE_KEY</code>
-                  <button type="button" class="copy-btn" data-copy="OROCHI_LICENSE_KEY">Copy</button>
-                </div>
-                <span class="kv-note">Verifies locally, zero external calls</span>
-              </div>
-              <div class="kv-item">
-                <span class="kv-label">Free Tier Value</span>
-                <div class="kv-value-row">
-                  <code>trial</code>
-                  <button type="button" class="copy-btn" data-copy="trial">Copy</button>
-                </div>
-                <span class="kv-note">Or paste your Starter / Team key</span>
-              </div>
+        <!-- OPTION 2: ONE-LINE TERMINAL LAUNCHER -->
+        <section class="deploy-cli-card" aria-labelledby="opt-cli">
+          <div class="eyebrow">Option 02 / Command Line</div>
+          <h2 id="opt-cli">One-Line Terminal Launcher</h2>
+          <p>
+            Prefer your shell? Run one single POSIX command with zero dependencies beyond <code class="inline-code">curl</code>. Your Hugging Face token stays local on your machine and calls the Hugging Face Endpoints API directly.
+          </p>
+
+          <div class="cli-command-bar">
+            <code>curl -fsSL https://orochi.juvina.ai/install.sh | sh</code>
+            <button type="button" class="copy-btn" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy Command</button>
+          </div>
+
+          <div class="kv-grid kv-grid-3">
+            <div class="kv-item">
+              <span class="kv-label">1. Authenticates Locally</span>
+              <div class="kv-value-row"><code>HF_TOKEN</code></div>
+              <span class="kv-note">Reads from your environment or prompts securely with hidden input.</span>
+            </div>
+            <div class="kv-item">
+              <span class="kv-label">2. Picks Model &amp; GPU</span>
+              <div class="kv-value-row"><code>1x L4 / L40S / A10G</code></div>
+              <span class="kv-note">Choose a preset or paste any Hugging Face model repository.</span>
+            </div>
+            <div class="kv-item">
+              <span class="kv-label">3. Waits Until Ready</span>
+              <div class="kv-value-row"><code>/v1/chat/completions</code></div>
+              <span class="kv-note">Streams status transitions and prints your ready-to-use OpenAI URL.</span>
             </div>
           </div>
         </section>
 
-        <section class="step-card" aria-labelledby="step-3">
-          <div class="step-num">03</div>
-          <div class="step-body">
-            <h2 id="step-3">Click Create Endpoint and connect your OpenAI client</h2>
-            <p>
-              Once Hugging Face shows status <strong>Running</strong>, point your existing OpenAI SDK or HTTP client at your private endpoint URL. No code rewrite required.
-            </p>
+        <!-- STANDARD OPENAI CLIENT VERIFICATION -->
+        <section class="deploy-cli-card" aria-labelledby="opt-client">
+          <div class="eyebrow">Drop-In Compatibility</div>
+          <h2 id="opt-client">Connect your existing OpenAI SDK or HTTP client</h2>
+          <p>
+            Once your private endpoint reaches status <strong>running</strong>, point your existing OpenAI client at your Hugging Face Endpoint URL with your Hugging Face bearer token. No code rewrite required.
+          </p>
 
-            <div class="code-stack">
-              <div class="code-block">
-                <div class="code-block-head">
-                  <span>Standard OpenAI-compatible request</span>
-                  <button
-                    type="button"
-                    class="copy-btn"
-                    data-copy="curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions \
+          <div class="code-stack">
+            <div class="code-block">
+              <div class="code-block-head">
+                <span>Standard OpenAI-compatible request</span>
+                <button
+                  type="button"
+                  class="copy-btn"
+                  data-copy="curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions \
   -H &quot;Authorization: Bearer $HF_TOKEN&quot; \
   -H &quot;Content-Type: application/json&quot; \
   -d '{&quot;model&quot;:&quot;default&quot;,&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Hello from our private endpoint.&quot;}]}'"
-                  >Copy</button>
-                </div>
+                >Copy</button>
+              </div>
 <pre>curl -sS https://YOUR-ENDPOINT.endpoints.huggingface.cloud/v1/chat/completions \
   -H "Authorization: Bearer $HF_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"model":"default","messages":[{"role":"user","content":"Hello from our private endpoint."}]}'</pre>
-              </div>
             </div>
           </div>
         </section>
@@ -144,9 +170,9 @@
         <div class="action-band">
           <div class="action-band-copy">
             <strong>Ready to scale past 2 concurrent users?</strong>
-            <span>Lock Founding Starter (<span class="nowrap">£29/mo + VAT</span>, up to 16 concurrent users) or Founding Team (<span class="nowrap">£99/mo + VAT</span>, 5 endpoints) via formal UK VAT invoice.</span>
+            <span>Lock Founding Starter (<span class="nowrap">£29/mo + VAT</span>, up to 16 concurrent users) or Founding Team (<span class="nowrap">£99/mo + VAT</span>, 5 endpoints) via instant UK VAT invoice in the Console.</span>
           </div>
-          <a class="btn btn-primary" href="./pricing.html#request-invoice">Lock £29/mo &amp; Request Invoice</a>
+          <a class="btn btn-primary" href="./console.html#billing">Open Billing &amp; Invoices</a>
         </div>
       </div>
     </div>
@@ -171,6 +197,7 @@
       <div class="footer-bottom">
         <div>© 2026 Dataverse Consulting Limited, 26 Platters Close, Ipswich, IP3 0SG, United Kingdom</div>
         <div class="footer-links">
+          <a href="./console.html">Console</a>
           <a href="./deploy.html">Setup</a>
           <a href="./pricing.html">Pricing &amp; Invoice</a>
           <a href="./legal.html">Trust &amp; Legal</a>

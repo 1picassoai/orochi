@@ -29,6 +29,7 @@
 
       <nav class="nav" aria-label="Primary">
         <a href="./index.html">Overview</a>
+        <a href="./console.html">Console</a>
         <a href="./deploy.html">Setup</a>
         <a href="./pricing.html" class="is-active">Pricing</a>
         <a href="./legal.html">Trust &amp; Legal</a>
@@ -39,7 +40,10 @@
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <a class="btn btn-primary btn-sm header-cta" href="#request-invoice">Lock £29/mo</a>
+        <div class="auth-slot" data-auth-slot>
+          <button type="button" class="btn btn-secondary btn-sm auth-signin-btn" data-open-signin>Sign in</button>
+          <a class="btn btn-primary btn-sm header-cta" href="./console.html">Launch</a>
+        </div>
       </div>
     </div>
   </header>
@@ -69,7 +73,7 @@
             </div>
             <div class="plan-vat">Zero card / unlimited tokens on your own HF GPU</div>
             <p class="plan-desc">
-              Deploy directly inside your own Hugging Face account in three steps.
+              Launch directly inside your own Hugging Face account in one click from the Customer Console.
             </p>
             <ul class="plan-features">
               <li><strong>Unlimited tokens</strong> (£0 per million tokens)</li>
@@ -78,7 +82,7 @@
               <li>Works with your standard OpenAI client</li>
               <li>Your data never leaves your HF account</li>
             </ul>
-            <a class="btn btn-secondary btn-full" href="./deploy.html">Start Free on HF</a>
+            <a class="btn btn-secondary btn-full" href="./console.html">Launch Free in 1 Click</a>
           </div>
         </article>
 
@@ -154,7 +158,7 @@
                 <button type="button" class="copy-btn" data-copy="vinn.joseph@Juvina.onmicrosoft.com">Copy Email</button>
               </div>
               <p style="margin-top: 14px; font-size: 0.84rem;">
-                Prefer email directly? <a class="text-link" href="mailto:vinn.joseph@Juvina.onmicrosoft.com?subject=OROCHI-Serve%20Founding%20Rate%20Invoice%20Request">Open your mail client</a>.
+                Need an instant downloadable PDF invoice now? <a class="text-link" href="./console.html#billing">Issue it self-serve in the Customer Console</a> or <a class="text-link" href="mailto:vinn.joseph@Juvina.onmicrosoft.com?subject=OROCHI-Serve%20Founding%20Rate%20Invoice%20Request">email our UK billing desk</a>.
               </p>
             </div>
 
@@ -405,6 +409,7 @@
       <div class="footer-bottom">
         <div>© 2026 Dataverse Consulting Limited, 26 Platters Close, Ipswich, IP3 0SG, United Kingdom</div>
         <div class="footer-links">
+          <a href="./console.html">Console</a>
           <a href="./deploy.html">Setup</a>
           <a href="./pricing.html">Pricing &amp; Invoice</a>
           <a href="./legal.html">Trust &amp; Legal</a>

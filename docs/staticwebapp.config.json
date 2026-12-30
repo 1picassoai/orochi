@@ -1,6 +1,10 @@
 {
   "routes": [
     {
+      "route": "/console",
+      "rewrite": "/console.html"
+    },
+    {
       "route": "/deploy",
       "rewrite": "/deploy.html"
     },
@@ -27,6 +31,13 @@
     {
       "route": "/benchmarks",
       "rewrite": "/benchmarks.html"
+    },
+    {
+      "route": "/install.sh",
+      "headers": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "public, max-age=300"
+      }
     }
   ],
   "globalHeaders": {
