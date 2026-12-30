@@ -42,8 +42,8 @@
         <div>
           <h1 class="console-title">Console</h1>
           <div class="console-meta">
-            <span class="tag">Direct Access</span>
-            <span class="tag">HF Token in Memory Only</span>
+            <span class="tag">Zero Credentials Collected</span>
+            <span class="tag">Runs In Your Own Account</span>
             <span class="tag">Free Key: trial</span>
           </div>
         </div>
@@ -62,43 +62,14 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title">1. Connect Hugging Face</h2>
-                <p class="card-desc">Your write token stays strictly in browser memory and is never persisted.</p>
+                <h2 class="card-title">1. Deploy Directly From Your Own Machine or HF Dashboard</h2>
+                <p class="card-desc">We never ask for or touch your Hugging Face API token on this website. Launch locally from your terminal or inside Hugging Face directly.</p>
               </div>
-              <span class="tag">Zero Storage</span>
+              <span class="tag">Zero Credential Exposure</span>
             </div>
-
-            <div id="hf-connect-disconnected">
-              <form id="hf-connect-form" class="hf-connect-form">
-                <input
-                  id="hf-token-input"
-                  type="password"
-                  class="form-input mono"
-                  placeholder="Paste Hugging Face write token (hf_...)"
-                  autocomplete="off"
-                  spellcheck="false"
-                  aria-label="Hugging Face API Token"
-                  required
-                />
-                <button type="submit" class="btn btn-primary" id="hf-connect-btn">Connect</button>
-              </form>
-              <p class="hf-connect-note">
-                Create an Inference Endpoints write token at <a class="text-link" href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">huggingface.co/settings/tokens</a>.
-              </p>
-              <div id="hf-connect-error" class="launch-alert is-error" style="margin-top: 12px;" hidden></div>
-            </div>
-
-            <div id="hf-connect-connected" class="hf-connected-bar" hidden>
-              <div class="hf-connected-id">
-                <span class="tag tag-strong" id="hf-connected-user">Connected</span>
-                <span class="tag" id="hf-billing-badge">Billing checked</span>
-              </div>
-              <div class="hf-connected-controls">
-                <label for="hf-namespace-select" style="font-size: 0.8rem; color: var(--ink-muted);">Namespace</label>
-                <select id="hf-namespace-select" class="hf-ns-select" aria-label="Hugging Face Namespace"></select>
-                <button type="button" class="btn btn-secondary btn-sm" id="hf-refresh-btn">Refresh</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="hf-disconnect-btn">Disconnect</button>
-              </div>
+            <div class="hf-connect-form" style="margin-top: 12px;">
+              <a class="btn btn-primary" href="https://ui.endpoints.huggingface.co/new" target="_blank" rel="noopener noreferrer">Open Hugging Face Endpoints</a>
+              <button type="button" class="btn btn-secondary" data-copy="curl -fsSL https://orochi.juvina.ai/install.sh | sh">Copy Local CLI Command</button>
             </div>
           </div>
 
