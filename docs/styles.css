@@ -2326,10 +2326,12 @@ button, input, select {
   font-size: 0.76rem;
   color: var(--ink-2);
   padding: 7px 12px;
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--tag-bg);
   border: 1px solid var(--glass-border);
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .live-split-grid {
