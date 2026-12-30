@@ -66,6 +66,7 @@ public:
     int requested_slots = 1; // Requested concurrent slots (--slots N / OROCHI_SLOTS, 1..32)
     int num_slots = 1;       // Active concurrent slots allocated in KV cache (1 = bit-identical legacy mode)
     int num_kv_slabs = 1;    // 1 normally; 2 when 2-slab KV guard splits KV across b_kcache + b_kcache_slab1
+    bool kv_int8 = false;    // 8-bit Rademacher-FWHT KV cache (auto on high-outlier QKV-bias models w/o QK-Norm, e.g. Qwen2/2.5)
     int lm_batch_cap = 8;    // Batched GPU LM head token capacity (>= max(8, num_slots))
     int cpu_batch_cap = 16;  // Batched CPU/PCIe scratch token capacity (>= max(16, num_slots))
     uint32_t attn_split_cap_slots = MAX_ATTN_SPLITS;

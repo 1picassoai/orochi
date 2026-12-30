@@ -246,9 +246,10 @@ void main() {
     uint blk = gl_WorkGroupID.x;
     uint tid = gl_LocalInvocationID.x;
     uint D   = pc.head_dim;
-    uint n_nib_w = D >> 3u;
+    bool kv_i8   = ((pc.flags & 256u) != 0u);
+    uint n_nib_w = kv_i8 ? (D >> 2u) : (D >> 3u);
     uint n_sc_w  = D >> 6u;
-    uint head_stride = n_nib_w + n_sc_w; // 18 for D=128, 36 for D=256, 72 for D=512
+    uint head_stride = n_nib_w + n_sc_w; // 4-bit: 18/36/72; INT8: 17/34/68
 
     if (pc.phase == 0u) {
         uint b = gl_WorkGroupID.y;
@@ -350,6 +351,10 @@ void main() {
         uint qrot_base = b * (pc.n_q * D) + h * D;
         for (uint pass = 0u; pass < n_passes; ++pass) {
             uint e = pass * 256u + tid;
+            if (kv_i8 && e < D) {
+                uint rh = (e * 2654435761u) >> 16u;
+                if ((rh & 1u) != 0u) s_buf[e] = -s_buf[e];
+            }
             if (e < D) s_buf[e] = fwht32_sg(s_buf[e]);
             barrier();
             float v32 = 0.0;
@@ -375,10 +380,18 @@ void main() {
                     float vv = s_vbuf[e];
                     float kamax = subgroupMax32(abs(rot_v));
                     float vamax = subgroupMax32(abs(vv));
-                    float ksc = max(1e-8, kamax / 7.0);
-                    float vsc = max(1e-8, vamax / 7.0);
-                    s_knib[e] = uint(clamp(int(round(rot_v / ksc)), -8, 7) + 8);
-                    s_vnib[e] = uint(clamp(int(round(vv    / vsc)), -8, 7) + 8);
+                    float ksc, vsc;
+                    if (kv_i8) {
+                        ksc = max(1e-8, kamax / 127.0);
+                        vsc = max(1e-8, vamax / 127.0);
+                        s_knib[e] = uint(clamp(int(round(rot_v / ksc)), -127, 127) + 128);
+                        s_vnib[e] = uint(clamp(int(round(vv    / vsc)), -127, 127) + 128);
+                    } else {
+                        ksc = max(1e-8, kamax / 7.0);
+                        vsc = max(1e-8, vamax / 7.0);
+                        s_knib[e] = uint(clamp(int(round(rot_v / ksc)), -8, 7) + 8);
+                        s_vnib[e] = uint(clamp(int(round(vv    / vsc)), -8, 7) + 8);
+                    }
                     if ((tid & 31u) == 0u) {
                         uint sg_idx = pass * 8u + (tid >> 5u);
                         s_ksc[sg_idx] = ksc;
@@ -392,11 +405,18 @@ void main() {
             uint slot = (pc.win_len > 0u) ? (cur_pos % pc.win_len) : cur_wslot;
             uint kv_base = pc.kv_base_u32 + sid * pc.slot_layer_stride_u32 + (h * pc.max_slots + slot) * head_stride;
             if (tid < n_nib_w) {
-                uint o = tid << 3u;
-                uint kw = s_knib[o] | (s_knib[o+1u]<<4u) | (s_knib[o+2u]<<8u) | (s_knib[o+3u]<<12u)
-                        | (s_knib[o+4u]<<16u) | (s_knib[o+5u]<<20u) | (s_knib[o+6u]<<24u) | (s_knib[o+7u]<<28u);
-                uint vw = s_vnib[o] | (s_vnib[o+1u]<<4u) | (s_vnib[o+2u]<<8u) | (s_vnib[o+3u]<<12u)
-                        | (s_vnib[o+4u]<<16u) | (s_vnib[o+5u]<<20u) | (s_vnib[o+6u]<<24u) | (s_vnib[o+7u]<<28u);
+                uint kw, vw;
+                if (kv_i8) {
+                    uint o = tid << 2u;
+                    kw = s_knib[o] | (s_knib[o+1u]<<8u) | (s_knib[o+2u]<<16u) | (s_knib[o+3u]<<24u);
+                    vw = s_vnib[o] | (s_vnib[o+1u]<<8u) | (s_vnib[o+2u]<<16u) | (s_vnib[o+3u]<<24u);
+                } else {
+                    uint o = tid << 3u;
+                    kw = s_knib[o] | (s_knib[o+1u]<<4u) | (s_knib[o+2u]<<8u) | (s_knib[o+3u]<<12u)
+                       | (s_knib[o+4u]<<16u) | (s_knib[o+5u]<<20u) | (s_knib[o+6u]<<24u) | (s_knib[o+7u]<<28u);
+                    vw = s_vnib[o] | (s_vnib[o+1u]<<4u) | (s_vnib[o+2u]<<8u) | (s_vnib[o+3u]<<12u)
+                       | (s_vnib[o+4u]<<16u) | (s_vnib[o+5u]<<20u) | (s_vnib[o+6u]<<24u) | (s_vnib[o+7u]<<28u);
+                }
                 k_cache[kv_base + tid] = kw;
                 v_cache[kv_base + tid] = vw;
             }
@@ -416,7 +436,7 @@ void main() {
         uint cur_pos  = sm.y;
         uint cur_hlen = sm.w;
 
-        if (D == 128u) {
+        if (D == 128u && !kv_i8) {
             run_phase1_d128(blk, tid, b, sid, cur_pos, cur_hlen);
             return;
         }
@@ -430,26 +450,28 @@ void main() {
         uint g_idx   = g_chunk * 8u + warp;
         bool active_w = (g_idx < G);
         uint qh      = kvh * G + g_idx;
-        bool d512    = (D > 256u);
+        bool has_hi  = kv_i8 ? (D > 128u) : (D > 256u);
         bool is_act0 = active_w && (lane < n_nib_w);
-        bool is_act1 = active_w && d512 && ((lane + 32u) < n_nib_w);
+        bool is_act1 = active_w && has_hi && ((lane + 32u) < n_nib_w);
+        uint e_sh    = kv_i8 ? 2u : 3u;
+        uint n_el    = kv_i8 ? 4u : 8u;
 
         float qv0[8]; float ov0[8];
         float qv1[8]; float ov1[8];
         uint qrot_tok = b * (pc.n_q * D);
-        uint qb0 = qrot_tok + qh * D + (lane << 3u);
-        uint qb1 = qrot_tok + qh * D + ((lane + 32u) << 3u);
-        for (uint j = 0u; j < 8u; ++j) {
+        uint qb0 = qrot_tok + qh * D + (lane << e_sh);
+        uint qb1 = qrot_tok + qh * D + ((lane + 32u) << e_sh);
+        for (uint j = 0u; j < n_el; ++j) {
             qv0[j] = is_act0 ? q_rot[qb0 + j] : 0.0;
             ov0[j] = 0.0;
             qv1[j] = is_act1 ? q_rot[qb1 + j] : 0.0;
             ov1[j] = 0.0;
         }
 
-        uint g_id0  = lane >> 2u;
+        uint g_id0  = kv_i8 ? (lane >> 3u) : (lane >> 2u);
         uint sc_w0  = g_id0 >> 1u;
         bool sc_hi0 = ((g_id0 & 1u) != 0u);
-        uint g_id1  = (lane + 32u) >> 2u;
+        uint g_id1  = kv_i8 ? ((lane + 32u) >> 3u) : ((lane + 32u) >> 2u);
         uint sc_w1  = g_id1 >> 1u;
         bool sc_hi1 = ((g_id1 & 1u) != 0u);
 
@@ -480,14 +502,21 @@ void main() {
                         vec2 kp = unpackHalf2x16(s_tile_k[lb + n_nib_w + sc_w0]);
                         float ksc = sc_hi0 ? kp.y : kp.x;
                         float d = 0.0;
-                        d = fma(float( kw         & 0xFu) - 8.0, qv0[0], d);
-                        d = fma(float((kw >>  4u) & 0xFu) - 8.0, qv0[1], d);
-                        d = fma(float((kw >>  8u) & 0xFu) - 8.0, qv0[2], d);
-                        d = fma(float((kw >> 12u) & 0xFu) - 8.0, qv0[3], d);
-                        d = fma(float((kw >> 16u) & 0xFu) - 8.0, qv0[4], d);
-                        d = fma(float((kw >> 20u) & 0xFu) - 8.0, qv0[5], d);
-                        d = fma(float((kw >> 24u) & 0xFu) - 8.0, qv0[6], d);
-                        d = fma(float( kw >> 28u        ) - 8.0, qv0[7], d);
+                        if (kv_i8) {
+                            d = fma(float( kw         & 0xFFu) - 128.0, qv0[0], d);
+                            d = fma(float((kw >>  8u) & 0xFFu) - 128.0, qv0[1], d);
+                            d = fma(float((kw >> 16u) & 0xFFu) - 128.0, qv0[2], d);
+                            d = fma(float( kw >> 24u         ) - 128.0, qv0[3], d);
+                        } else {
+                            d = fma(float( kw         & 0xFu) - 8.0, qv0[0], d);
+                            d = fma(float((kw >>  4u) & 0xFu) - 8.0, qv0[1], d);
+                            d = fma(float((kw >>  8u) & 0xFu) - 8.0, qv0[2], d);
+                            d = fma(float((kw >> 12u) & 0xFu) - 8.0, qv0[3], d);
+                            d = fma(float((kw >> 16u) & 0xFu) - 8.0, qv0[4], d);
+                            d = fma(float((kw >> 20u) & 0xFu) - 8.0, qv0[5], d);
+                            d = fma(float((kw >> 24u) & 0xFu) - 8.0, qv0[6], d);
+                            d = fma(float( kw >> 28u        ) - 8.0, qv0[7], d);
+                        }
                         dotp = d * ksc;
                     }
                     if (is_act1) {
@@ -495,14 +524,21 @@ void main() {
                         vec2 kp = unpackHalf2x16(s_tile_k[lb + n_nib_w + sc_w1]);
                         float ksc = sc_hi1 ? kp.y : kp.x;
                         float d = 0.0;
-                        d = fma(float( kw         & 0xFu) - 8.0, qv1[0], d);
-                        d = fma(float((kw >>  4u) & 0xFu) - 8.0, qv1[1], d);
-                        d = fma(float((kw >>  8u) & 0xFu) - 8.0, qv1[2], d);
-                        d = fma(float((kw >> 12u) & 0xFu) - 8.0, qv1[3], d);
-                        d = fma(float((kw >> 16u) & 0xFu) - 8.0, qv1[4], d);
-                        d = fma(float((kw >> 20u) & 0xFu) - 8.0, qv1[5], d);
-                        d = fma(float((kw >> 24u) & 0xFu) - 8.0, qv1[6], d);
-                        d = fma(float( kw >> 28u        ) - 8.0, qv1[7], d);
+                        if (kv_i8) {
+                            d = fma(float( kw         & 0xFFu) - 128.0, qv1[0], d);
+                            d = fma(float((kw >>  8u) & 0xFFu) - 128.0, qv1[1], d);
+                            d = fma(float((kw >> 16u) & 0xFFu) - 128.0, qv1[2], d);
+                            d = fma(float( kw >> 24u         ) - 128.0, qv1[3], d);
+                        } else {
+                            d = fma(float( kw         & 0xFu) - 8.0, qv1[0], d);
+                            d = fma(float((kw >>  4u) & 0xFu) - 8.0, qv1[1], d);
+                            d = fma(float((kw >>  8u) & 0xFu) - 8.0, qv1[2], d);
+                            d = fma(float((kw >> 12u) & 0xFu) - 8.0, qv1[3], d);
+                            d = fma(float((kw >> 16u) & 0xFu) - 8.0, qv1[4], d);
+                            d = fma(float((kw >> 20u) & 0xFu) - 8.0, qv1[5], d);
+                            d = fma(float((kw >> 24u) & 0xFu) - 8.0, qv1[6], d);
+                            d = fma(float( kw >> 28u        ) - 8.0, qv1[7], d);
+                        }
                         dotp += d * ksc;
                     }
                     float score = subgroupAdd32(dotp) * pc.attn_scale;
@@ -514,27 +550,41 @@ void main() {
                             uint vw = s_tile_v[lb + lane];
                             vec2 vp = unpackHalf2x16(s_tile_v[lb + n_nib_w + sc_w0]);
                             float pv = sc_hi0 ? vp.y : vp.x;
-                            ov0[0] = fma(pv, float( vw         & 0xFu) - 8.0, ov0[0] * alpha);
-                            ov0[1] = fma(pv, float((vw >>  4u) & 0xFu) - 8.0, ov0[1] * alpha);
-                            ov0[2] = fma(pv, float((vw >>  8u) & 0xFu) - 8.0, ov0[2] * alpha);
-                            ov0[3] = fma(pv, float((vw >> 12u) & 0xFu) - 8.0, ov0[3] * alpha);
-                            ov0[4] = fma(pv, float((vw >> 16u) & 0xFu) - 8.0, ov0[4] * alpha);
-                            ov0[5] = fma(pv, float((vw >> 20u) & 0xFu) - 8.0, ov0[5] * alpha);
-                            ov0[6] = fma(pv, float((vw >> 24u) & 0xFu) - 8.0, ov0[6] * alpha);
-                            ov0[7] = fma(pv, float( vw >> 28u        ) - 8.0, ov0[7] * alpha);
+                            if (kv_i8) {
+                                ov0[0] = fma(pv, float( vw         & 0xFFu) - 128.0, ov0[0] * alpha);
+                                ov0[1] = fma(pv, float((vw >>  8u) & 0xFFu) - 128.0, ov0[1] * alpha);
+                                ov0[2] = fma(pv, float((vw >> 16u) & 0xFFu) - 128.0, ov0[2] * alpha);
+                                ov0[3] = fma(pv, float( vw >> 24u         ) - 128.0, ov0[3] * alpha);
+                            } else {
+                                ov0[0] = fma(pv, float( vw         & 0xFu) - 8.0, ov0[0] * alpha);
+                                ov0[1] = fma(pv, float((vw >>  4u) & 0xFu) - 8.0, ov0[1] * alpha);
+                                ov0[2] = fma(pv, float((vw >>  8u) & 0xFu) - 8.0, ov0[2] * alpha);
+                                ov0[3] = fma(pv, float((vw >> 12u) & 0xFu) - 8.0, ov0[3] * alpha);
+                                ov0[4] = fma(pv, float((vw >> 16u) & 0xFu) - 8.0, ov0[4] * alpha);
+                                ov0[5] = fma(pv, float((vw >> 20u) & 0xFu) - 8.0, ov0[5] * alpha);
+                                ov0[6] = fma(pv, float((vw >> 24u) & 0xFu) - 8.0, ov0[6] * alpha);
+                                ov0[7] = fma(pv, float( vw >> 28u        ) - 8.0, ov0[7] * alpha);
+                            }
                         }
                         if (is_act1) {
                             uint vw = s_tile_v[lb + lane + 32u];
                             vec2 vp = unpackHalf2x16(s_tile_v[lb + n_nib_w + sc_w1]);
                             float pv = sc_hi1 ? vp.y : vp.x;
-                            ov1[0] = fma(pv, float( vw         & 0xFu) - 8.0, ov1[0] * alpha);
-                            ov1[1] = fma(pv, float((vw >>  4u) & 0xFu) - 8.0, ov1[1] * alpha);
-                            ov1[2] = fma(pv, float((vw >>  8u) & 0xFu) - 8.0, ov1[2] * alpha);
-                            ov1[3] = fma(pv, float((vw >> 12u) & 0xFu) - 8.0, ov1[3] * alpha);
-                            ov1[4] = fma(pv, float((vw >> 16u) & 0xFu) - 8.0, ov1[4] * alpha);
-                            ov1[5] = fma(pv, float((vw >> 20u) & 0xFu) - 8.0, ov1[5] * alpha);
-                            ov1[6] = fma(pv, float((vw >> 24u) & 0xFu) - 8.0, ov1[6] * alpha);
-                            ov1[7] = fma(pv, float( vw >> 28u        ) - 8.0, ov1[7] * alpha);
+                            if (kv_i8) {
+                                ov1[0] = fma(pv, float( vw         & 0xFFu) - 128.0, ov1[0] * alpha);
+                                ov1[1] = fma(pv, float((vw >>  8u) & 0xFFu) - 128.0, ov1[1] * alpha);
+                                ov1[2] = fma(pv, float((vw >> 16u) & 0xFFu) - 128.0, ov1[2] * alpha);
+                                ov1[3] = fma(pv, float( vw >> 24u         ) - 128.0, ov1[3] * alpha);
+                            } else {
+                                ov1[0] = fma(pv, float( vw         & 0xFu) - 8.0, ov1[0] * alpha);
+                                ov1[1] = fma(pv, float((vw >>  4u) & 0xFu) - 8.0, ov1[1] * alpha);
+                                ov1[2] = fma(pv, float((vw >>  8u) & 0xFu) - 8.0, ov1[2] * alpha);
+                                ov1[3] = fma(pv, float((vw >> 12u) & 0xFu) - 8.0, ov1[3] * alpha);
+                                ov1[4] = fma(pv, float((vw >> 16u) & 0xFu) - 8.0, ov1[4] * alpha);
+                                ov1[5] = fma(pv, float((vw >> 20u) & 0xFu) - 8.0, ov1[5] * alpha);
+                                ov1[6] = fma(pv, float((vw >> 24u) & 0xFu) - 8.0, ov1[6] * alpha);
+                                ov1[7] = fma(pv, float( vw >> 28u        ) - 8.0, ov1[7] * alpha);
+                            }
                         }
                     } else if (score - m_max > -18.0) {
                         float p = exp(score - m_max);
@@ -543,27 +593,41 @@ void main() {
                             uint vw = s_tile_v[lb + lane];
                             vec2 vp = unpackHalf2x16(s_tile_v[lb + n_nib_w + sc_w0]);
                             float pv = p * (sc_hi0 ? vp.y : vp.x);
-                            ov0[0] = fma(pv, float( vw         & 0xFu) - 8.0, ov0[0]);
-                            ov0[1] = fma(pv, float((vw >>  4u) & 0xFu) - 8.0, ov0[1]);
-                            ov0[2] = fma(pv, float((vw >>  8u) & 0xFu) - 8.0, ov0[2]);
-                            ov0[3] = fma(pv, float((vw >> 12u) & 0xFu) - 8.0, ov0[3]);
-                            ov0[4] = fma(pv, float((vw >> 16u) & 0xFu) - 8.0, ov0[4]);
-                            ov0[5] = fma(pv, float((vw >> 20u) & 0xFu) - 8.0, ov0[5]);
-                            ov0[6] = fma(pv, float((vw >> 24u) & 0xFu) - 8.0, ov0[6]);
-                            ov0[7] = fma(pv, float( vw >> 28u        ) - 8.0, ov0[7]);
+                            if (kv_i8) {
+                                ov0[0] = fma(pv, float( vw         & 0xFFu) - 128.0, ov0[0]);
+                                ov0[1] = fma(pv, float((vw >>  8u) & 0xFFu) - 128.0, ov0[1]);
+                                ov0[2] = fma(pv, float((vw >> 16u) & 0xFFu) - 128.0, ov0[2]);
+                                ov0[3] = fma(pv, float( vw >> 24u         ) - 128.0, ov0[3]);
+                            } else {
+                                ov0[0] = fma(pv, float( vw         & 0xFu) - 8.0, ov0[0]);
+                                ov0[1] = fma(pv, float((vw >>  4u) & 0xFu) - 8.0, ov0[1]);
+                                ov0[2] = fma(pv, float((vw >>  8u) & 0xFu) - 8.0, ov0[2]);
+                                ov0[3] = fma(pv, float((vw >> 12u) & 0xFu) - 8.0, ov0[3]);
+                                ov0[4] = fma(pv, float((vw >> 16u) & 0xFu) - 8.0, ov0[4]);
+                                ov0[5] = fma(pv, float((vw >> 20u) & 0xFu) - 8.0, ov0[5]);
+                                ov0[6] = fma(pv, float((vw >> 24u) & 0xFu) - 8.0, ov0[6]);
+                                ov0[7] = fma(pv, float( vw >> 28u        ) - 8.0, ov0[7]);
+                            }
                         }
                         if (is_act1) {
                             uint vw = s_tile_v[lb + lane + 32u];
                             vec2 vp = unpackHalf2x16(s_tile_v[lb + n_nib_w + sc_w1]);
                             float pv = p * (sc_hi1 ? vp.y : vp.x);
-                            ov1[0] = fma(pv, float( vw         & 0xFu) - 8.0, ov1[0]);
-                            ov1[1] = fma(pv, float((vw >>  4u) & 0xFu) - 8.0, ov1[1]);
-                            ov1[2] = fma(pv, float((vw >>  8u) & 0xFu) - 8.0, ov1[2]);
-                            ov1[3] = fma(pv, float((vw >> 12u) & 0xFu) - 8.0, ov1[3]);
-                            ov1[4] = fma(pv, float((vw >> 16u) & 0xFu) - 8.0, ov1[4]);
-                            ov1[5] = fma(pv, float((vw >> 20u) & 0xFu) - 8.0, ov1[5]);
-                            ov1[6] = fma(pv, float((vw >> 24u) & 0xFu) - 8.0, ov1[6]);
-                            ov1[7] = fma(pv, float( vw >> 28u        ) - 8.0, ov1[7]);
+                            if (kv_i8) {
+                                ov1[0] = fma(pv, float( vw         & 0xFFu) - 128.0, ov1[0]);
+                                ov1[1] = fma(pv, float((vw >>  8u) & 0xFFu) - 128.0, ov1[1]);
+                                ov1[2] = fma(pv, float((vw >> 16u) & 0xFFu) - 128.0, ov1[2]);
+                                ov1[3] = fma(pv, float( vw >> 24u         ) - 128.0, ov1[3]);
+                            } else {
+                                ov1[0] = fma(pv, float( vw         & 0xFu) - 8.0, ov1[0]);
+                                ov1[1] = fma(pv, float((vw >>  4u) & 0xFu) - 8.0, ov1[1]);
+                                ov1[2] = fma(pv, float((vw >>  8u) & 0xFu) - 8.0, ov1[2]);
+                                ov1[3] = fma(pv, float((vw >> 12u) & 0xFu) - 8.0, ov1[3]);
+                                ov1[4] = fma(pv, float((vw >> 16u) & 0xFu) - 8.0, ov1[4]);
+                                ov1[5] = fma(pv, float((vw >> 20u) & 0xFu) - 8.0, ov1[5]);
+                                ov1[6] = fma(pv, float((vw >> 24u) & 0xFu) - 8.0, ov1[6]);
+                                ov1[7] = fma(pv, float( vw >> 28u        ) - 8.0, ov1[7]);
+                            }
                         }
                     }
                 }
@@ -577,8 +641,8 @@ void main() {
                 uint abase  = b * pc.aout_tok_stride + qh * D;
                 uint qgbase = b * pc.q_tok_stride + qh * (D * 2u) + D;
                 if (lane < n_nib_w) {
-                    uint ob = lane << 3u;
-                    for (uint j = 0u; j < 8u; ++j) {
+                    uint ob = lane << e_sh;
+                    for (uint j = 0u; j < n_el; ++j) {
                         float o_val = ov0[j] * inv_l;
                         if ((pc.flags & 8u) != 0u) {
                             float g_val = q_in[qgbase + ob + j];
@@ -588,8 +652,8 @@ void main() {
                     }
                 }
                 if (is_act1) {
-                    uint ob = (lane + 32u) << 3u;
-                    for (uint j = 0u; j < 8u; ++j) {
+                    uint ob = (lane + 32u) << e_sh;
+                    for (uint j = 0u; j < n_el; ++j) {
                         float o_val = ov1[j] * inv_l;
                         if ((pc.flags & 8u) != 0u) {
                             float g_val = q_in[qgbase + ob + j];
@@ -605,12 +669,12 @@ void main() {
                     split_buf[sb + 1u] = l_sum;
                 }
                 if (lane < n_nib_w) {
-                    uint ob = sb + 2u + (lane << 3u);
-                    for (uint j = 0u; j < 8u; ++j) split_buf[ob + j] = ov0[j];
+                    uint ob = sb + 2u + (lane << e_sh);
+                    for (uint j = 0u; j < n_el; ++j) split_buf[ob + j] = ov0[j];
                 }
                 if (is_act1) {
-                    uint ob = sb + 2u + ((lane + 32u) << 3u);
-                    for (uint j = 0u; j < 8u; ++j) split_buf[ob + j] = ov1[j];
+                    uint ob = sb + 2u + ((lane + 32u) << e_sh);
+                    for (uint j = 0u; j < n_el; ++j) split_buf[ob + j] = ov1[j];
                 }
             }
         }

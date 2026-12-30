@@ -247,7 +247,8 @@
                     uint32_t flags = (L.has_qk_norm ? 1u : 0u) | (C.one_plus_w_norm ? 2u : 0u)
                                    | (L.has_qkv_bias ? 4u : 0u) | (C.has_q_gate ? 8u : 0u)
                                    | (C.has_v_norm ? 16u : 0u) | (L.k_eq_v ? 32u : 0u)
-                                   | (C.layer_rope_prop(li) ? 64u : 0u);
+                                   | (C.layer_rope_prop(li) ? 64u : 0u)
+                                   | (kv_int8 ? 256u : 0u);
                     AttnPrefillPC pfpc{0, kv_slot_base_u32(li, eff_slot), (uint32_t)pos0, (uint32_t)B, kv_layer_max_slots[li],
                                        (uint32_t)C.num_attention_heads, lnkv, lhd, lrd, flags,
                                        L.q_norm_off, L.k_norm_off, L.q_bias_off, L.k_bias_off, L.v_bias_off,
@@ -274,7 +275,8 @@
                     uint32_t flags = (L.has_qk_norm ? 1u : 0u) | (C.one_plus_w_norm ? 2u : 0u)
                                    | (L.has_qkv_bias ? 4u : 0u) | (C.has_q_gate ? 8u : 0u)
                                    | (C.has_v_norm ? 16u : 0u) | (L.k_eq_v ? 32u : 0u)
-                                   | (C.layer_rope_prop(li) ? 64u : 0u);
+                                   | (C.layer_rope_prop(li) ? 64u : 0u)
+                                   | (kv_int8 ? 256u : 0u);
                     uint32_t max_sp = MAX_ATTN_SPLITS;
                     if (const char* es = std::getenv("OROCHI_ATTN_SPLITS")) max_sp = (uint32_t)std::max(1, std::min((int)MAX_ATTN_SPLITS, std::atoi(es)));
                     uint32_t eff_t = (win_len > 0u) ? std::min<uint32_t>((uint32_t)pos + 1u, win_len) : ((uint32_t)pos + 1u);
@@ -282,7 +284,7 @@
                                       : ((eff_t >= 4096u) ? std::min(32u, max_sp)
                                       : ((eff_t >= 256u)  ? std::min(16u, max_sp) : 1u));
                     uint32_t G = (uint32_t)C.num_attention_heads / std::max(1u, lnkv);
-                    uint32_t g_chunks = (lhd == 128u) ? ((G + 15u) >> 4u) : ((G + 7u) >> 3u);
+                    uint32_t g_chunks = (lhd == 128u && !kv_int8) ? ((G + 15u) >> 4u) : ((G + 7u) >> 3u);
                     AttnPC apc{0, kv_slot_base_u32(li, eff_slot), (uint32_t)pos, kv_layer_max_slots[li],
                                (uint32_t)C.num_attention_heads, lnkv, lhd, lrd, flags,
                                L.q_norm_off, L.k_norm_off, L.q_bias_off, L.k_bias_off, L.v_bias_off,
@@ -631,7 +633,8 @@
                     uint32_t flags = (L.has_qk_norm ? 1u : 0u) | (C.one_plus_w_norm ? 2u : 0u)
                                    | (L.has_qkv_bias ? 4u : 0u) | (C.has_q_gate ? 8u : 0u)
                                    | (C.has_v_norm ? 16u : 0u) | (L.k_eq_v ? 32u : 0u)
-                                   | (C.layer_rope_prop(li) ? 64u : 0u);
+                                   | (C.layer_rope_prop(li) ? 64u : 0u)
+                                   | (kv_int8 ? 256u : 0u);
                     AttnPrefillPC pfpc{0, kv_slot_base_u32(li, eff_slot), (uint32_t)pos0, (uint32_t)B, kv_layer_max_slots[li],
                                        (uint32_t)C.num_attention_heads, lnkv, lhd, lrd, flags,
                                        L.q_norm_off, L.k_norm_off, L.q_bias_off, L.k_bias_off, L.v_bias_off,
@@ -655,7 +658,8 @@
                     uint32_t flags = (L.has_qk_norm ? 1u : 0u) | (C.one_plus_w_norm ? 2u : 0u)
                                    | (L.has_qkv_bias ? 4u : 0u) | (C.has_q_gate ? 8u : 0u)
                                    | (C.has_v_norm ? 16u : 0u) | (L.k_eq_v ? 32u : 0u)
-                                   | (C.layer_rope_prop(li) ? 64u : 0u);
+                                   | (C.layer_rope_prop(li) ? 64u : 0u)
+                                   | (kv_int8 ? 256u : 0u);
                     uint32_t max_sp = MAX_ATTN_SPLITS;
                     if (const char* es = std::getenv("OROCHI_ATTN_SPLITS")) max_sp = (uint32_t)std::max(1, std::min((int)MAX_ATTN_SPLITS, std::atoi(es)));
                     uint32_t eff_t = (win_len > 0u) ? std::min<uint32_t>((uint32_t)pos + 1u, win_len) : ((uint32_t)pos + 1u);
@@ -663,7 +667,7 @@
                                       : ((eff_t >= 4096u) ? std::min(32u, max_sp)
                                       : ((eff_t >= 256u)  ? std::min(16u, max_sp) : 1u));
                     uint32_t G = (uint32_t)C.num_attention_heads / std::max(1u, lnkv);
-                    uint32_t g_chunks = (lhd == 128u) ? ((G + 15u) >> 4u) : ((G + 7u) >> 3u);
+                    uint32_t g_chunks = (lhd == 128u && !kv_int8) ? ((G + 15u) >> 4u) : ((G + 7u) >> 3u);
                     AttnPC apc{0, kv_slot_base_u32(li, eff_slot), (uint32_t)pos, kv_layer_max_slots[li],
                                (uint32_t)C.num_attention_heads, lnkv,
                                lhd, lrd, flags,
@@ -1258,7 +1262,8 @@
                 uint32_t flags = (L.has_qk_norm ? 1u : 0u) | (C.one_plus_w_norm ? 2u : 0u)
                                | (L.has_qkv_bias ? 4u : 0u) | (C.has_q_gate ? 8u : 0u)
                                | (C.has_v_norm ? 16u : 0u) | (L.k_eq_v ? 32u : 0u)
-                               | (C.layer_rope_prop(li) ? 64u : 0u);
+                               | (C.layer_rope_prop(li) ? 64u : 0u)
+                               | (kv_int8 ? 256u : 0u);
                 AttnPrefillPC pfpc{0, kv_layer_base_u32[li], (uint32_t)pos0, (uint32_t)B, kv_layer_max_slots[li],
                                    (uint32_t)C.num_attention_heads, lnkv, lhd, lrd, flags,
                                    L.q_norm_off, L.k_norm_off, L.q_bias_off, L.k_bias_off, L.v_bias_off,
@@ -1609,12 +1614,13 @@
             uint32_t flags = (L.has_qk_norm ? 1u : 0u) | (C.one_plus_w_norm ? 2u : 0u)
                            | (L.has_qkv_bias ? 4u : 0u) | (C.has_q_gate ? 8u : 0u)
                            | (C.has_v_norm ? 16u : 0u) | (L.k_eq_v ? 32u : 0u)
-                           | (C.layer_rope_prop(li) ? 64u : 0u);
+                           | (C.layer_rope_prop(li) ? 64u : 0u)
+                           | (kv_int8 ? 256u : 0u);
             uint32_t eff_t = (win_len > 0u) ? std::min<uint32_t>(max_pos + 1u, win_len) : (max_pos + 1u);
             uint32_t n_splits = (eff_t >= 4096u) ? std::min(16u, max_batch_sp)
                               : ((eff_t >= 256u)  ? std::min(8u, max_batch_sp) : 1u);
             uint32_t G = (uint32_t)C.num_attention_heads / std::max(1u, lnkv);
-            uint32_t g_chunks = (lhd == 128u) ? ((G + 15u) >> 4u) : ((G + 7u) >> 3u);
+            uint32_t g_chunks = (lhd == 128u && !kv_int8) ? ((G + 15u) >> 4u) : ((G + 7u) >> 3u);
             AttnBatchSlotsPC aspc{
                 0u, kv_layer_base_u32[li], kv_slot_layer_stride_u32[li], kv_layer_max_slots[li],
                 (uint32_t)C.num_attention_heads, lnkv, lhd, lrd, flags,

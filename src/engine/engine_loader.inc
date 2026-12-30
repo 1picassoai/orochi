@@ -89,6 +89,12 @@
             }
             return specs;
         };
+        // Auto-enable 8-bit Rademacher-FWHT KV cache on QKV-bias models without QK-Norm (e.g. Qwen2/Qwen2.5)
+        // where |k_bias| reaches 200+ and symmetric 4-bit K quantization collapses attention scores.
+        kv_int8 = (tmp_cfg.has_qkv_bias && !tmp_cfg.has_qk_norm && tmp_cfg.max_head_dim() <= 256);
+        if (const char* k8_env = std::getenv("OROCHI_KV_INT8")) {
+            if (*k8_env) kv_int8 = (std::atoi(k8_env) != 0) && (tmp_cfg.max_head_dim() <= 256);
+        }
         auto est_kv_bytes_fn = [&](const ModelConfig& cfg, int mctx) -> uint64_t {
             uint64_t tot = 0;
             for (int li = 0; li < cfg.num_hidden_layers; ++li) {
@@ -96,7 +102,7 @@
                 int d = cfg.layer_head_dim(li);
                 int nkv = cfg.layer_n_kv(li);
                 int slots = (cfg.is_sliding_layer(li) && cfg.sliding_window > 0) ? cfg.sliding_window : mctx;
-                uint64_t hb = (uint64_t)((d / 8) + (d / 64)) * 4ULL;
+                uint64_t hb = (uint64_t)((kv_int8 ? (d / 4) : (d / 8)) + (d / 64)) * 4ULL;
                 tot += (uint64_t)slots * (uint64_t)nkv * hb * 2ULL * (uint64_t)num_slots;
             }
             return std::max<uint64_t>(512ULL, tot);
@@ -108,17 +114,17 @@
         const int kv_slab_limit = (num_slots > 1) ? MAX_KV_SLABS : 1;
         while (max_ctx > 2048) {
             KvLayoutPlan test_plan = plan_multi_slot_kv_layout(
-                build_kv_specs(tmp_cfg, max_ctx, false), num_slots, max_ssbo_range, kv_slab_limit);
+                build_kv_specs(tmp_cfg, max_ctx, false), num_slots, max_ssbo_range, kv_slab_limit, kv_int8);
             if (test_plan.fits) break;
             max_ctx = (max_ctx * 3) / 4;
             max_ctx = std::max(2048, (max_ctx / 256) * 256);
         }
         uint64_t kv_bytes = est_kv_bytes_fn(tmp_cfg, max_ctx);
         // Tiered KV-Vault (Hot VRAM Window + Compressed 2-bit CPU Vault + Quest Top-K Recall):
-        // Keeps hot window in fast GDDR6 VRAM for flat tok/s across 10K-100K+ context! (Single-slot only.)
+        // Keeps hot window in fast GDDR6 VRAM for flat tok/s across 10K-100K+ context! (Single-slot 4-bit only.)
         kv_vault.active = false;
         kv_vault.configure_from_env(max_ctx);
-        bool allow_vault = (num_slots == 1);
+        bool allow_vault = (num_slots == 1) && !kv_int8;
         if (allow_vault) {
             if (const char* kvv = std::getenv("OROCHI_KV_VAULT")) allow_vault = (std::atoi(kvv) != 0);
         }
@@ -1349,7 +1355,7 @@
         }
 
         KvLayoutPlan kv_plan = plan_multi_slot_kv_layout(
-            build_kv_specs(C, max_ctx, kv_vault.active), num_slots, max_ssbo_range, kv_slab_limit);
+            build_kv_specs(C, max_ctx, kv_vault.active), num_slots, max_ssbo_range, kv_slab_limit, kv_int8);
         kv_layer_base_u32        = std::move(kv_plan.layer_base_u32);
         kv_layer_max_slots       = std::move(kv_plan.layer_max_slots);
         kv_slot_layer_stride_u32 = std::move(kv_plan.slot_layer_stride_u32);
@@ -1384,12 +1390,14 @@
                    kv_vault.hot_limit, (double)(kv_sz * 2ULL) / 1048576.0,
                    kv_vault.v_bits, kv_vault.page_size, kv_vault.recall_top_k, max_ctx, kv_vault.recall_stride);
         } else if (num_slots > 1) {
-            printf("[OROCHI KV-CACHE] Multi-Slot 4-bit S4 KV: slots=%d x ctx=%d (%d slab%s) -> %.2f GiB (%s)\n",
+            printf("[OROCHI KV-CACHE] Multi-Slot %s KV: slots=%d x ctx=%d (%d slab%s) -> %.2f GiB (%s)\n",
+                   kv_int8 ? "8-bit RadFWHT INT8" : "4-bit S4",
                    num_slots, max_ctx, num_kv_slabs, num_kv_slabs > 1 ? "s" : "",
                    (double)(kv_sz * 2ULL) / 1073741824.0,
                    kv_on_host ? "Zero-Copy Host-Mapped PCIe" : "100% GPU VRAM Resident");
         } else {
-            printf("[OROCHI KV-CACHE] 4-bit S4 KV: ctx=%d -> %.2f GiB (%s)\n",
+            printf("[OROCHI KV-CACHE] %s KV: ctx=%d -> %.2f GiB (%s)\n",
+                   kv_int8 ? "8-bit RadFWHT INT8" : "4-bit S4",
                    max_ctx, (double)(kv_sz * 2ULL) / 1073741824.0,
                    kv_on_host ? "Zero-Copy Host-Mapped PCIe · 0.00 GiB VRAM stolen from weights!" : "100% GPU VRAM Resident");
         }

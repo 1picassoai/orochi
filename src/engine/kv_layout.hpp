@@ -55,7 +55,8 @@ inline KvLayoutPlan plan_multi_slot_kv_layout(
     const std::vector<KvLayerSpec>& layers,
     int num_slots,
     uint64_t max_storage_buffer_range,
-    int max_slabs = KvLayoutPlan::MAX_KV_SLABS) {
+    int max_slabs = KvLayoutPlan::MAX_KV_SLABS,
+    bool kv_int8 = false) {
     KvLayoutPlan plan{};
     plan.num_slots      = std::max(1, num_slots);
     plan.max_slab_bytes = compute_kv_max_slab_bytes(max_storage_buffer_range);
@@ -71,7 +72,9 @@ inline KvLayoutPlan plan_multi_slot_kv_layout(
     for (size_t li = 0; li < L; ++li) {
         const auto& ls = layers[li];
         if (ls.is_linear) continue;
-        const uint64_t hs = (uint64_t)((ls.head_dim / 8) + (ls.head_dim / 64));
+        const uint64_t hs = kv_int8
+            ? (uint64_t)((ls.head_dim / 4) + (ls.head_dim / 64))
+            : (uint64_t)((ls.head_dim / 8) + (ls.head_dim / 64));
         const uint64_t slot_stride_u32 = (uint64_t)ls.n_kv * (uint64_t)ls.per_slot_tokens * hs;
         const uint64_t layer_tot_u32   = slot_stride_u32 * (uint64_t)plan.num_slots;
 

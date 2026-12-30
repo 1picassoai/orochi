@@ -644,7 +644,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                << ",\"brain\":\"" << json_escape(eng.has_brain() ? eng.brain_name : "") << "\""
                << ",\"brain_tokens\":" << (eng.has_brain() ? eng.brain_base_tok_ids.size() : 0)
                << ",\"brain_mount_ms\":" << mbuf
-               << ",\"kv_mode\":\"" << (eng.kv_vault.active ? "kv_vault_vram" : (eng.kv_on_host ? "host_pcie_4bit" : "gpu_vram_4bit")) << "\"}";
+               << ",\"kv_mode\":\"" << (eng.kv_vault.active ? "kv_vault_vram" : (eng.kv_on_host ? (eng.kv_int8 ? "host_pcie_int8" : "host_pcie_4bit") : (eng.kv_int8 ? "gpu_vram_int8" : "gpu_vram_4bit"))) << "\"}";
             reply_http(200, os.str()); continue;
         }
         if (req.rfind("GET /props", 0) == 0) {
