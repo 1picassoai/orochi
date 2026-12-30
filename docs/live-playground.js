@@ -5,6 +5,7 @@
   var input = document.getElementById("live-pg-input");
   var runBtn = document.getElementById("live-pg-run");
   var stopBtn = document.getElementById("live-pg-stop");
+  var clearBtn = document.getElementById("live-pg-clear");
   var outputEl = document.getElementById("live-pg-output");
   var statusDot = document.getElementById("live-pg-dot");
   var badgeEl = document.getElementById("live-pg-badge");
@@ -18,7 +19,7 @@
 
   var SNIPPETS = {
     curl:
-      'curl -sS https://orochi.juvina.ai/api/live-chat -H "Content-Type: application/json" -d \'{"messages":[{"role":"user","content":"Write a C++17 lock-free ring buffer"}],"max_tokens":256}\'',
+      'curl -sS https://orochi.juvina.ai/api/live-chat -H "Content-Type: application/json" -d \'{"messages":[{"role":"user","content":"Build a React pricing card with Tailwind CSS"}],"max_tokens":256}\'',
     claude:
       "export ANTHROPIC_BASE_URL=https://orochi.juvina.ai/api ANTHROPIC_API_KEY=orochi && claude --model orochi",
   };
@@ -30,21 +31,6 @@
   var liveGpuLabel = "RTX 4090 24GB";
   var chatHistory = [];
 
-  function formatTranscript(pendingPrompt, pendingReply) {
-    var parts = [];
-    for (var i = 0; i < chatHistory.length; i++) {
-      var m = chatHistory[i];
-      parts.push((m.role === "user" ? "You: " : "OROCHI: ") + m.content);
-    }
-    if (pendingPrompt) {
-      parts.push("You: " + pendingPrompt);
-    }
-    if (typeof pendingReply === "string") {
-      parts.push("OROCHI: " + pendingReply);
-    }
-    return parts.join("\n\n");
-  }
-
   function stopReveal() {
     if (revealTimer) {
       window.clearInterval(revealTimer);
@@ -55,27 +41,16 @@
   function setBusy(busy) {
     if (runBtn) {
       runBtn.disabled = busy;
-      runBtn.textContent = busy ? "Running..." : "Run";
+      runBtn.textContent = busy ? "Thinking..." : "Send";
     }
-    if (stopBtn) {
-      stopBtn.hidden = !busy;
-    }
-    if (statusDot) {
-      statusDot.classList.toggle("is-pulsing", busy);
-    }
+    if (stopBtn) stopBtn.hidden = !busy;
+    if (statusDot) statusDot.classList.toggle("is-pulsing", busy);
   }
 
   function setBadge(text, isError) {
     if (!badgeEl) return;
     badgeEl.textContent = text;
     badgeEl.classList.toggle("is-error", Boolean(isError));
-  }
-
-  function setOutput(text, isMuted) {
-    if (!outputEl) return;
-    outputEl.textContent = text;
-    outputEl.classList.toggle("is-placeholder", Boolean(isMuted));
-    outputEl.scrollTop = outputEl.scrollHeight;
   }
 
   function updateCopyButton(text) {
@@ -85,24 +60,142 @@
     copyOutBtn.disabled = !lastResponseText;
   }
 
-  function revealSmoothly(fullText, onDone) {
-    stopReveal();
-    if (!fullText) {
-      setOutput("", false);
-      if (onDone) onDone();
+  function copyPlainText(text, btn) {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        if (!btn) return;
+        var prev = btn.textContent;
+        btn.textContent = "Copied";
+        window.setTimeout(function () {
+          btn.textContent = prev;
+        }, 1200);
+      });
+    }
+  }
+
+  function appendFormattedAssistantContent(container, text) {
+    var src = String(text || "");
+    var parts = src.split("```");
+    for (var i = 0; i < parts.length; i++) {
+      var seg = parts[i];
+      if (!seg) continue;
+      if (i % 2 === 0) {
+        var trimmed = seg.replace(/^\n+|\n+$/g, "");
+        if (!trimmed) continue;
+        var p = document.createElement("p");
+        p.className = "pg-prose";
+        p.textContent = trimmed;
+        container.appendChild(p);
+      } else {
+        var nl = seg.indexOf("\n");
+        var lang = "code";
+        var code = seg;
+        if (nl !== -1 && nl < 24) {
+          var maybeLang = seg.slice(0, nl).trim();
+          if (/^[a-zA-Z0-9_+#.-]+$/.test(maybeLang)) {
+            lang = maybeLang;
+            code = seg.slice(nl + 1);
+          }
+        }
+        code = code.replace(/\n$/, "");
+
+        var card = document.createElement("div");
+        card.className = "pg-code-card";
+
+        var head = document.createElement("div");
+        head.className = "pg-code-head";
+
+        var langSpan = document.createElement("span");
+        langSpan.textContent = lang;
+        head.appendChild(langSpan);
+
+        var cbtn = document.createElement("button");
+        cbtn.type = "button";
+        cbtn.className = "copy-btn";
+        cbtn.textContent = "Copy";
+        (function (codeText, buttonEl) {
+          buttonEl.addEventListener("click", function () {
+            copyPlainText(codeText, buttonEl);
+          });
+        })(code, cbtn);
+        head.appendChild(cbtn);
+
+        var pre = document.createElement("pre");
+        pre.className = "pg-code-body";
+        pre.textContent = code;
+
+        card.appendChild(head);
+        card.appendChild(pre);
+        container.appendChild(card);
+      }
+    }
+  }
+
+  function renderChat(pendingPrompt, pendingReply) {
+    if (!outputEl) return;
+    while (outputEl.firstChild) {
+      outputEl.removeChild(outputEl.firstChild);
+    }
+
+    var all = chatHistory.slice();
+    if (pendingPrompt) {
+      all.push({ role: "user", content: pendingPrompt });
+    }
+    if (typeof pendingReply === "string") {
+      all.push({ role: "assistant", content: pendingReply });
+    }
+
+    if (clearBtn) {
+      clearBtn.hidden = all.length === 0;
+    }
+
+    if (all.length === 0) {
+      outputEl.classList.add("is-empty");
+      var empty = document.createElement("div");
+      empty.className = "pg-empty-state";
+      var t = document.createElement("span");
+      t.className = "pg-empty-title";
+      t.textContent = "Ready on live OROCHI GPU";
+      var s = document.createElement("span");
+      s.className = "pg-empty-sub";
+      s.textContent =
+        "Pick any starter above or ask for React, Tailwind, TypeScript, Node.js, Python, or SQL below.";
+      empty.appendChild(t);
+      empty.appendChild(s);
+      outputEl.appendChild(empty);
       return;
     }
-    var idx = 0;
-    var step = Math.max(8, Math.ceil(fullText.length / 45));
-    setOutput("", false);
-    revealTimer = window.setInterval(function () {
-      idx = Math.min(fullText.length, idx + step);
-      setOutput(fullText.slice(0, idx), false);
-      if (idx >= fullText.length) {
-        stopReveal();
-        if (onDone) onDone();
+
+    outputEl.classList.remove("is-empty");
+
+    for (var i = 0; i < all.length; i++) {
+      var msg = all[i];
+      var wrap = document.createElement("div");
+      wrap.className =
+        "pg-msg " + (msg.role === "user" ? "pg-msg-user" : "pg-msg-assistant");
+
+      var lbl = document.createElement("span");
+      lbl.className = "pg-msg-label";
+      lbl.textContent = msg.role === "user" ? "You" : "OROCHI";
+      wrap.appendChild(lbl);
+
+      if (msg.role === "user") {
+        var ub = document.createElement("div");
+        ub.className = "pg-bubble-user";
+        ub.textContent = msg.content;
+        wrap.appendChild(ub);
+      } else {
+        var ab = document.createElement("div");
+        ab.className = "pg-bubble-assistant";
+        appendFormattedAssistantContent(ab, msg.content || "...");
+        wrap.appendChild(ab);
       }
-    }, 14);
+
+      outputEl.appendChild(wrap);
+    }
+
+    outputEl.scrollTop = outputEl.scrollHeight;
   }
 
   function parseSseText(raw) {
@@ -152,14 +245,14 @@
     setBusy(true);
     updateCopyButton("");
     setBadge("Streaming from OROCHI · Vulkan 1.2...", false);
-    setOutput(formatTranscript(clean, "..."), false);
+    renderChat(clean, "Generating...");
 
     var t0 = performance.now();
     var reqMessages = [
       {
         role: "system",
         content:
-          "You are OROCHI, a concise systems and software engineering assistant. Answer clearly with clean, working code when asked.",
+          "You are OROCHI, a sharp, modern full-stack software engineering assistant. Give concise, production-ready code with clean fenced code blocks.",
       },
     ];
     var recent = chatHistory.slice(-6);
@@ -213,9 +306,13 @@
           function pump() {
             return reader.read().then(function (step) {
               if (step.done) {
-                var elapsedSec = Math.max(0.05, ((lastChunkAt || performance.now()) - (firstChunkAt || t0)) / 1000);
+                var elapsedSec = Math.max(
+                  0.05,
+                  ((lastChunkAt || performance.now()) - (firstChunkAt || t0)) / 1000
+                );
                 var tps = headerTps > 0 ? headerTps : Number((liveChunks / elapsedSec).toFixed(1));
-                var ttft = headerTtft > 0 ? headerTtft : Math.round((firstChunkAt || performance.now()) - t0);
+                var ttft =
+                  headerTtft > 0 ? headerTtft : Math.round((firstChunkAt || performance.now()) - t0);
                 return {
                   text: streamed,
                   tps: tps,
@@ -257,7 +354,7 @@
                 nl = sseBuf.indexOf("\n");
               }
               if (added && readCalls > 1) {
-                setOutput(formatTranscript(clean, streamed), false);
+                renderChat(clean, streamed);
               }
               return pump();
             });
@@ -305,30 +402,28 @@
           var ttftStr = result.ttft > 0 ? " · TTFT " + result.ttft + " ms" : "";
           metaEl.textContent = result.model + " · " + result.gpu + ttftStr;
         }
-        updateCopyButton(result.text);
+        var fullReply = result.text || "(empty response)";
+        updateCopyButton(fullReply);
 
         if (result.wasBuffered) {
-          var prefix = formatTranscript(clean, "");
           stopReveal();
-          var fullReply = result.text || "(empty response)";
           var idx = 0;
-          var step = Math.max(8, Math.ceil(fullReply.length / 45));
-          setOutput(prefix, false);
+          var step = Math.max(12, Math.ceil(fullReply.length / 40));
           revealTimer = window.setInterval(function () {
             idx = Math.min(fullReply.length, idx + step);
-            setOutput(prefix + fullReply.slice(0, idx), false);
+            renderChat(clean, fullReply.slice(0, idx));
             if (idx >= fullReply.length) {
               stopReveal();
               chatHistory.push({ role: "user", content: clean });
               chatHistory.push({ role: "assistant", content: fullReply });
+              renderChat(null, null);
               setBusy(false);
             }
           }, 14);
         } else {
-          var replyText = result.text || "(empty response)";
           chatHistory.push({ role: "user", content: clean });
-          chatHistory.push({ role: "assistant", content: replyText });
-          setOutput(formatTranscript(null, null), false);
+          chatHistory.push({ role: "assistant", content: fullReply });
+          renderChat(null, null);
           setBusy(false);
         }
       })
@@ -341,7 +436,7 @@
           return;
         }
         setBadge("Endpoint busy · Retry shortly", true);
-        setOutput((err && err.message) || "Could not reach live OROCHI GPU endpoint.", true);
+        renderChat(clean, (err && err.message) || "Could not reach live OROCHI GPU endpoint.");
       });
   }
 
@@ -372,11 +467,20 @@
     });
   }
 
+  if (clearBtn) {
+    clearBtn.addEventListener("click", function () {
+      stopReveal();
+      chatHistory = [];
+      updateCopyButton("");
+      setBadge("Powered by OROCHI · Vulkan 1.2", false);
+      renderChat(null, null);
+    });
+  }
+
   for (var c = 0; c < chips.length; c++) {
     chips[c].addEventListener("click", function () {
       var promptText = this.getAttribute("data-pg-chip") || "";
-      if (!promptText || !input) return;
-      input.value = promptText;
+      if (!promptText) return;
       runPrompt(promptText);
     });
   }
@@ -395,74 +499,56 @@
     });
   }
 
-  function hydrateLiveStatus() {
-    fetch("/api/live-chat", { method: "GET", headers: { Accept: "application/json" } })
+  function hydrateLiveRepo() {
+    fetch("/api/repo", { headers: { Accept: "application/json" } })
       .then(function (r) {
         return r.ok ? r.json() : null;
       })
-      .then(function (d) {
-        if (!d) return;
-        if (d.model) liveModelLabel = d.model;
-        if (d.gpu) liveGpuLabel = d.gpu;
-        if (metaEl) {
-          metaEl.textContent =
-            liveModelLabel + " · " + liveGpuLabel + " · " + (d.slots || 32) + " concurrent slots";
-        }
-        if (d.ok) {
-          setBadge("Live · Powered by OROCHI · Vulkan 1.2", false);
-        }
-      })
-      .catch(function () {});
-  }
-
-  function hydrateRepoPanel() {
-    fetch("/api/repo", { method: "GET", headers: { Accept: "application/json" } })
-      .then(function (r) {
-        return r.ok ? r.json() : null;
-      })
-      .then(function (d) {
-        if (!d || !d.ok) return;
+      .then(function (data) {
+        if (!data) return;
         var starsEl = document.getElementById("repo-stars-val");
         var forksEl = document.getElementById("repo-forks-val");
-        var tagEl = document.getElementById("repo-release-tag");
+        var relEl = document.getElementById("repo-release-tag");
         var licEl = document.getElementById("repo-license-tag");
-        var commitLink = document.getElementById("repo-latest-commit");
-        var commitSha = document.getElementById("repo-commit-sha");
-        var commitMsg = document.getElementById("repo-commit-msg");
-
-        if (starsEl && typeof d.stars === "number") {
-          starsEl.textContent = d.stars.toLocaleString("en-GB");
+        if (starsEl && typeof data.stars === "number") {
+          starsEl.textContent = data.stars.toLocaleString();
         }
-        if (forksEl && typeof d.forks === "number") {
-          forksEl.textContent = d.forks.toLocaleString("en-GB");
+        if (forksEl && typeof data.forks === "number") {
+          forksEl.textContent = data.forks.toLocaleString();
         }
-        if (tagEl && d.latest_release && d.latest_release.tag) {
-          tagEl.textContent = d.latest_release.tag;
+        if (relEl && data.release_tag) {
+          relEl.textContent = data.release_tag;
         }
-        if (licEl && d.license) {
-          licEl.textContent = d.license;
-        }
-        if (commitSha && d.latest_commit && d.latest_commit.sha) {
-          commitSha.textContent = d.latest_commit.sha;
-        }
-        if (commitMsg && d.latest_commit && d.latest_commit.message) {
-          commitMsg.textContent = d.latest_commit.message;
-        }
-        if (commitLink && d.latest_commit && d.latest_commit.url) {
-          commitLink.href = d.latest_commit.url;
+        if (licEl && data.license) {
+          licEl.textContent = data.license;
         }
       })
       .catch(function () {});
   }
 
-  function init() {
-    hydrateLiveStatus();
-    hydrateRepoPanel();
+  function hydrateLiveHealth() {
+    fetch("/api/live-chat", { headers: { Accept: "application/json" } })
+      .then(function (r) {
+        return r.ok ? r.json() : null;
+      })
+      .then(function (data) {
+        if (!data || !data.ok) return;
+        if (data.model) liveModelLabel = data.model;
+        if (data.gpu) liveGpuLabel = data.gpu;
+        if (metaEl) {
+          metaEl.textContent =
+            liveModelLabel +
+            " · " +
+            liveGpuLabel +
+            " · " +
+            (data.slots || 32) +
+            " concurrent users";
+        }
+        setBadge("Live · Powered by OROCHI · Vulkan 1.2", false);
+      })
+      .catch(function () {});
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
-  }
+  hydrateLiveRepo();
+  hydrateLiveHealth();
 })();

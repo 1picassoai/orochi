@@ -75,16 +75,31 @@
                 <span class="pg-live-dot" id="live-pg-dot" aria-hidden="true"></span>
                 <span class="mono" id="live-pg-badge">Powered by OROCHI · Vulkan 1.2</span>
               </div>
-              <button type="button" class="copy-btn" id="live-pg-copy-out" data-copy="" disabled>Copy Output</button>
+              <div class="pg-topbar-actions">
+                <button type="button" class="copy-btn" id="live-pg-clear" hidden>Clear</button>
+                <button type="button" class="copy-btn" id="live-pg-copy-out" data-copy="" disabled>Copy Reply</button>
+              </div>
             </div>
 
-            <div class="pg-chips" role="group" aria-label="Instant coding prompts">
-              <button type="button" class="pg-chip" data-pg-chip="Write a lock-free ring buffer in C++17">Write a lock-free ring buffer in C++17</button>
-              <button type="button" class="pg-chip" data-pg-chip="Explain Vulkan subgroups">Explain Vulkan subgroups</button>
-              <button type="button" class="pg-chip" data-pg-chip="Build a Python async rate limiter">Build a Python async rate limiter</button>
+            <div class="pg-chips" role="group" aria-label="Popular developer prompts">
+              <button type="button" class="pg-chip" data-pg-chip="Build a clean dark pricing card component in React and Tailwind CSS"><span class="pg-chip-tag">React</span>Pricing card component</button>
+              <button type="button" class="pg-chip" data-pg-chip="Build a responsive Tailwind CSS navbar with a mobile slide-over menu"><span class="pg-chip-tag">Tailwind</span>Responsive navbar</button>
+              <button type="button" class="pg-chip" data-pg-chip="Write a type-safe TypeScript fetch wrapper with timeout and exponential retry"><span class="pg-chip-tag">TS</span>Typed fetch with retry</button>
+              <button type="button" class="pg-chip" data-pg-chip="Write clean Express.js JWT authentication middleware in Node.js with TypeScript"><span class="pg-chip-tag">Node</span>Express JWT auth</button>
+              <button type="button" class="pg-chip" data-pg-chip="Create a FastAPI endpoint in Python with Pydantic validation and async error handling"><span class="pg-chip-tag">Python</span>FastAPI + Pydantic</button>
+              <button type="button" class="pg-chip" data-pg-chip="Write a Next.js App Router streaming chat API route handler in TypeScript"><span class="pg-chip-tag">Next.js</span>Streaming API route</button>
+              <button type="button" class="pg-chip" data-pg-chip="Write a PostgreSQL query to find the top 10 customers by monthly revenue with growth percentage"><span class="pg-chip-tag">SQL</span>Top 10 revenue query</button>
+              <button type="button" class="pg-chip" data-pg-chip="Create a smooth CSS shimmer skeleton loader card with zero dependencies"><span class="pg-chip-tag">CSS</span>Shimmer skeleton</button>
+              <button type="button" class="pg-chip" data-pg-chip="Write clean JavaScript validators for email, URL, and UK postcode with examples"><span class="pg-chip-tag">JS</span>Email &amp; UK postcode</button>
+              <button type="button" class="pg-chip" data-pg-chip="Give me the exact Git commands to safely squash my last 5 commits and force-push with lease"><span class="pg-chip-tag">Git</span>Squash last 5 commits</button>
             </div>
 
-            <pre class="pg-output is-placeholder mono" id="live-pg-output" aria-live="polite">Pick a coding prompt above or type your own below to stream live tokens from OROCHI on Vulkan 1.2.</pre>
+            <div class="pg-chat is-empty" id="live-pg-output" aria-live="polite">
+              <div class="pg-empty-state">
+                <span class="pg-empty-title">Ready on live OROCHI GPU</span>
+                <span class="pg-empty-sub">Pick any starter above or ask for React, Tailwind, TypeScript, Node.js, Python, or SQL below.</span>
+              </div>
+            </div>
 
             <form class="pg-form" id="live-pg-form">
               <label class="sr-only" for="live-pg-input">Prompt for live OROCHI endpoint</label>
@@ -93,11 +108,11 @@
                 class="pg-textarea"
                 rows="2"
                 maxlength="2000"
-                placeholder="Ask OROCHI to write C++17, Rust, Python, SQL, or explain GPU kernels..."
+                placeholder="Ask OROCHI to build a React component, Tailwind layout, TypeScript helper, Node API, or Python script..."
               ></textarea>
               <div class="pg-form-actions">
                 <button type="button" class="btn btn-secondary btn-sm" id="live-pg-stop" hidden>Stop</button>
-                <button type="submit" class="btn btn-primary btn-sm" id="live-pg-run">Run</button>
+                <button type="submit" class="btn btn-primary btn-sm" id="live-pg-run">Send</button>
               </div>
             </form>
 
@@ -110,12 +125,12 @@
                 </div>
               </div>
               <div class="mini-copy-line">
-                <code class="mono" id="live-pg-snip-code">curl -sS https://orochi.juvina.ai/api/live-chat -H "Content-Type: application/json" -d '{"messages":[{"role":"user","content":"Write a C++17 lock-free ring buffer"}],"max_tokens":256}'</code>
+                <code class="mono" id="live-pg-snip-code">curl -sS https://orochi.juvina.ai/api/live-chat -H "Content-Type: application/json" -d '{"messages":[{"role":"user","content":"Build a React pricing card with Tailwind CSS"}],"max_tokens":256}'</code>
                 <button
                   type="button"
                   class="copy-btn"
                   id="live-pg-snip-copy"
-                  data-copy='curl -sS https://orochi.juvina.ai/api/live-chat -H "Content-Type: application/json" -d &apos;{"messages":[{"role":"user","content":"Write a C++17 lock-free ring buffer"}],"max_tokens":256}&apos;'
+                  data-copy='curl -sS https://orochi.juvina.ai/api/live-chat -H "Content-Type: application/json" -d &apos;{"messages":[{"role":"user","content":"Build a React pricing card with Tailwind CSS"}],"max_tokens":256}&apos;'
                 >Copy</button>
               </div>
             </div>
