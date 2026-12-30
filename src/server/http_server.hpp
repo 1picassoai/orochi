@@ -2,6 +2,7 @@
 // http_server.hpp — OpenAI (/v1/*) + Ollama (/api/*) + llama-server (/health, /props) + Zero-Leak Hot-Switch HTTP Server
 #include "http_common.hpp"
 #include "chat_format.hpp"
+#include "anthropic_api.hpp"
 #include "ollama_api.hpp"
 #include "orochi_studio_ui.hpp"
 #include "../decision.hpp"
@@ -218,7 +219,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
     printf("[OROCHI v%s SERVER] Live on http://%s:%d\n",
            OROCHI_VERSION,
            (scfg.host == "0.0.0.0") ? "127.0.0.1" : scfg.host.c_str(), scfg.port);
-    printf("  Routes: OpenAI (/v1/*) · Ollama (/api/*) · Health (/health,/v1/status) · Repo Brains (/api/brains,/api/brain/mount,/api/brain/reset) · Hot-Switch (/api/switch)\n");
+    printf("  Routes: OpenAI (/v1/*) · Anthropic (/v1/messages) · Ollama (/api/*) · Health (/health,/v1/status) · Repo Brains (/api/brains,/api/brain/mount,/api/brain/reset) · Hot-Switch (/api/switch)\n");
     if (use_batch_sched) {
         printf("  Batching: Continuous Batching ACTIVE (slots=%d x ctx=%d | MaxB=%d | KV Slabs=%d | 1-Pass Batched Decode)\n",
                eng.active_num_slots(), eng.max_ctx_per_slot(), eng.max_decode_batch_size(), eng.num_kv_slabs);
@@ -343,7 +344,8 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
         return 0;
     };
 
-    auto prefill_tokens_locked = [&](oro_sock_t sock, const std::vector<int>& tok_ids, size_t start_pos, bool& cancelled) {
+    auto prefill_tokens_locked = [&](oro_sock_t sock, const std::vector<int>& tok_ids, size_t start_pos, bool& cancelled,
+                                     const std::function<bool()>& on_prefill_tick = nullptr) {
         cancelled = false;
         eng.cancel_requested.store(false, std::memory_order_relaxed);
         const int pbs = eng.prefill_batch_size();
@@ -361,6 +363,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
             size_t i = start_pos;
             while (i < batch_end) {
                 if (sock != ORO_INVALID_SOCK && oro_client_disconnected(sock)) { cancelled = true; break; }
+                if (on_prefill_tick && !on_prefill_tick()) { cancelled = true; break; }
                 if (do_probe && ((i - start_pos) % std::max<size_t>(1, p_stride) < 8) && eng.prompt_hm_toks < p_target) {
                     eng.probe_prompt_hm = true; eng.step(tok_ids[i], (int)i, true); eng.probe_prompt_hm = false; eng.prompt_hm_toks++;
                     i++;
@@ -375,6 +378,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                 if (eng.kv_vault.has_vault_pages()) {
                     for (; i < pf_end; ++i) {
                         if ((i & 7u) == 0u && sock != ORO_INVALID_SOCK && oro_client_disconnected(sock)) { cancelled = true; break; }
+                        if ((i & 7u) == 0u && on_prefill_tick && !on_prefill_tick()) { cancelled = true; break; }
                         eng.step(tok_ids[i], (int)i, true);
                     }
                     eng.kv_vault.fresh_decode_tokens = 0u;
@@ -382,6 +386,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                 } else {
                     while (i < pf_end) {
                         if (sock != ORO_INVALID_SOCK && oro_client_disconnected(sock)) { cancelled = true; break; }
+                        if (on_prefill_tick && !on_prefill_tick()) { cancelled = true; break; }
                         int bs = (int)std::min<size_t>((size_t)pbs, pf_end - i);
                         if (eng.model.cfg.is_moe) eng.prefill_moe_batch(&tok_ids[i], bs, (int)i);
                         else                      eng.verify_batch(&tok_ids[i], bs, (int)i, true, nullptr);
@@ -392,6 +397,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
         } else {
             for (size_t i = start_pos; i + 1 < tok_ids.size(); ++i) {
                 if ((i & 15u) == 0u && sock != ORO_INVALID_SOCK && oro_client_disconnected(sock)) { cancelled = true; break; }
+                if ((i & 15u) == 0u && on_prefill_tick && !on_prefill_tick()) { cancelled = true; break; }
                 if (do_probe && (i % p_stride == 0) && eng.prompt_hm_toks < p_target) {
                     eng.probe_prompt_hm = true; eng.step(tok_ids[i], (int)i, true); eng.probe_prompt_hm = false; eng.prompt_hm_toks++;
                 } else { eng.step(tok_ids[i], (int)i, true); }
@@ -415,8 +421,10 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
     auto run_decode_loop_locked = [&](int first_tok, int pos0, int max_tok,
                                       const std::function<bool(int)>& on_token,
                                       int* out_dup_trim_toks = nullptr,
-                                      bool started_in_think = false) -> bool {
+                                      bool started_in_think = false,
+                                      bool* out_hit_eos = nullptr) -> bool {
         if (out_dup_trim_toks) *out_dup_trim_toks = 0;
+        if (out_hit_eos) *out_hit_eos = false;
         std::vector<int> gen_hist;
         gen_hist.reserve(std::min(max_tok, 4096));
         int think_end_id = -1;
@@ -478,7 +486,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
             std::vector<int> emitted;
             bool stop_hit = false;
             while (n_gen < max_tok && pos_cur < eng.max_ctx - 1 && !stop_hit) {
-                if (is_eos(eng.model.cfg, nxt)) break;
+                if (is_eos(eng.model.cfg, nxt)) { if (out_hit_eos) *out_hit_eos = true; break; }
                 if (!on_token(nxt)) return false;
                 if (in_think) { if (nxt == think_end_id) in_think = false; else think_toks++; }
                 gen_hist.push_back(nxt);
@@ -494,7 +502,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                 pos_cur += (int)emitted.size();
                 for (size_t ei = 0; ei + 1 < emitted.size(); ++ei) {
                     int t_em = emitted[ei];
-                    if (is_eos(eng.model.cfg, t_em)) { stop_hit = true; break; }
+                    if (is_eos(eng.model.cfg, t_em)) { if (out_hit_eos) *out_hit_eos = true; stop_hit = true; break; }
                     if (!on_token(t_em)) return false;
                     if (in_think) { if (t_em == think_end_id) in_think = false; else think_toks++; }
                     gen_hist.push_back(t_em);
@@ -506,7 +514,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
             }
         } else {
             for (int k = 0; k < max_tok && pos_cur < eng.max_ctx - 1; ++k) {
-                if (is_eos(eng.model.cfg, nxt)) break;
+                if (is_eos(eng.model.cfg, nxt)) { if (out_hit_eos) *out_hit_eos = true; break; }
                 if (!on_token(nxt)) return false;
                 if (in_think) { if (nxt == think_end_id) in_think = false; else think_toks++; }
                 gen_hist.push_back(nxt);
@@ -587,7 +595,8 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
         auto reply_http = [&](int code, const std::string& body) { reply_raw(code, "application/json", body); };
 
         if (req.rfind("OPTIONS ", 0) == 0) {
-            std::string r = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n";
+            std::string r = std::string("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: ") +
+                            kAnthropicCorsAllowHeaders + "\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n";
             send_all(cli, r.data(), r.size()); oro_close_sock(cli); continue;
         }
         if (req.rfind("GET / ", 0) == 0 || req.rfind("GET /?", 0) == 0 || req.rfind("GET /index.html", 0) == 0) {
@@ -847,7 +856,7 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                 bg.cancel_req.store(false);
             }
 
-            bg_worker = std::thread([&, msgs, max_tok, temp, think, jid]() {
+            bg_worker = std::thread([&, msgs, max_tok, temp, think]() {
                 std::lock_guard<std::mutex> glk(gpu_mu);
                 auto t_all = std::chrono::steady_clock::now();
                 eng.samp_temp = (float)temp;
@@ -1910,6 +1919,365 @@ static void run_http_server(DenseVulkanEngine& eng, BpeTokenizer& tok, const Ser
                 cached_msgs.push_back({"assistant", text});
                 cached_tok_ids = eng.kv_tok_ids;
                 cached_tools_sig = tools_cache_signature(tools);
+            } else {
+                cached_msgs.clear();
+                cached_tok_ids.clear();
+                cached_tools_sig.clear();
+            }
+            eng.promote_hot_experts(2);
+            continue;
+        }
+
+        // ---- Anthropic Messages API: POST /v1/messages/count_tokens ----
+        if ((http_req_matches_route(req, "POST", "/v1/messages/count_tokens") ||
+             http_req_matches_route(req, "POST", "/messages/count_tokens")) && hdr_end != std::string::npos) {
+            AnthropicRequest areq;
+            std::string perr;
+            if (!parse_anthropic_request(body_str, areq, perr, true)) {
+                reply_http(400, anthropic_error_json("invalid_request_error", perr));
+                continue;
+            }
+            if (use_batch_sched) {
+                const bool is_harmony = is_harmony_tokenizer(tok);
+                auto msgs = build_anthropic_chat_messages(areq, is_harmony);
+                std::string formatted = format_chat_msgs(tok, eng.model.cfg, msgs, areq.thinking_enabled);
+                int in_toks = (int)tok.encode(formatted).size();
+                reply_http(200, build_anthropic_count_tokens_json(in_toks));
+            } else {
+                std::lock_guard<std::mutex> lk(gpu_mu);
+                const bool is_harmony = is_harmony_tokenizer(tok);
+                auto msgs = build_anthropic_chat_messages(areq, is_harmony);
+                std::string formatted = format_chat_msgs(tok, eng.model.cfg, msgs, areq.thinking_enabled);
+                int in_toks = (int)tok.encode(formatted).size();
+                reply_http(200, build_anthropic_count_tokens_json(in_toks));
+            }
+            continue;
+        }
+
+        // ---- Anthropic Messages API: POST /v1/messages (Claude Code / Anthropic SDK drop-in!) ----
+        if ((http_req_matches_route(req, "POST", "/v1/messages") ||
+             http_req_matches_route(req, "POST", "/messages")) && hdr_end != std::string::npos) {
+            AnthropicRequest areq;
+            std::string perr;
+            if (!parse_anthropic_request(body_str, areq, perr, true)) {
+                reply_http(400, anthropic_error_json("invalid_request_error", perr));
+                continue;
+            }
+            const std::string mid = make_anthropic_message_id();
+            const std::string resp_model = areq.model.empty() ? active_name : areq.model;
+            const bool has_tools = (!areq.tools.empty() && areq.tool_choice_type != "none");
+
+            if (use_batch_sched) {
+                std::thread([&, cli, areq = std::move(areq), mid, resp_model, has_tools]() {
+                    const bool is_harmony = is_harmony_tokenizer(tok);
+                    auto msgs = build_anthropic_chat_messages(areq, is_harmony);
+                    std::string formatted = format_chat_msgs(tok, eng.model.cfg, msgs, areq.thinking_enabled);
+                    const bool start_in_reasoning = opens_reasoning_prefix(tok, eng.model.cfg, areq.thinking_enabled);
+                    std::vector<int> ids = tok.encode(formatted);
+                    if (ids.empty()) ids.push_back(1);
+                    const int prompt_toks = (int)ids.size();
+                    const int max_tok = std::max(1, std::min(eng.max_ctx_per_slot(), areq.max_tokens));
+
+                    SlotSamplingParams sp{};
+                    sp.temp            = areq.has_temperature ? (float)areq.temperature : 0.2f;
+                    sp.top_p           = areq.has_top_p ? std::clamp((float)areq.top_p, 0.05f, 1.0f) : eng.samp_top_p;
+                    sp.top_k           = eng.samp_top_k;
+                    sp.repeat_penalty  = eng.samp_rep_pen;
+                    sp.enable_thinking = areq.thinking_enabled;
+                    if (areq.thinking_budget_tokens > 0) sp.think_budget = areq.thinking_budget_tokens;
+
+                    auto chan = submit_batch_req(std::move(ids), max_tok, sp);
+
+                    if (areq.stream) {
+                        std::string sh =
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+                            "X-Accel-Buffering: no\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+                        if (!send_all(cli, sh.data(), sh.size())) {
+                            chan->cancel->store(true, std::memory_order_release);
+                            oro_close_sock(cli);
+                            return;
+                        }
+
+                        bool conn_broken = false;
+                        AnthropicStreamEmitter emitter(
+                            mid, resp_model, prompt_toks,
+                            start_in_reasoning, is_harmony, has_tools,
+                            areq.stop_sequences,
+                            [&](const std::string& frame) -> bool {
+                                if (!send_all(cli, frame.data(), frame.size())) {
+                                    conn_broken = true;
+                                    chan->cancel->store(true, std::memory_order_release);
+                                    return false;
+                                }
+                                return true;
+                            });
+                        if (!emitter.start()) {
+                            chan->cancel->store(true, std::memory_order_release);
+                            oro_close_sock(cli);
+                            return;
+                        }
+
+                        auto last_io = std::chrono::steady_clock::now();
+                        while (!conn_broken) {
+                            std::deque<std::string> local_pieces;
+                            bool send_hb = false;
+                            bool is_done = false;
+                            {
+                                std::unique_lock<std::mutex> lk(chan->mu);
+                                chan->cv.wait_for(lk, std::chrono::milliseconds(100), [&]() {
+                                    return !chan->pieces.empty() || chan->heartbeat_pending || chan->done;
+                                });
+                                local_pieces.swap(chan->pieces);
+                                send_hb = chan->heartbeat_pending;
+                                chan->heartbeat_pending = false;
+                                is_done = chan->done;
+                            }
+                            if (oro_client_disconnected(cli)) {
+                                conn_broken = true;
+                                chan->cancel->store(true, std::memory_order_release);
+                                break;
+                            }
+                            for (const auto& piece : local_pieces) {
+                                if (!emitter.push(piece)) {
+                                    if (emitter.stopped_by_sequence()) {
+                                        chan->cancel->store(true, std::memory_order_release);
+                                    } else {
+                                        conn_broken = true;
+                                        chan->cancel->store(true, std::memory_order_release);
+                                    }
+                                    break;
+                                }
+                                last_io = std::chrono::steady_clock::now();
+                            }
+                            if (conn_broken || emitter.stopped_by_sequence() || is_done) break;
+                            auto now = std::chrono::steady_clock::now();
+                            if (send_hb || std::chrono::duration<double, std::milli>(now - last_io).count() >= 1500.0) {
+                                if (!emitter.emit_ping()) {
+                                    conn_broken = true;
+                                    chan->cancel->store(true, std::memory_order_release);
+                                    break;
+                                }
+                                last_io = now;
+                            }
+                        }
+
+                        SlotMetrics m{};
+                        { std::lock_guard<std::mutex> lk(chan->mu); m = chan->metrics; }
+                        if (!conn_broken && !emitter.io_failed()) {
+                            emitter.finish(m.hit_eos, m.gen_toks);
+                        }
+                        printf("[OROCHI VK /v1/messages slot=%d] stream=true pf=%d (%.1f t/s) ttft=%.0fms | gen=%d tok @ %.2f tok/s%s\n",
+                               m.slot_id, m.prompt_toks, m.pf_tps, m.ttft_ms, m.gen_toks, m.dec_tps,
+                               conn_broken ? " [CANCELLED]" : "");
+                        fflush(stdout);
+                        oro_close_sock(cli);
+                        return;
+                    }
+
+                    // Non-streaming multi-slot POST /v1/messages
+                    AnthropicStopMatcher stop_guard(areq.stop_sequences);
+                    std::string acc_text;
+                    int gen_toks = 0;
+                    while (true) {
+                        std::deque<std::string> local_pieces;
+                        bool is_done = false;
+                        {
+                            std::unique_lock<std::mutex> lk(chan->mu);
+                            chan->cv.wait_for(lk, std::chrono::milliseconds(150), [&]() {
+                                return !chan->pieces.empty() || chan->done;
+                            });
+                            local_pieces.swap(chan->pieces);
+                            is_done = chan->done;
+                        }
+                        bool hit_stop_seq = false;
+                        for (const auto& piece : local_pieces) {
+                            acc_text += piece;
+                            gen_toks++;
+                            if (!areq.stop_sequences.empty()) {
+                                std::string safe_unused;
+                                if (!stop_guard.push(piece, safe_unused)) {
+                                    hit_stop_seq = true;
+                                    chan->cancel->store(true, std::memory_order_release);
+                                    break;
+                                }
+                            }
+                        }
+                        if (hit_stop_seq || is_done) break;
+                        if (oro_client_disconnected(cli)) {
+                            chan->cancel->store(true, std::memory_order_release);
+                            oro_close_sock(cli);
+                            return;
+                        }
+                    }
+                    SlotMetrics m{};
+                    { std::lock_guard<std::mutex> lk(chan->mu); m = chan->metrics; }
+                    const std::string& final_raw = acc_text.empty() ? m.full_text : acc_text;
+                    const int final_gen_toks = (m.gen_toks > 0) ? m.gen_toks : gen_toks;
+                    std::string resp = build_anthropic_message_json(
+                        mid, resp_model, final_raw,
+                        start_in_reasoning, is_harmony, has_tools,
+                        areq.stop_sequences, m.hit_eos,
+                        m.prompt_toks > 0 ? m.prompt_toks : prompt_toks, final_gen_toks);
+                    std::ostringstream os;
+                    os << "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
+                       << "Access-Control-Allow-Origin: *\r\nContent-Length: " << resp.size()
+                       << "\r\nConnection: close\r\n\r\n" << resp;
+                    std::string wire = os.str();
+                    send_all(cli, wire.data(), wire.size());
+                    printf("[OROCHI VK /v1/messages slot=%d] stream=false pf=%d (%.1f t/s) ttft=%.0fms | gen=%d tok @ %.2f tok/s\n",
+                           m.slot_id, m.prompt_toks, m.pf_tps, m.ttft_ms, final_gen_toks, m.dec_tps);
+                    fflush(stdout);
+                    oro_close_sock(cli);
+                }).detach();
+                continue;
+            }
+
+            // Single-slot POST /v1/messages
+            bg.cancel_req.store(true);
+            if (bg_worker.joinable()) bg_worker.join();
+            std::lock_guard<std::mutex> lk(gpu_mu);
+
+            const bool is_harmony = is_harmony_tokenizer(tok);
+            auto msgs = build_anthropic_chat_messages(areq, is_harmony);
+            const int max_tok = std::max(1, std::min(eng.max_ctx, areq.max_tokens));
+            eng.samp_temp = areq.has_temperature ? (float)areq.temperature : 0.2f;
+            const float prev_top_p = eng.samp_top_p;
+            if (areq.has_top_p) eng.samp_top_p = std::clamp((float)areq.top_p, 0.05f, 1.0f);
+
+            std::vector<int> ids = build_prompt_ids(msgs, areq.thinking_enabled);
+            if (ids.empty()) ids.push_back(1);
+            if ((int)ids.size() >= eng.max_ctx - 64) {
+                ids.erase(ids.begin(), ids.begin() + ((int)ids.size() - (eng.max_ctx - 256)));
+            }
+            const int prompt_toks = (int)ids.size();
+            size_t pf_start = prepare_kv_prefix_locked(ids);
+            if (pf_start > 0) {
+                printf("[OROCHI PREFIX CACHE HIT /v1/messages] Reused %zu/%zu cached KV tokens\n", pf_start, ids.size());
+                fflush(stdout);
+            }
+            const bool start_in_reasoning = opens_reasoning_prefix(tok, eng.model.cfg, areq.thinking_enabled);
+
+            if (areq.stream) {
+                std::string sh =
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+                    "X-Accel-Buffering: no\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+                if (!send_all(cli, sh.data(), sh.size())) {
+                    eng.samp_top_p = prev_top_p;
+                    oro_close_sock(cli);
+                    continue;
+                }
+                AnthropicStreamEmitter emitter(
+                    mid, resp_model, prompt_toks,
+                    start_in_reasoning, is_harmony, has_tools,
+                    areq.stop_sequences,
+                    [&](const std::string& frame) -> bool {
+                        return send_all(cli, frame.data(), frame.size());
+                    });
+                if (!emitter.start()) {
+                    eng.samp_top_p = prev_top_p;
+                    oro_close_sock(cli);
+                    continue;
+                }
+
+                bool cancelled = false;
+                auto last_ping = std::chrono::steady_clock::now();
+                prefill_tokens_locked(cli, ids, pf_start, cancelled, [&]() -> bool {
+                    auto now = std::chrono::steady_clock::now();
+                    if (std::chrono::duration<double, std::milli>(now - last_ping).count() >= 1500.0) {
+                        if (!emitter.emit_ping()) return false;
+                        last_ping = now;
+                    }
+                    return true;
+                });
+                if (cancelled) {
+                    eng.samp_top_p = prev_top_p;
+                    oro_close_sock(cli);
+                    continue;
+                }
+
+                int nxt = 0;
+                if (!eng.jit_active() && eng.dual_brain_active && eng.spec_k > 0) {
+                    int last_id = ids.back();
+                    eng.verify_batch(&last_id, 1, (int)ids.size() - 1, false, &nxt);
+                } else {
+                    nxt = eng.step(ids.back(), (int)ids.size() - 1, false);
+                }
+                int n_gen = 0;
+                bool hit_eos = false;
+                std::string final_gen;
+                bool alive = run_decode_loop_locked(nxt, (int)ids.size(), max_tok, [&](int tid) -> bool {
+                    std::string piece = tok.decode_token(tid);
+                    final_gen += piece;
+                    n_gen++;
+                    return emitter.push(piece);
+                }, nullptr, start_in_reasoning, &hit_eos);
+
+                if (!emitter.io_failed()) {
+                    emitter.finish(hit_eos, n_gen);
+                }
+                oro_close_sock(cli);
+                eng.samp_top_p = prev_top_p;
+                if ((alive || emitter.stopped_by_sequence()) && !emitter.io_failed() && !final_gen.empty()) {
+                    cached_msgs = msgs;
+                    cached_msgs.push_back({"assistant", final_gen});
+                    cached_tok_ids = eng.kv_tok_ids;
+                    cached_tools_sig.clear();
+                } else {
+                    cached_msgs.clear();
+                    cached_tok_ids.clear();
+                    cached_tools_sig.clear();
+                }
+                eng.promote_hot_experts(2);
+                continue;
+            }
+
+            // Single-slot non-streaming POST /v1/messages
+            bool cancelled = false;
+            prefill_tokens_locked(cli, ids, pf_start, cancelled);
+            if (cancelled) {
+                eng.samp_top_p = prev_top_p;
+                oro_close_sock(cli);
+                continue;
+            }
+            int nxt = 0;
+            if (!eng.jit_active() && eng.dual_brain_active && eng.spec_k > 0) {
+                int last_id = ids.back();
+                eng.verify_batch(&last_id, 1, (int)ids.size() - 1, false, &nxt);
+            } else {
+                nxt = eng.step(ids.back(), (int)ids.size() - 1, false);
+            }
+            AnthropicStopMatcher stop_guard(areq.stop_sequences);
+            std::string raw_text;
+            int n_gen = 0;
+            bool hit_eos = false;
+            bool aborted = false;
+            run_decode_loop_locked(nxt, (int)ids.size(), max_tok, [&](int tid) -> bool {
+                if ((n_gen & 15) == 0 && oro_client_disconnected(cli)) { aborted = true; return false; }
+                std::string piece = tok.decode_token(tid);
+                raw_text += piece;
+                n_gen++;
+                if (!areq.stop_sequences.empty()) {
+                    std::string safe_unused;
+                    if (!stop_guard.push(piece, safe_unused)) return false;
+                }
+                return true;
+            }, nullptr, start_in_reasoning, &hit_eos);
+
+            eng.samp_top_p = prev_top_p;
+            if (!aborted) {
+                std::string resp = build_anthropic_message_json(
+                    mid, resp_model, raw_text,
+                    start_in_reasoning, is_harmony, has_tools,
+                    areq.stop_sequences, hit_eos, prompt_toks, n_gen);
+                reply_http(200, resp);
+            } else {
+                oro_close_sock(cli);
+            }
+            if (!aborted && !raw_text.empty()) {
+                cached_msgs = msgs;
+                cached_msgs.push_back({"assistant", raw_text});
+                cached_tok_ids = eng.kv_tok_ids;
+                cached_tools_sig.clear();
             } else {
                 cached_msgs.clear();
                 cached_tok_ids.clear();

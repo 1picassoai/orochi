@@ -12,6 +12,8 @@
 //   POST /v1/messages          — Anthropic-compatible Messages API (Claude Code / OpenCode / SSE & JSON!)
 #include "metal_engine.hpp"
 #include "../engine/batch_scheduler.hpp"
+#include "../server/anthropic_api.hpp"
+#include "../server/http_common.hpp"
 #include "../server/orochi_studio_ui.hpp"
 #include "../server/patch_loop.hpp"
 #include "../server/prompt_chunker.hpp"
@@ -836,18 +838,33 @@ public:
         if (sp1 == std::string::npos || sp2 == std::string::npos) return false;
         method = hdr.substr(0, sp1);
         path = hdr.substr(sp1 + 1, sp2 - sp1 - 1);
+        std::string hdr_low = hdr;
+        for (char& c : hdr_low) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
         size_t cl = 0;
-        for (const char* k : {"Content-Length:", "content-length:"}) {
-            size_t p = hdr.find(k);
-            if (p != std::string::npos) { cl = (size_t)std::atoll(hdr.c_str() + p + 15); break; }
+        bool has_cl = false;
+        size_t clp = hdr_low.find("content-length:");
+        if (clp != std::string::npos) {
+            cl = (size_t)std::strtoull(hdr_low.c_str() + clp + 15, nullptr, 10);
+            has_cl = true;
         }
         body = buf.substr(hdr_end + 4);
-        while (body.size() < cl && body.size() < 16ULL * 1024 * 1024) {
-            ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
-            if (n <= 0) break;
-            body.append(tmp, (size_t)n);
+        if (has_cl) {
+            while (body.size() < cl && body.size() < 32ULL * 1024 * 1024) {
+                ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
+                if (n <= 0) break;
+                body.append(tmp, (size_t)n);
+            }
+            if (body.size() > cl && cl > 0) body.resize(cl);
+        } else if (hdr_low.find("transfer-encoding: chunked") != std::string::npos) {
+            while (body.find("\r\n0\r\n") == std::string::npos &&
+                   body.find("0\r\n\r\n") == std::string::npos &&
+                   body.size() < 32ULL * 1024 * 1024) {
+                ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
+                if (n <= 0) break;
+                body.append(tmp, (size_t)n);
+            }
+            body = orochi::decode_http_chunked_body(body);
         }
-        if (body.size() > cl && cl > 0) body.resize(cl);
         return true;
     }
 
@@ -1462,96 +1479,60 @@ public:
         }).detach();
     }
 
-    // Helper: extract top-level Anthropic "system" prompt (string or [{"type":"text","text":"..."}])
-    static std::string parse_anthropic_system(const std::string& body) {
-        size_t p = body.find("\"system\"");
-        if (p == std::string::npos) return "";
-        p = body.find(':', p + 8);
-        if (p == std::string::npos) return "";
-        p++;
-        while (p < body.size() && (body[p] == ' ' || body[p] == '\t' || body[p] == '\n' || body[p] == '\r')) p++;
-        if (p >= body.size()) return "";
-        auto read_json_str = [&](size_t& i) -> std::string {
-            std::string out;
-            if (i >= body.size() || body[i] != '"') return out;
-            i++;
-            while (i < body.size() && body[i] != '"') {
-                if (body[i] == '\\' && i + 1 < body.size()) {
-                    char c = body[++i];
-                    if (c == 'n') out.push_back('\n');
-                    else if (c == 'r') out.push_back('\r');
-                    else if (c == 't') out.push_back('\t');
-                    else out.push_back(c);
-                } else {
-                    out.push_back(body[i]);
-                }
-                i++;
-            }
-            if (i < body.size() && body[i] == '"') i++;
-            return out;
-        };
-        if (body[p] == '"') return read_json_str(p);
-        if (body[p] == '[') {
-            std::string acc;
-            size_t end = body.find(']', p);
-            if (end == std::string::npos) end = body.size();
-            size_t cur = p;
-            while ((cur = body.find("\"text\"", cur)) != std::string::npos && cur < end) {
-                cur = body.find(':', cur + 6);
-                if (cur == std::string::npos || cur >= end) break;
-                cur++;
-                while (cur < end && (body[cur] == ' ' || body[cur] == '\t')) cur++;
-                if (cur < end && body[cur] == '"') {
-                    if (!acc.empty()) acc += "\n";
-                    acc += read_json_str(cur);
-                }
-            }
-            return acc;
+    // Anthropic-compatible POST /v1/messages/count_tokens
+    void handle_v1_messages_count_tokens(int cfd, const std::string& body) {
+        orochi::AnthropicRequest areq;
+        std::string perr;
+        if (!orochi::parse_anthropic_request(body, areq, perr, true)) {
+            send_json(cfd, orochi::anthropic_error_json("invalid_request_error", perr), "400 Bad Request");
+            return;
         }
-        return "";
+        const bool is_harmony = orochi::is_harmony_tokenizer(tok);
+        auto msgs = orochi::build_anthropic_chat_messages(areq, is_harmony);
+        std::string formatted = orochi::format_chat_msgs(tok, eng.model.cfg, msgs, areq.thinking_enabled);
+        int in_toks = (int)tok.encode(formatted).size();
+        send_json(cfd, orochi::build_anthropic_count_tokens_json(in_toks));
     }
 
-    // Anthropic-compatible POST /v1/messages (Claude Code / OpenCode / OpenClaw ready!)
+    // Anthropic-compatible POST /v1/messages (Claude Code / Anthropic SDK / OpenCode ready!)
     void handle_v1_messages(int cfd, std::string body) {
-        auto msgs = orochi::parse_messages(body);
-        auto tools = orochi::parse_openai_tools(body);
-        std::string sys_txt = parse_anthropic_system(body);
-        if (!sys_txt.empty()) {
-            msgs.insert(msgs.begin(), {"system", sys_txt});
-        }
-        if (msgs.empty()) {
-            send_json(cfd, "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"messages array is required\"}}", "400 Bad Request");
+        orochi::AnthropicRequest areq;
+        std::string perr;
+        if (!orochi::parse_anthropic_request(body, areq, perr, true)) {
+            send_json(cfd, orochi::anthropic_error_json("invalid_request_error", perr), "400 Bad Request");
             ::close(cfd);
             return;
         }
         GenOptions gopt;
-        int req_max = parse_int_field(body, "max_tokens", 0);
-        gopt.max_tokens = (req_max > 0) ? std::min(eng.max_ctx(), req_max) : std::min(eng.max_ctx(), 16384);
-        gopt.temp = std::max(0.0f, parse_float_field(body, "temperature", 0.0f));
-        gopt.top_p = std::clamp(parse_float_field(body, "top_p", 0.95f), 0.05f, 1.0f);
-        gopt.enable_thinking = orochi::parse_request_think_flag(body);
+        gopt.max_tokens = std::max(1, std::min(eng.max_ctx(), areq.max_tokens));
+        gopt.temp = areq.has_temperature ? (float)areq.temperature : 0.0f;
+        gopt.top_p = areq.has_top_p ? std::clamp((float)areq.top_p, 0.05f, 1.0f) : 0.95f;
+        gopt.enable_thinking = areq.thinking_enabled;
+        if (areq.thinking_budget_tokens > 0) gopt.think_budget = areq.thinking_budget_tokens;
         gopt.enable_spec = parse_bool_field(body, "enable_spec", true);
         gopt.cascade_pct = std::clamp(parse_int_field(body, "cascade_pct", eng.default_cascade_pct), 10, 100);
-        bool stream = parse_bool_field(body, "stream", false);
 
-        std::thread([this, cfd, msgs = std::move(msgs), tools = std::move(tools), gopt, stream]() {
+        const std::string mid = orochi::make_anthropic_message_id();
+        const std::string resp_model = areq.model.empty() ? model_name : areq.model;
+        const bool has_tools = (!areq.tools.empty() && areq.tool_choice_type != "none");
+
+        std::thread([this, cfd, areq = std::move(areq), gopt, mid, resp_model, has_tools]() mutable {
             if (use_batch_scheduler()) {
-                long long ts = (long long)std::time(nullptr);
-                std::string mid = "msg_orochi_" + std::to_string(ts);
-                std::string m_esc = orochi::json_escape(model_name);
-
-                std::string formatted = orochi::format_chat_msgs(tok, eng.model.cfg, msgs, gopt.enable_thinking, tools);
                 const bool is_harmony = orochi::is_harmony_tokenizer(tok);
+                auto msgs = orochi::build_anthropic_chat_messages(areq, is_harmony);
+                std::string formatted = orochi::format_chat_msgs(tok, eng.model.cfg, msgs, gopt.enable_thinking);
                 const bool start_in_reasoning = orochi::prompt_starts_in_reasoning(formatted);
                 std::vector<int> ids = tok.encode(formatted);
-                int prompt_toks = (int)ids.size();
+                if (ids.empty()) ids.push_back(1);
+                const int prompt_toks = (int)ids.size();
                 auto chan = submit_to_batch_scheduler(std::move(ids), gopt);
 
-                if (stream) {
+                if (areq.stream) {
                     const char* sse_hdr =
                         "HTTP/1.1 200 OK\r\n"
                         "Content-Type: text/event-stream\r\n"
                         "Cache-Control: no-cache\r\n"
+                        "X-Accel-Buffering: no\r\n"
                         "Access-Control-Allow-Origin: *\r\n"
                         "Connection: close\r\n\r\n";
                     if (!send_str(cfd, sse_hdr)) {
@@ -1559,30 +1540,24 @@ public:
                         ::close(cfd);
                         return;
                     }
-                    std::string ev0 =
-                        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"" + mid
-                        + "\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"" + m_esc
-                        + "\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":"
-                        + std::to_string(prompt_toks) + ",\"output_tokens\":0}}}\n\n"
-                        + "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n";
-                    if (!send_str(cfd, ev0)) {
+                    bool conn_broken = false;
+                    orochi::AnthropicStreamEmitter emitter(
+                        mid, resp_model, prompt_toks,
+                        start_in_reasoning, is_harmony, has_tools,
+                        areq.stop_sequences,
+                        [&](const std::string& frame) -> bool {
+                            if (!send_str(cfd, frame)) {
+                                conn_broken = true;
+                                chan->cancel->store(true, std::memory_order_release);
+                                return false;
+                            }
+                            return true;
+                        });
+                    if (!emitter.start()) {
                         chan->cancel->store(true, std::memory_order_release);
                         ::close(cfd);
                         return;
                     }
-
-                    orochi::StreamChannelSplitter splitter(start_in_reasoning, is_harmony);
-                    bool conn_broken = false;
-                    auto emit_text = [&](const std::string& txt) {
-                        if (txt.empty() || conn_broken) return;
-                        std::string ev =
-                            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\""
-                            + orochi::json_escape(txt) + "\"}}\n\n";
-                        if (!send_str(cfd, ev)) {
-                            conn_broken = true;
-                            chan->cancel->store(true, std::memory_order_release);
-                        }
-                    };
 
                     auto last_io = std::chrono::steady_clock::now();
                     while (!conn_broken) {
@@ -1605,16 +1580,17 @@ public:
                             break;
                         }
                         for (const auto& piece : local_pieces) {
-                            std::string out_r, out_c;
-                            splitter.push(piece, out_r, out_c);
-                            if (!out_c.empty()) emit_text(out_c);
-                            if (conn_broken) break;
+                            if (!emitter.push(piece)) {
+                                chan->cancel->store(true, std::memory_order_release);
+                                if (!emitter.stopped_by_sequence()) conn_broken = true;
+                                break;
+                            }
                             last_io = std::chrono::steady_clock::now();
                         }
-                        if (conn_broken || is_done) break;
+                        if (conn_broken || emitter.stopped_by_sequence() || is_done) break;
                         auto now = std::chrono::steady_clock::now();
                         if (send_hb || std::chrono::duration<double, std::milli>(now - last_io).count() >= 1500.0) {
-                            if (!send_str(cfd, ": keep-alive\n\n")) {
+                            if (!emitter.emit_ping()) {
                                 conn_broken = true;
                                 chan->cancel->store(true, std::memory_order_release);
                                 break;
@@ -1628,29 +1604,40 @@ public:
                         std::lock_guard<std::mutex> lk(chan->mu);
                         m = chan->metrics;
                     }
-                    if (!conn_broken) {
-                        std::string out_r, out_c;
-                        splitter.flush(out_r, out_c);
-                        if (!out_c.empty()) emit_text(out_c);
-                        const char* sr = m.hit_eos ? "end_turn" : "max_tokens";
-                        std::string fin =
-                            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
-                            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"" + std::string(sr)
-                            + "\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":" + std::to_string(m.gen_toks) + "}}\n\n"
-                            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
-                        send_str(cfd, fin);
+                    if (!conn_broken && !emitter.io_failed()) {
+                        emitter.finish(m.hit_eos, m.gen_toks);
                     }
                     ::close(cfd);
                     return;
                 } else {
+                    orochi::AnthropicStopMatcher stop_guard(areq.stop_sequences);
+                    std::string acc_text;
+                    int gen_toks = 0;
                     while (true) {
+                        std::deque<std::string> local_pieces;
                         bool is_done = false;
                         {
                             std::unique_lock<std::mutex> lk(chan->mu);
-                            chan->cv.wait_for(lk, std::chrono::milliseconds(150), [&]() { return chan->done; });
+                            chan->cv.wait_for(lk, std::chrono::milliseconds(150), [&]() {
+                                return !chan->pieces.empty() || chan->done;
+                            });
+                            local_pieces.swap(chan->pieces);
                             is_done = chan->done;
                         }
-                        if (is_done) break;
+                        bool hit_stop_seq = false;
+                        for (const auto& piece : local_pieces) {
+                            acc_text += piece;
+                            gen_toks++;
+                            if (!areq.stop_sequences.empty()) {
+                                std::string safe_unused;
+                                if (!stop_guard.push(piece, safe_unused)) {
+                                    hit_stop_seq = true;
+                                    chan->cancel->store(true, std::memory_order_release);
+                                    break;
+                                }
+                            }
+                        }
+                        if (hit_stop_seq || is_done) break;
                         if (socket_is_closed(cfd)) {
                             chan->cancel->store(true, std::memory_order_release);
                             ::close(cfd);
@@ -1662,13 +1649,13 @@ public:
                         std::lock_guard<std::mutex> lk(chan->mu);
                         m = chan->metrics;
                     }
-                    std::string reasoning_out, content_out;
-                    orochi::split_reasoning_and_content(m.full_text, start_in_reasoning, is_harmony, reasoning_out, content_out);
-                    const char* sr = m.hit_eos ? "end_turn" : "max_tokens";
-                    std::string js = "{\"id\":\"" + mid + "\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"" + m_esc
-                                   + "\",\"content\":[{\"type\":\"text\",\"text\":\"" + orochi::json_escape(content_out)
-                                   + "\"}],\"stop_reason\":\"" + sr + "\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":"
-                                   + std::to_string(m.prompt_toks) + ",\"output_tokens\":" + std::to_string(m.gen_toks) + "}}";
+                    const std::string& final_raw = acc_text.empty() ? m.full_text : acc_text;
+                    const int final_gen = (m.gen_toks > 0) ? m.gen_toks : gen_toks;
+                    std::string js = orochi::build_anthropic_message_json(
+                        mid, resp_model, final_raw,
+                        start_in_reasoning, is_harmony, has_tools,
+                        areq.stop_sequences, m.hit_eos,
+                        m.prompt_toks > 0 ? m.prompt_toks : prompt_toks, final_gen);
                     send_json(cfd, js);
                     ::close(cfd);
                     return;
@@ -1678,79 +1665,99 @@ public:
             stop_and_join_job();
             std::lock_guard<std::mutex> glk(gpu_mu);
 
-            long long ts = (long long)std::time(nullptr);
-            std::string mid = "msg_orochi_" + std::to_string(ts);
-            std::string m_esc = orochi::json_escape(model_name);
-
-            std::string formatted = orochi::format_chat_msgs(tok, eng.model.cfg, msgs, gopt.enable_thinking, tools);
             const bool is_harmony = orochi::is_harmony_tokenizer(tok);
+            auto msgs = orochi::build_anthropic_chat_messages(areq, is_harmony);
+            std::string formatted = orochi::format_chat_msgs(tok, eng.model.cfg, msgs, gopt.enable_thinking);
             const bool start_in_reasoning = orochi::prompt_starts_in_reasoning(formatted);
-            std::vector<int> ids = tok.encode(formatted);
-            int prompt_toks = (int)ids.size();
+            std::vector<int> ids = encode_with_kv_prefix(formatted);
+            if (ids.empty()) ids.push_back(1);
+            const int prompt_toks = (int)ids.size();
             std::atomic<bool> conn_closed{false};
 
-            if (stream) {
+            if (areq.stream) {
                 const char* sse_hdr =
                     "HTTP/1.1 200 OK\r\n"
                     "Content-Type: text/event-stream\r\n"
                     "Cache-Control: no-cache\r\n"
+                    "X-Accel-Buffering: no\r\n"
                     "Access-Control-Allow-Origin: *\r\n"
                     "Connection: close\r\n\r\n";
                 if (!send_str(cfd, sse_hdr)) { ::close(cfd); return; }
 
-                std::string ev0 =
-                    "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"" + mid
-                    + "\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"" + m_esc
-                    + "\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":"
-                    + std::to_string(prompt_toks) + ",\"output_tokens\":0}}}\n\n"
-                    + "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n";
-                if (!send_str(cfd, ev0)) { ::close(cfd); return; }
+                orochi::AnthropicStreamEmitter emitter(
+                    mid, resp_model, prompt_toks,
+                    start_in_reasoning, is_harmony, has_tools,
+                    areq.stop_sequences,
+                    [&](const std::string& frame) -> bool {
+                        if (!send_str(cfd, frame)) {
+                            conn_closed.store(true, std::memory_order_release);
+                            return false;
+                        }
+                        return true;
+                    });
+                if (!emitter.start()) { ::close(cfd); return; }
 
-                orochi::StreamChannelSplitter splitter(start_in_reasoning, is_harmony);
-                auto emit_text = [&](const std::string& txt) {
-                    if (txt.empty() || conn_closed.load(std::memory_order_acquire)) return;
-                    std::string ev =
-                        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\""
-                        + orochi::json_escape(txt) + "\"}}\n\n";
-                    if (!send_str(cfd, ev)) conn_closed.store(true, std::memory_order_release);
-                };
-
+                auto last_ping = std::chrono::steady_clock::now();
                 auto res = eng.generate_stream(
                     std::move(ids), tok, gopt,
                     [&](const std::string& piece, int, double, int) {
-                        std::string out_r, out_c;
-                        splitter.push(piece, out_r, out_c);
-                        if (!out_c.empty()) emit_text(out_c);
+                        if (conn_closed.load(std::memory_order_acquire)) return;
+                        last_ping = std::chrono::steady_clock::now();
+                        if (!emitter.push(piece)) {
+                            conn_closed.store(true, std::memory_order_release);
+                        }
                     },
-                    nullptr, &conn_closed);
+                    [&](int, int, double, int) {
+                        if (conn_closed.load(std::memory_order_acquire)) return;
+                        if (socket_is_closed(cfd)) {
+                            conn_closed.store(true, std::memory_order_release);
+                            return;
+                        }
+                        auto now = std::chrono::steady_clock::now();
+                        if (std::chrono::duration<double, std::milli>(now - last_ping).count() >= 1500.0) {
+                            if (!emitter.emit_ping()) {
+                                conn_closed.store(true, std::memory_order_release);
+                                return;
+                            }
+                            last_ping = now;
+                        }
+                    },
+                    &conn_closed);
 
-                if (!conn_closed.load(std::memory_order_acquire)) {
-                    std::string out_r, out_c;
-                    splitter.flush(out_r, out_c);
-                    if (!out_c.empty()) emit_text(out_c);
+                if (!emitter.io_failed()) {
+                    emitter.finish(res.hit_eos, res.gen_toks);
                 }
-
-                if (!conn_closed.load(std::memory_order_acquire)) {
-                    const char* sr = res.hit_eos ? "end_turn" : "max_tokens";
-                    std::string fin =
-                        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
-                        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"" + std::string(sr)
-                        + "\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":" + std::to_string(res.gen_toks) + "}}\n\n"
-                        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
-                    send_str(cfd, fin);
+                if (!res.cancelled && res.ctx_used == (int)eng.kv.cached_toks.size()) {
+                    cached_text_prefix = formatted + res.text;
+                } else {
+                    cached_text_prefix.clear();
                 }
                 printf("[OROCHI METAL /v1/messages] stream=true pf=%d (%.1f t/s) | gen=%d tok @ %.2f tok/s (spec=+%d)\n",
                        res.prompt_toks, res.pf_tps, res.gen_toks, res.dec_tps, res.spec.accepted_toks);
                 fflush(stdout);
             } else {
-                auto res = eng.generate_stream(std::move(ids), tok, gopt, nullptr, nullptr, nullptr);
-                std::string reasoning_out, content_out;
-                orochi::split_reasoning_and_content(res.text, start_in_reasoning, is_harmony, reasoning_out, content_out);
-                const char* sr = res.hit_eos ? "end_turn" : "max_tokens";
-                std::string js = "{\"id\":\"" + mid + "\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"" + m_esc
-                               + "\",\"content\":[{\"type\":\"text\",\"text\":\"" + orochi::json_escape(content_out)
-                               + "\"}],\"stop_reason\":\"" + sr + "\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":"
-                               + std::to_string(res.prompt_toks) + ",\"output_tokens\":" + std::to_string(res.gen_toks) + "}}";
+                orochi::AnthropicStopMatcher stop_guard(areq.stop_sequences);
+                auto res = eng.generate_stream(
+                    std::move(ids), tok, gopt,
+                    [&](const std::string& piece, int, double, int) {
+                        if (!areq.stop_sequences.empty()) {
+                            std::string safe_unused;
+                            if (!stop_guard.push(piece, safe_unused)) {
+                                conn_closed.store(true, std::memory_order_release);
+                            }
+                        }
+                    },
+                    nullptr, &conn_closed);
+                if (!res.cancelled && res.ctx_used == (int)eng.kv.cached_toks.size()) {
+                    cached_text_prefix = formatted + res.text;
+                } else {
+                    cached_text_prefix.clear();
+                }
+                std::string js = orochi::build_anthropic_message_json(
+                    mid, resp_model, res.text,
+                    start_in_reasoning, is_harmony, has_tools,
+                    areq.stop_sequences, res.hit_eos,
+                    res.prompt_toks > 0 ? res.prompt_toks : prompt_toks, res.gen_toks);
                 send_json(cfd, js);
                 printf("[OROCHI METAL /v1/messages] stream=false pf=%d (%.1f t/s) | gen=%d tok @ %.2f tok/s (spec=+%d)\n",
                        res.prompt_toks, res.pf_tps, res.gen_toks, res.dec_tps, res.spec.accepted_toks);
@@ -1807,9 +1814,11 @@ public:
             bool handed_off = false;
             if (read_http_request(cfd, method, path, body)) {
                 if (method == "OPTIONS") {
-                    send_str(cfd, "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\n"
-                                  "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-                                  "Access-Control-Allow-Headers: Content-Type, Authorization, x-api-key, anthropic-version\r\n\r\n");
+                    std::string cors = std::string("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\n"
+                                                   "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+                                                   "Access-Control-Allow-Headers: ") +
+                                       orochi::kAnthropicCorsAllowHeaders + "\r\nConnection: close\r\n\r\n";
+                    send_str(cfd, cors);
                 } else if (method == "GET" && (path == "/" || path == "/index.html" || path.rfind("/?", 0) == 0)) {
                     constexpr size_t html_len = sizeof(orochi::OROCHI_STUDIO_HTML) - 1;
                     char hdr[256];
@@ -1868,7 +1877,11 @@ public:
                 } else if (method == "POST" && (path == "/v1/chat/completions" || path == "/chat/completions")) {
                     handle_v1_chat_completions(cfd, std::move(body));
                     handed_off = true;
-                } else if (method == "POST" && (path == "/v1/messages" || path == "/messages")) {
+                } else if (method == "POST" && (orochi::http_path_matches_route(path, "/v1/messages/count_tokens") ||
+                                                orochi::http_path_matches_route(path, "/messages/count_tokens"))) {
+                    handle_v1_messages_count_tokens(cfd, body);
+                } else if (method == "POST" && (orochi::http_path_matches_route(path, "/v1/messages") ||
+                                                orochi::http_path_matches_route(path, "/messages"))) {
                     handle_v1_messages(cfd, std::move(body));
                     handed_off = true;
                 } else if (method == "POST" && (path == "/api/reset" || path == "/api/brain/reset")) {

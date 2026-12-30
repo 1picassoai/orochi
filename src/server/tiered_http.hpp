@@ -66,6 +66,7 @@ struct TieredHttpAdapter {
     std::function<VaultOpResult(const std::string&)> vault_load;
     std::function<void()> maybe_auto_save_vault;
     std::function<std::string(const std::vector<std::pair<std::string, std::string>>&, bool)> format_msgs;
+    std::function<int(const std::string&)> count_tokens;
     std::function<void(float)> set_temp;
     std::function<void()> reset_state;
     std::function<std::string(const std::string&, int,

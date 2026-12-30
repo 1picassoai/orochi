@@ -74,6 +74,7 @@ int run_kimi1t(const CliOptions& opt) {
         hk.vram_gib = vram_gib;
         hk.total_vram_gib = (double)eng.vk.total_vram_bytes / (1024.0 * 1024.0 * 1024.0);
         hk.format_msgs = format_msgs;
+        hk.count_tokens = [&](const std::string& fp) -> int { return (int)eng.shards.tok.encode(fp).size(); };
         hk.set_temp = [&](float t) { eng.samp_temp = t; };
         hk.reset_state = [&]() { eng.reset_state(); };
         hk.generate_stream = [&](const std::string& fp, int mt,

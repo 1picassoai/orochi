@@ -83,6 +83,7 @@ int run_qwen35(const CliOptions& opt) {
         hk.max_ctx = q35_eng.max_ctx_limit; hk.vram_gib = vram_gib;
         hk.total_vram_gib = (double)q35_eng.vk.total_vram_bytes / (1024.0 * 1024.0 * 1024.0);
         hk.format_msgs = format_q35_msgs;
+        hk.count_tokens = [&](const std::string& fp) -> int { return (int)q35_eng.shards.tok.encode(fp).size(); };
         hk.set_temp = [&](float t) { q35_eng.samp_temp = t; };
         hk.reset_state = [&]() { q35_eng.reset_state(); };
         hk.generate_stream = [&](const std::string& fp, int mt,

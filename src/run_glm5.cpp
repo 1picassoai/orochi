@@ -70,6 +70,7 @@ int run_glm5(const CliOptions& opt) {
         hk.vram_gib = vram_gib;
         hk.total_vram_gib = (double)glm_eng.vk.total_vram_bytes / (1024.0 * 1024.0 * 1024.0);
         hk.format_msgs = format_glm5_msgs;
+        hk.count_tokens = [&](const std::string& fp) -> int { return (int)glm_eng.shards.tok.encode(fp).size(); };
         hk.set_temp = [&](float t) { glm_eng.samp_temp = t; };
         hk.reset_state = [&]() { glm_eng.reset_state(); };
         hk.generate_stream = [&](const std::string& fp, int mt,

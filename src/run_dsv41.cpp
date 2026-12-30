@@ -102,6 +102,7 @@ int run_dsv41(const CliOptions& opt) {
         hk.dspark_active = ds_eng.dspark.loaded;
         hk.engram_active = (ds_eng.shards.ple_fd >= 0);
         hk.format_msgs = format_dsv41_msgs;
+        hk.count_tokens = [&](const std::string& fp) -> int { return (int)ds_eng.shards.tok.encode(fp).size(); };
         hk.set_temp = [&](float t) { ds_eng.samp_temp = t; };
         hk.reset_state = [&]() { ds_eng.reset_kv(); if (student) student->reset_state(); };
         hk.generate_stream = [&](const std::string& fp, int mt,

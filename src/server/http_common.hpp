@@ -68,6 +68,30 @@ inline bool send_all(oro_sock_t fd, const char* data, size_t len) {
     return true;
 }
 
+inline std::string decode_http_chunked_body(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    size_t p = 0;
+    while (p < raw.size()) {
+        size_t crlf = raw.find("\r\n", p);
+        if (crlf == std::string::npos) break;
+        std::string sz_line = raw.substr(p, crlf - p);
+        size_t semi = sz_line.find(';');
+        if (semi != std::string::npos) sz_line.resize(semi);
+        size_t csz = (size_t)std::strtoull(sz_line.c_str(), nullptr, 16);
+        p = crlf + 2;
+        if (csz == 0) break;
+        if (p + csz > raw.size()) {
+            out.append(raw, p, raw.size() - p);
+            break;
+        }
+        out.append(raw, p, csz);
+        p += csz;
+        if (p + 2 <= raw.size() && raw[p] == '\r' && raw[p + 1] == '\n') p += 2;
+    }
+    return out;
+}
+
 inline oro_sock_t oro_bind_listen_socket(const std::string& host, int port, int backlog = 128) {
 #ifdef _WIN32
     static bool wsa_started = false;
@@ -159,7 +183,7 @@ private:
         const std::string resp204 =
             "HTTP/1.1 204 No Content\r\n"
             "Access-Control-Allow-Origin: *\r\n"
-            "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
+            "Access-Control-Allow-Headers: Content-Type, Authorization, x-api-key, anthropic-version, anthropic-beta\r\n"
             "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
             "Connection: close\r\n\r\n";
 

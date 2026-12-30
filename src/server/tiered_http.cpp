@@ -3,6 +3,7 @@
 #include "tiered_http.hpp"
 #include "http_common.hpp"
 #include "chat_format.hpp"
+#include "anthropic_api.hpp"
 #include "orochi_studio_ui.hpp"
 #include "../chat_ui.hpp"
 #include "../ouro/ouro_ui_components.hpp"
@@ -217,6 +218,15 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
                     req.append(buf, (size_t)m);
                 }
                 body = req.substr(hdr_end + 4, std::min(cl, req.size() - (hdr_end + 4)));
+            } else if (hdrs_low.find("transfer-encoding: chunked") != std::string::npos) {
+                while (req.find("\r\n0\r\n", hdr_end) == std::string::npos &&
+                       req.find("0\r\n\r\n", hdr_end) == std::string::npos &&
+                       req.size() < (64ULL << 20)) {
+                    ssize_t m = recv(cfd, buf, sizeof(buf), 0);
+                    if (m <= 0) break;
+                    req.append(buf, (size_t)m);
+                }
+                body = decode_http_chunked_body(req.substr(hdr_end + 4));
             } else {
                 body = req.substr(hdr_end + 4);
             }
@@ -224,7 +234,8 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
 
         bool sock_closed = false;
         if (req.rfind("OPTIONS ", 0) == 0) {
-            std::string r = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET,POST,OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nConnection: close\r\n\r\n";
+            std::string r = std::string("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: ") +
+                            kAnthropicCorsAllowHeaders + "\r\nConnection: close\r\n\r\n";
             send_all(cfd, r.data(), r.size());
         } else if (req.rfind("GET / ", 0) == 0 || req.rfind("GET /?", 0) == 0 || req.rfind("GET /index.html", 0) == 0) {
             constexpr size_t html_len = sizeof(OROCHI_STUDIO_HTML) - 1;
@@ -794,6 +805,138 @@ int serve_tiered_http(const TieredHttpAdapter& H) {
             sock_closed = true;
             if (!req_aborted && H.maybe_auto_save_vault) {
                 H.maybe_auto_save_vault();
+            }
+        } else if (http_req_matches_route(req, "POST", "/v1/messages/count_tokens") ||
+                   http_req_matches_route(req, "POST", "/messages/count_tokens")) {
+            AnthropicRequest areq;
+            std::string perr;
+            if (!parse_anthropic_request(body, areq, perr, true)) {
+                send_json(cfd, anthropic_error_json("invalid_request_error", perr), "400 Bad Request");
+            } else {
+                auto msgs = build_anthropic_chat_messages(areq, false);
+                std::string fprompt = H.format_msgs ? H.format_msgs(msgs, areq.thinking_enabled) : std::string();
+                int in_toks = H.count_tokens
+                    ? H.count_tokens(fprompt)
+                    : (int)std::max<size_t>(1, (fprompt.size() + 3) / 4);
+                send_json(cfd, build_anthropic_count_tokens_json(in_toks));
+            }
+        } else if (http_req_matches_route(req, "POST", "/v1/messages") ||
+                   http_req_matches_route(req, "POST", "/messages")) {
+            AnthropicRequest areq;
+            std::string perr;
+            if (!parse_anthropic_request(body, areq, perr, true)) {
+                send_json(cfd, anthropic_error_json("invalid_request_error", perr), "400 Bad Request");
+            } else {
+                bg.cancel_req.store(true);
+                if (worker.joinable()) worker.join();
+
+                auto msgs = build_anthropic_chat_messages(areq, false);
+                std::string fprompt = H.format_msgs ? H.format_msgs(msgs, areq.thinking_enabled) : std::string();
+                const bool is_harmony = prompt_is_harmony_style(fprompt);
+                const bool start_in_reasoning = prompt_starts_in_reasoning(fprompt);
+                const bool has_tools = (!areq.tools.empty() && areq.tool_choice_type != "none");
+                const int mt = std::max(1, std::min(H.max_ctx, areq.max_tokens));
+                const float req_temp = areq.has_temperature ? (float)areq.temperature : 0.2f;
+                if (H.set_temp) H.set_temp(req_temp);
+
+                const std::string mid = make_anthropic_message_id();
+                const std::string resp_model = areq.model.empty() ? H.mlabel : areq.model;
+                const int est_in_toks = H.count_tokens
+                    ? H.count_tokens(fprompt)
+                    : (int)std::max<size_t>(1, (fprompt.size() + 3) / 4);
+
+                double pf_tps = 0.0, dec_tps = 0.0;
+                int gtok = 0, ptok = est_in_toks;
+                bool hit_eos = false;
+                bool req_aborted = false;
+
+                if (areq.stream) {
+                    std::string hdr =
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+                        "X-Accel-Buffering: no\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+                    if (send_all(cfd, hdr.data(), hdr.size())) {
+                        AnthropicStreamEmitter emitter(
+                            mid, resp_model, est_in_toks,
+                            start_in_reasoning, is_harmony, has_tools,
+                            areq.stop_sequences,
+                            [&](const std::string& frame) -> bool {
+                                if (!send_all(cfd, frame.data(), frame.size())) {
+                                    req_aborted = true;
+                                    return false;
+                                }
+                                return true;
+                            });
+                        if (emitter.start()) {
+                            auto last_ping = std::chrono::steady_clock::now();
+                            H.generate_stream(
+                                fprompt, mt,
+                                [&](const std::string& piece, int, double) -> bool {
+                                    if (oro_client_disconnected(cfd)) {
+                                        req_aborted = true;
+                                        return false;
+                                    }
+                                    last_ping = std::chrono::steady_clock::now();
+                                    return emitter.push(piece);
+                                },
+                                [&](int, int) -> bool {
+                                    if (oro_client_disconnected(cfd)) {
+                                        req_aborted = true;
+                                        return false;
+                                    }
+                                    auto now = std::chrono::steady_clock::now();
+                                    if (std::chrono::duration<double, std::milli>(now - last_ping).count() >= 1500.0) {
+                                        if (!emitter.emit_ping()) return false;
+                                        last_ping = now;
+                                    }
+                                    return true;
+                                },
+                                pf_tps, dec_tps, gtok, &ptok, &hit_eos);
+                            if (!req_aborted && !emitter.io_failed()) {
+                                emitter.finish(hit_eos, gtok);
+                            }
+                        }
+                    } else {
+                        req_aborted = true;
+                    }
+                } else {
+                    AnthropicStopMatcher stop_guard(areq.stop_sequences);
+                    std::string raw_text;
+                    H.generate_stream(
+                        fprompt, mt,
+                        [&](const std::string& piece, int, double) -> bool {
+                            if (oro_client_disconnected(cfd)) {
+                                req_aborted = true;
+                                return false;
+                            }
+                            raw_text += piece;
+                            if (!areq.stop_sequences.empty()) {
+                                std::string safe_unused;
+                                if (!stop_guard.push(piece, safe_unused)) return false;
+                            }
+                            return true;
+                        },
+                        [&](int, int) -> bool {
+                            if (oro_client_disconnected(cfd)) {
+                                req_aborted = true;
+                                return false;
+                            }
+                            return true;
+                        },
+                        pf_tps, dec_tps, gtok, &ptok, &hit_eos);
+                    if (!req_aborted) {
+                        std::string resp = build_anthropic_message_json(
+                            mid, resp_model, raw_text,
+                            start_in_reasoning, is_harmony, has_tools,
+                            areq.stop_sequences, hit_eos,
+                            ptok > 0 ? ptok : est_in_toks, gtok);
+                        send_json(cfd, resp);
+                    }
+                }
+                oro_close_sock(cfd);
+                sock_closed = true;
+                if (!req_aborted && H.maybe_auto_save_vault) {
+                    H.maybe_auto_save_vault();
+                }
             }
         } else {
             send_json(cfd, "{\"error\":\"not found\"}", "404 Not Found");
