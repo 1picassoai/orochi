@@ -25,6 +25,8 @@
 
 OROCHI は Python ランタイム不要の独立した Pure C++17 推論エンジン＆サーバーです。単一バイナリに OpenAI（`/v1/chat/completions`）、Anthropic（`/v1/messages`、Claude Code そのまま接続可能）、Ollama（`/api/*`）API と Web UI を内蔵しています。
 
+**アーキテクチャ解説動画（78 秒）：** [Pure CPU（0 GB VRAM）で 106B GLM-4.5-Air を動かす仕組み](https://youtu.be/BZdxq26chaM)
+
 ## クイックスタート
 
 ### 1. Pure CPU（`orochi-cpu`、0 GB VRAM）

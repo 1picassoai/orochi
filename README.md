@@ -25,6 +25,8 @@
 
 OROCHI is a standalone Pure C++17 inference engine and server with zero Python runtime dependencies. It ships with OpenAI (`/v1/chat/completions`), Anthropic (`/v1/messages`, Claude Code drop-in), Ollama (`/api/*`), and a built-in Web UI in one binary.
 
+**Architecture Walkthrough (78s):** [How We Run 106B GLM-4.5-Air on Pure CPU (0 GB VRAM)](https://youtu.be/BZdxq26chaM)
+
 ## Quick Start
 
 ### 1. Pure CPU (`orochi-cpu`, 0 GB VRAM)

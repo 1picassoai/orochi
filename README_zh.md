@@ -25,6 +25,8 @@
 
 OROCHI 是零 Python 运行时依赖的独立 Pure C++17 推理引擎与服务端。单个二进制文件内置 OpenAI（`/v1/chat/completions`）、Anthropic（`/v1/messages`，即插即用 Claude Code）、Ollama（`/api/*`）接口与 Web 界面。
 
+**架构解析视频（78 秒）：** [如何用纯 CPU（0 GB VRAM）运行 106B GLM-4.5-Air](https://youtu.be/BZdxq26chaM)
+
 ## 快速开始
 
 ### 1. 纯 CPU 模式（`orochi-cpu`，0 GB VRAM）
