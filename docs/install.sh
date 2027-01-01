@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # OROCHI - One-Line Hugging Face Inference Endpoint Launcher
-# Usage: curl -fsSL https://orochi.juvina.ai/install.sh | sh
+# Usage: curl -fsSL https://raw.githubusercontent.com/1picassoai/orochi/main/docs/install.sh | sh
 # Zero external dependencies beyond curl. Your token stays local and is sent directly to Hugging Face.
 set -eu
 
@@ -266,7 +266,7 @@ while [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; do
         initializing) log "State: initializing (pulling container and loading model)" ;;
         updating)     log "State: updating (starting health checks on port 8000)" ;;
         running)      log "State: running (endpoint is live and healthy)" ;;
-        failed)       fail "Endpoint reported state 'failed'. Inspect logs at https://orochi.juvina.ai/console" ;;
+        failed)       fail "Endpoint reported state 'failed'. Inspect logs at https://ui.endpoints.huggingface.co" ;;
         *)            log "State: ${STATE}" ;;
       esac
     fi
@@ -284,7 +284,7 @@ if [ "$LAST_STATE" = "running" ] && [ -n "$ENDPOINT_URL" ]; then
   printf "==================================================================\n"
   printf "  Endpoint URL : %s\n" "$ENDPOINT_URL"
   printf "  OpenAI Base  : %s/v1\n" "$ENDPOINT_URL"
-  printf "  Console UI   : https://orochi.juvina.ai/console\n\n"
+  printf "  Dashboard    : https://ui.endpoints.huggingface.co\n\n"
   printf "  Quick test:\n"
   printf "  curl -sS %s/v1/chat/completions \\\n" "$ENDPOINT_URL"
   printf "    -H \"Authorization: Bearer \$HF_TOKEN\" \\\n"
@@ -293,7 +293,7 @@ if [ "$LAST_STATE" = "running" ] && [ -n "$ENDPOINT_URL" ]; then
 else
   printf "  Endpoint '%s' is still provisioning (last state: %s).\n" "$ENDPOINT_NAME" "${LAST_STATE:-pending}"
   printf "==================================================================\n"
-  printf "  Track live logs and test in one click at:\n"
-  printf "  https://orochi.juvina.ai/console\n"
+  printf "  Track live logs in your Hugging Face dashboard:\n"
+  printf "  https://ui.endpoints.huggingface.co\n"
 fi
 printf "==================================================================\n\n"

@@ -39,7 +39,7 @@ let customHttpGet = null;
 function defaultGithubGet(url) {
   return new Promise((resolve, reject) => {
     const headers = {
-      "User-Agent": "orochi-star-unlock/1.0 (+https://orochi.juvina.ai)",
+      "User-Agent": "orochi-star-unlock/1.0 (+https://github.com/1picassoai/orochi)",
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
     };

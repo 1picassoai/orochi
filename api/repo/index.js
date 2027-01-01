@@ -3,7 +3,7 @@ const https = require("https");
 const REPO_FULL = "1picassoai/orochi";
 const CACHE_TTL_MS = 300_000; // 5 minutes
 
-const ALLOWED_ORIGIN = "https://orochi.juvina.ai";
+const ALLOWED_ORIGIN = (process.env.OROCHI_ALLOWED_ORIGIN || "*").trim();
 
 const DEFAULT_META = {
   ok: true,
@@ -38,7 +38,7 @@ let cache = {
 function ghGet(url) {
   return new Promise((resolve, reject) => {
     const headers = {
-      "User-Agent": "orochi-repo-card/1.0 (+https://orochi.juvina.ai)",
+      "User-Agent": "orochi-repo-card/1.0 (+https://github.com/1picassoai/orochi)",
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
     };

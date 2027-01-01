@@ -1,7 +1,7 @@
 const http = require("http");
 const https = require("https");
 
-const ALLOWED_ORIGIN = "https://orochi.juvina.ai";
+const ALLOWED_ORIGIN = (process.env.OROCHI_ALLOWED_ORIGIN || "*").trim();
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_TOKENS_CAP = 1536;
 const DEFAULT_MAX_TOKENS = 1024;

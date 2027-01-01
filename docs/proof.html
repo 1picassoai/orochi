@@ -173,8 +173,8 @@
       <div class="kicker u-s3">Reproduce This Exact Run on Your Own 8 GB GPU</div>
       <h2 class="u-s4">Two Commands. Any Standard Model.</h2>
       <p class="u-s5">Install OROCHI, let it check your GPU automatically, and run the exact same prompt locally in minutes:</p>
-      <pre>curl -fsSL https://orochi.juvina.ai/install.sh | sh
-orochi run Qwen/Qwen3.5-35B-A3B --port 8080</pre>
+      <pre>git clone https://github.com/1picassoai/orochi.git &amp;&amp; cd orochi &amp;&amp; make -j$(nproc)
+./build/orochi run Qwen/Qwen3.5-35B-A3B --port 8080</pre>
     </div>
   </div>
 </section>

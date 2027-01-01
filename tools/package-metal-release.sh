@@ -76,7 +76,7 @@ cat > "$PKGROOT/Applications/OROCHI.app/Contents/Info.plist" <<EOF
 <dict>
   <key>CFBundleName</key><string>OROCHI</string>
   <key>CFBundleDisplayName</key><string>OROCHI</string>
-  <key>CFBundleIdentifier</key><string>ai.1picasso.orochi</string>
+  <key>CFBundleIdentifier</key><string>org.orochi.engine</string>
   <key>CFBundleVersion</key><string>$VER</string>
   <key>CFBundleShortVersionString</key><string>$VER</string>
   <key>CFBundleExecutable</key><string>OrochiLauncher</string>
@@ -116,7 +116,7 @@ PKG_NAME="OROCHI-$V-macos-arm64.pkg"
 pkgbuild \
   --root "$PKGROOT" \
   --scripts "$SCRIPTS" \
-  --identifier "ai.1picasso.orochi.pkg" \
+  --identifier "org.orochi.engine.pkg" \
   --version "$VER" \
   --install-location "/" \
   "$COMP_PKG" >/dev/null
@@ -159,14 +159,14 @@ cat > "$STAGE/distribution.xml" <<EOF
   <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
   <choices-outline>
     <line choice="default">
-      <line choice="ai.1picasso.orochi.pkg"/>
+      <line choice="org.orochi.engine.pkg"/>
     </line>
   </choices-outline>
   <choice id="default"/>
-  <choice id="ai.1picasso.orochi.pkg" visible="false">
-    <pkg-ref id="ai.1picasso.orochi.pkg"/>
+  <choice id="org.orochi.engine.pkg" visible="false">
+    <pkg-ref id="org.orochi.engine.pkg"/>
   </choice>
-  <pkg-ref id="ai.1picasso.orochi.pkg" version="$VER" onConclusion="none">OROCHI-component.pkg</pkg-ref>
+  <pkg-ref id="org.orochi.engine.pkg" version="$VER" onConclusion="none">OROCHI-component.pkg</pkg-ref>
 </installer-gui-script>
 EOF
 cp "$ROOT/LICENSE" "$STAGE/LICENSE"

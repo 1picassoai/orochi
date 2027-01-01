@@ -19,9 +19,9 @@
 
   var SNIPPETS = {
     curl:
-      'curl -sS https://orochi.juvina.ai/api/live-chat -H "Content-Type: application/json" -d \'{"messages":[{"role":"user","content":"Build a React pricing card with Tailwind CSS"}],"max_tokens":1024}\'',
+      'curl -sS http://127.0.0.1:8080/v1/chat/completions -H "Content-Type: application/json" -d \'{"messages":[{"role":"user","content":"Build a React pricing card with Tailwind CSS"}],"max_tokens":1024}\'',
     claude:
-      "export ANTHROPIC_BASE_URL=https://orochi.juvina.ai/api ANTHROPIC_API_KEY=orochi && claude --model orochi",
+      "export ANTHROPIC_BASE_URL=http://127.0.0.1:8080 ANTHROPIC_API_KEY=orochi && claude --model orochi",
   };
 
   var activeController = null;

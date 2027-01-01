@@ -2396,7 +2396,7 @@
     lines.push("## Run Locally on Your GPU");
     lines.push("");
     lines.push("```sh");
-    lines.push("curl -fsSL https://orochi.juvina.ai/install.sh | sh");
+    lines.push("git clone https://github.com/1picassoai/orochi.git && cd orochi && make -j$(nproc)");
     lines.push("orochi serve ./model --system-prompt ./orochi-rules.md --port 8080");
     lines.push("```");
     lines.push("");

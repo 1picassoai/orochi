@@ -15,24 +15,19 @@ It runs standard quantized `.gguf` files (Meta `Muse-Glimmer-1.5-30B`, `Qwen3.5-
 Install the standalone `orochi.exe` (`764 KB` zip, zero external DLLs) with one command:
 
 ```powershell
-irm https://orochi.juvina.ai/install.ps1 | iex
+irm https://raw.githubusercontent.com/1picassoai/orochi/main/docs/install.ps1 | iex
 ```
 
-Or download `orochi-v0.2.3-windows-x86_64.zip` directly from **[GitHub Releases](https://github.com/1picassoai/orochi/releases/latest)** and extract `orochi.exe`.
+Or download directly from **[GitHub Releases](https://github.com/1picassoai/orochi/releases/latest)** and extract `orochi.exe`.
 
 ### Linux `x86_64`
 
-Install the single binary with one command:
+Download the latest release binary from **[GitHub Releases](https://github.com/1picassoai/orochi/releases/latest)**, or build directly from source:
 
 ```bash
-curl -fsSL https://orochi.juvina.ai/install.sh | sh
-```
-
-Or download `orochi-v0.2.3-linux-x86_64.tar.gz` directly from **[GitHub Releases](https://github.com/1picassoai/orochi/releases/latest)**, extract it, and make it executable:
-
-```bash
-tar -xzf orochi-v0.2.3-linux-x86_64.tar.gz
-chmod +x orochi
+git clone https://github.com/1picassoai/orochi.git
+cd orochi
+make -j$(nproc)
 ```
 
 ---

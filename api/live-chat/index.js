@@ -88,8 +88,8 @@ module.exports = async function (context, req) {
         slots: cfg.slots,
         max_tokens_cap: 1536,
         rate_limit_rpm: 12,
-        endpoint: "https://orochi.juvina.ai/api/live-chat",
-        anthropic_base_url: "https://orochi.juvina.ai/api",
+        endpoint: "/api/live-chat",
+        anthropic_base_url: "/api",
       }),
     };
     return;

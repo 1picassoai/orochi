@@ -3,7 +3,7 @@ const net = require("net");
 const { TableClient } = require("@azure/data-tables");
 
 const TABLE_NAME = "OrochiRequests";
-const CONTACT_EMAIL = "vinn.joseph@Juvina.onmicrosoft.com";
+const CONTACT_EMAIL = (process.env.OROCHI_CONTACT_EMAIL || "").trim();
 const MAX_BODY_BYTES = 4096;
 
 const JSON_HEADERS = {

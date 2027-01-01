@@ -1,20 +1,13 @@
-name: Deploy OROCHI Site to Azure Static Web Apps
+name: Deploy OROCHI Static Site (Manual)
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "docs/**"
-      - "api/**"
-      - ".github/workflows/azure-static-web-apps.yml"
   workflow_dispatch:
 
 jobs:
   deploy_site:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    name: Deploy /docs to orochi.juvina.ai
+    name: Deploy /docs Static Site
     steps:
       - uses: actions/checkout@v4
       - name: Deploy Static Site
