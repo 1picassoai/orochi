@@ -4,6 +4,22 @@
 
 ---
 
+## Quick Start
+
+```bash
+# 1. Build & verify (only needs g++/clang++ and make)
+make orochi-cpu && make check-arch && make test-cpu
+
+# 2. Serve 106B GLM-4.5-Air on pure CPU (embedded MTP auto-detected)
+./build/orochi-cpu serve ./GLM-4.5-Air-UD-Q4_K_XL.gguf --auto-tune --cruise --slots 4 --port 8080
+
+# 3. Connect Claude Code
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8080 ANTHROPIC_API_KEY=orochi
+claude --model orochi
+```
+
+---
+
 ## System Architecture
 
 ```mermaid
@@ -71,19 +87,3 @@ Measured live on the 48-core Zen 5 EPYC slice (`256` tokens/user, `temp = 0.0`, 
 - **Default:** `Compile: Off` in Web UI and CLI (`--compile true|false` or `--verify true|false`).
 - **Pros:** Catches basic syntax/compile errors in standalone solo chat snippets (`--verify-max-patches N` for bounded repair).
 - **Cons / Safety:** Runs child compilers in a temp directory with a timeout, **not** an OS container or seccomp sandbox. Keep it **OFF** for untrusted prompts, shared servers, or when using Claude Code / Cline (which already build inside your repo).
-
----
-
-## Quick Start
-
-```bash
-# 1. Build & verify (only needs g++/clang++ and make)
-make orochi-cpu && make check-arch && make test-cpu
-
-# 2. Serve 106B GLM-4.5-Air on pure CPU (embedded MTP auto-detected)
-./build/orochi-cpu serve ./GLM-4.5-Air-UD-Q4_K_XL.gguf --auto-tune --cruise --slots 4 --port 8080
-
-# 3. Connect Claude Code
-export ANTHROPIC_BASE_URL=http://127.0.0.1:8080 ANTHROPIC_API_KEY=orochi
-claude --model orochi
-```
