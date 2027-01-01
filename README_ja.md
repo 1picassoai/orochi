@@ -25,21 +25,6 @@
 
 OROCHI は Python ランタイム不要の独立した Pure C++17 推論エンジン＆サーバーです。単一バイナリに OpenAI（`/v1/chat/completions`）、Anthropic（`/v1/messages`、Claude Code そのまま接続可能）、Ollama（`/api/*`）API と Web UI を内蔵しています。
 
-## 実測速度ベンチマーク
-
-すべての行は実機ハードウェアで計測し、決定論的デコード（`temp = 0.0`）の品質検証を完了しています：
-
-| モデル | バックエンド＆ハードウェア | メモリ / VRAM | 実測デコード速度 | 品質・補足 |
-| :--- | :--- | :---: | :---: | :--- |
-| **GLM-4.5-Air (106B)** | Pure CPU（`0 GB VRAM`、48 コア Zen 5 EPYC） | `63.1 GiB` RAM | **25 - 30 tok/s** 単一<br />**22 tok/s x2**（合計 `42.4`） | HumanEval 144/164 (87.8%) · 内蔵 MTP (`1.24x`) · 3 ユーザー各 `14.8 tok/s`（合計 `43.0`） |
-| **Qwen3.6-35B-A3B (35B)** | Pure CPU（`0 GB VRAM`、Ryzen 9950X、32 GB） | `~21 GB` RAM | **32 - 36 tok/s** | 10K コンテキストで `32 tok/s` 維持 · ネイティブ MTP + Cruise Control |
-| **Qwen3.8-Flash-Next (180B)** | Vulkan 1.2（`16 GB` RTX 5080） | `14.53 GiB` VRAM | **30 - 34 tok/s** | HumanEval 152/164 (92.7%) · 1M コンテキスト `19 tok/s`（`1.1s` SSD `.orokv` 復元） |
-| **Muse-Glimmer-1.5 (30B)** | Metal 4（`16 GB` Apple M5） | `11.17 GiB` | **22 - 32 tok/s** | HumanEval 156/164 (95.1%) · バッチ `168.8 tok/s`（`--slots 1..32`） |
-
-Vulkan 1.2 および Pure CPU バックエンドでは DeepSeek-R1/V3 (671B)、DeepSeek-V4.1-Flash (763B)、Kimi-K2 (1T)、Muse-Spark-Open (816B)、GLM-5 (744B)、GLM-5.3-Flash (321B)、Qwen3.5 (397B)、Gemma 4 (26B/E2B/E4B) もサポートしています。詳細は [Models Support Wiki](https://github.com/1picassoai/orochi/wiki/Models-Support) を参照してください。
-
----
-
 ## クイックスタート
 
 ### 1. Pure CPU（`orochi-cpu`、0 GB VRAM）
@@ -75,9 +60,25 @@ claude --model orochi
 
 ---
 
+## 実測速度ベンチマーク
+
+すべての行は実機ハードウェアで計測し、決定論的デコード（`temp = 0.0`）の品質検証を完了しています：
+
+| モデル | バックエンド＆ハードウェア | メモリ / VRAM | 実測デコード速度 | 品質・補足 |
+| :--- | :--- | :---: | :---: | :--- |
+| **GLM-4.5-Air (106B)** | Pure CPU（`0 GB VRAM`、48 コア Zen 5 EPYC） | `63.1 GiB` RAM | **25 - 30 tok/s** 単一<br />**22 tok/s x2**（合計 `42.4`） | HumanEval 144/164 (87.8%) · 内蔵 MTP (`1.24x`) · 3 ユーザー各 `14.8 tok/s`（合計 `43.0`） |
+| **Qwen3.6-35B-A3B (35B)** | Pure CPU（`0 GB VRAM`、Ryzen 9950X、32 GB） | `~21 GB` RAM | **32 - 36 tok/s** | 10K コンテキストで `32 tok/s` 維持 · ネイティブ MTP + Cruise Control |
+| **Qwen3.8-Flash-Next (180B)** | Vulkan 1.2（`16 GB` RTX 5080） | `14.53 GiB` VRAM | **30 - 34 tok/s** | HumanEval 152/164 (92.7%) · 1M コンテキスト `19 tok/s`（`1.1s` SSD `.orokv` 復元） |
+| **Muse-Glimmer-1.5 (30B)** | Metal 4（`16 GB` Apple M5） | `11.17 GiB` | **22 - 32 tok/s** | HumanEval 156/164 (95.1%) · バッチ `168.8 tok/s`（`--slots 1..32`） |
+
+Vulkan 1.2 および Pure CPU バックエンドでは DeepSeek-R1/V3 (671B)、DeepSeek-V4.1-Flash (763B)、Kimi-K2 (1T)、Muse-Spark-Open (816B)、GLM-5 (744B)、GLM-5.3-Flash (321B)、Qwen3.5 (397B)、Gemma 4 (26B/E2B/E4B) もサポートしています。詳細は [Models Support Wiki](https://github.com/1picassoai/orochi/wiki/Models-Support) を参照してください。
+
+---
+
 ## ドキュメント＆技術解説
 
 - **[Pure CPU アーキテクチャ＆マルチユーザー実測 Wiki](https://github.com/1picassoai/orochi/wiki/Run-GLM-4.5-on-Pure-CPU-with-0-GB-VRAM)**（`docs/CPU_WIKI.md`）：単一・2/3/4 ユーザー同時実行、Cruise Control、MTP 一致証明、任意の `--compile` 安全性解説。
+- **[コミュニティ実機レポート (Community Field Reports)](https://github.com/1picassoai/orochi/wiki/Community-Field-Reports)**：GitHub Issues からの独立ユーザーによるベンチマーク・不具合報告・修正実績。
 - **[Linux / Windows Vulkan 1.2 ガイド](./docs/VULKAN.md)**：16 GB VRAM での 180B 1M コンテキスト `.orokv` および 8 GB VRAM での 30B 密結合モデル。
 - **[macOS Apple Silicon ガイド](./docs/APPLE_SILICON.md)**：ネイティブ Metal 4 エンジン＆連続バッチ処理。
 - **[エンジンアーキテクチャ規約](./ARCHITECTURE.md)**：33 ノード非巡回依存グラフ、汎用ドラフターインターフェース、`make check-arch` 検証ルール。
