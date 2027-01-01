@@ -88,9 +88,12 @@ Also supported across the Vulkan 1.2 and CPU backends: DeepSeek-R1/V3 (671B), De
 - **[Linux & Windows Vulkan 1.2 Guide](./docs/VULKAN.md)**: 180B 1M-context `.orokv` vault, 30B dense on 8 GB VRAM, and prebuilt binaries.
 - **[macOS Apple Silicon Guide](./docs/APPLE_SILICON.md)**: Metal 4 native engine and continuous batching.
 - **[Engine Architecture Contract](./ARCHITECTURE.md)**: 33-node acyclic DAG, universal drafter interface, and `make check-arch` rules.
-- **[OROX Micro-SDK](https://github.com/1picassoai/orox)**: shared Apache-2.0 Vulkan 1.2 / Metal 4 C++17 micro-SDK.
 
 ---
+
+## Support Hardware & Testing
+
+OROCHI is free and Apache-2.0. If it saves you GPU or cloud spend and you would like to help fund real CPU and GPU test servers for benchmarking new open-weight models: [Support on Ko-fi](https://ko-fi.com/picassoai).
 
 ## License
 
