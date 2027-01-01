@@ -7,6 +7,8 @@
 
   <h1>OROCHI 大蛇</h1>
 
+  <h2><strong>AI FOR EVERYONE.</strong></h2>
+
   <p>
     <strong>Now supporting CPU-only configs (0 GB VRAM): 106B models at 25-30 tok/s solo and 22 tok/s x2 users, zero GPU required.</strong><br />
     Pure C++17 single binary &middot; Pure CPU (AVX-512 / AVX2 / NEON) &middot; Vulkan 1.2 (Linux / Windows) &middot; Metal 4 (Apple Silicon)
