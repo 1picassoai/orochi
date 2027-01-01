@@ -73,16 +73,18 @@ Measured live on the 48-core Zen 5 EPYC slice (`256` tokens/user, `temp = 0.0`, 
 
 ---
 
-## Public CPU-Only Reference Points (Cited Sources)
+## Public Reference Points (Cited Sources)
 
-These are public community pure-CPU (`-ngl 0` / `0 GB VRAM`) logs on different CPUs and memory architectures, not same-box head-to-head runs:
+These are public reference benchmarks on different host CPUs, RAM, and GPU offload setups (not same-box head-to-head runs), cited directly so readers can click through and compare:
 
-| Runtime & Quant (`GLM-4.5-Air 106B`) | CPU Hardware | Measured Decode Speed | Source / Notes |
+| Setup (`GLM-4.5-Air 106B`) | Hardware & Mode | Measured Decode Speed | Source / Notes |
 | :--- | :--- | :---: | :--- |
-| **Stock `llama.cpp`** (`-ngl 0`, `unsloth Q4_K_M`) | AMD Threadripper PRO 5975WX (32C, 8-ch DDR4) | **9.87 tok/s** | [llm-benchmark.de](https://llm-benchmark.de/benchmark/run-20260727-125308-0c484e?lang=en) |
-| **Stock `llama.cpp`** (`ngl=0`, `Q4_K_M`) | 4x Intel Xeon E5-4657L v2 (48C, DDR3) | **4.18 tok/s** | [llm-benchmark.de](https://llm-benchmark.de/benchmark/run-20260916-200828-84d67e?lang=en) |
-| **Kobold.cpp / `llama.cpp`** (`Q4_K_S`, 0 GB VRAM) | Intel Core Ultra 5 125H (96 GB DDR5) | **~4 tok/s** | [ik_llama.cpp Discussion #898](https://github.com/ikawrakow/ik_llama.cpp/discussions/898) |
-| **OROCHI-CPU `v0.4.2`** (`UD-Q4_K_XL`, 0 GB VRAM) | 48-core Zen 5 EPYC 9655 slice | **25-30 tok/s** solo | `144/164` HumanEval (verified above) |
+| **`llm-benchmark.de`** | CPU-only (`0 GB VRAM`) | **2.1 tok/s** | [llm-benchmark.de comparison](https://llm-benchmark.de/benchmark/run-20260727-125308-0c484e?lang=en&field=gpu#glm-4-5-air-on-various-hardware) |
+| **`llm-benchmark.de`** | RTX 5070 Ti (16 GB) + CPU offload | **9.9 tok/s** | `19.0s` TTFT ([llm-benchmark.de](https://llm-benchmark.de/benchmark/run-20260727-125308-0c484e?lang=en&field=gpu#glm-4-5-air-on-various-hardware)) |
+| **`llm-benchmark.de`** | RX 7900 XTX (24 GB) + CPU offload | **9.1 tok/s** | [llm-benchmark.de comparison](https://llm-benchmark.de/benchmark/run-20260727-125308-0c484e?lang=en&field=gpu#glm-4-5-air-on-various-hardware) |
+| **`llm-benchmark.de`** | RTX 3090 Ti (24 GB) + CPU offload | **20.8 tok/s** | [llm-benchmark.de comparison](https://llm-benchmark.de/benchmark/run-20260727-125308-0c484e?lang=en&field=gpu#glm-4-5-air-on-various-hardware) |
+| **`ik_llama.cpp` Issue `#898`** | CPU-only (`0 GB VRAM`) | **~4 tok/s** | [ik_llama.cpp Issue #898](https://github.com/ikawrakow/ik_llama.cpp/issues/898) |
+| **OROCHI-CPU `v0.4.2`** | 48-core Zen 5 EPYC, Pure CPU (`0 GB VRAM`) | **25 - 30 tok/s** solo | `22 tok/s x2` concurrent · `144/164` HumanEval |
 
 ---
 
