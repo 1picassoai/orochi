@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-#define OROCHI_VERSION "0.4.1"
+#define OROCHI_VERSION "0.4.2"
 
 namespace orochi {
 
@@ -16,6 +16,7 @@ struct CliOptions {
     bool is_pack_cmd = false;
     bool is_bench_cmd = false;
     bool is_serve_cmd = false;
+    bool force_cpu = false;
     bool run_selftest = false;
     bool temp_set = false;
     bool use_cache = true;
@@ -86,6 +87,7 @@ std::unique_ptr<StudentEngine> create_student_engine(const std::string& gguf_pat
 
 int run_probe_gpu();
 int run_probe_all_gpus();
+int run_cpu_moe(const CliOptions& opt);
 #ifdef OROCHI_METAL
 int run_metal(const CliOptions& opt);
 #else

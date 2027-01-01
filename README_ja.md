@@ -8,13 +8,12 @@
   <h1>OROCHI &nbsp;大蛇</h1>
 
   <p>
-    <strong>Pure C++17 · Vulkan 1.2 + Metal 4 · 単一バイナリ次世代推論エンジン</strong><br />
-    <sub>DESIGNED BY 1PICASSOAI</sub>
+    <strong>Pure C++17 · Vulkan 1.2 + Metal 4 + Pure CPU · 単一バイナリ次世代推論エンジン</strong>
   </p>
 
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-215440.svg" alt="Apache 2.0" /></a>
-    <a href="https://github.com/1picassoai/orochi/releases/tag/v0.4.1"><img src="https://img.shields.io/badge/Release-v0.4.1-FF6B00.svg" alt="Release v0.4.1" /></a>
+    <a href="https://github.com/1picassoai/orochi/releases/tag/v0.4.2"><img src="https://img.shields.io/badge/Release-v0.4.2-FF6B00.svg" alt="Release v0.4.2" /></a>
     <a href="https://github.com/1picassoai/orochi/wiki/Running-30B-Dense-Models-in-8GB-VRAM-at-27-toks-in-Pure-Vulkan-1.2"><img src="https://img.shields.io/badge/Wiki-Architecture-1B1916.svg" alt="技術解説 Wiki" /></a>
     <a href="https://github.com/1picassoai/orochi/stargazers"><img src="https://img.shields.io/github/stars/1picassoai/orochi?style=flat&color=FF6B00" alt="GitHub Stars" /></a>
   </p>
@@ -33,7 +32,7 @@ claude --model orochi
 
 ---
 
-## フロンティアモデル対応表（`v0.4.1`）
+## フロンティアモデル対応表（`v0.4.2`）
 
 | モデルファミリー | パラメータ数 | ネイティブバックエンド＆アーキテクチャ | 特徴・実測値 |
 | :--- | :---: | :--- | :--- |
@@ -64,5 +63,3 @@ make -j$(nproc)
 ## ライセンス
 
 **[Apache License, Version 2.0](./LICENSE)** の下で公開されています。
-
-**DESIGNED BY 1PICASSOAI**

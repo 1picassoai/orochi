@@ -8,13 +8,12 @@
   <h1>OROCHI &nbsp;大蛇</h1>
 
   <p>
-    <strong>Pure C++17 · Vulkan 1.2 + Metal 4 · 单文件前沿推理引擎</strong><br />
-    <sub>DESIGNED BY 1PICASSOAI</sub>
+    <strong>Pure C++17 · Vulkan 1.2 + Metal 4 + Pure CPU · 单文件前沿推理引擎</strong>
   </p>
 
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-215440.svg" alt="Apache 2.0" /></a>
-    <a href="https://github.com/1picassoai/orochi/releases/tag/v0.4.1"><img src="https://img.shields.io/badge/Release-v0.4.1-FF6B00.svg" alt="Release v0.4.1" /></a>
+    <a href="https://github.com/1picassoai/orochi/releases/tag/v0.4.2"><img src="https://img.shields.io/badge/Release-v0.4.2-FF6B00.svg" alt="Release v0.4.2" /></a>
     <a href="https://github.com/1picassoai/orochi/wiki/Running-30B-Dense-Models-in-8GB-VRAM-at-27-toks-in-Pure-Vulkan-1.2"><img src="https://img.shields.io/badge/Wiki-Architecture-1B1916.svg" alt="技术深度解析 Wiki" /></a>
     <a href="https://github.com/1picassoai/orochi/stargazers"><img src="https://img.shields.io/github/stars/1picassoai/orochi?style=flat&color=FF6B00" alt="GitHub Stars" /></a>
   </p>
@@ -33,7 +32,7 @@ claude --model orochi
 
 ---
 
-## 前沿模型矩阵（`v0.4.1`）
+## 前沿模型矩阵（`v0.4.2`）
 
 | 模型系列 | 参数量 | 原生后端与架构 | 架构特性与实测能力 |
 | :--- | :---: | :--- | :--- |
@@ -64,5 +63,3 @@ make -j$(nproc)
 ## 许可证
 
 本项目采用 **[Apache License, Version 2.0](./LICENSE)** 开源许可证。
-
-**DESIGNED BY 1PICASSOAI**

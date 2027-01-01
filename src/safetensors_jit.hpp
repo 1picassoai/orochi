@@ -669,7 +669,7 @@ static bool jit_compress_streaming(const std::string& meta_dir,
     if (est_raw_bytes > 0 && (double)est_raw_bytes / 1e9 > cap_gb) {
         fprintf(stderr,
                 "[OROCHI] Model size %.2f GB exceeds the default %.0f GB memory safety cap.\n"
-                "Set OROCHI_MAX_GB=<gb> to raise this limit, or visit https://orochi.juvina.ai for enterprise support.\n",
+                "Set OROCHI_MAX_GB=<gb> to raise this limit.\n",
                 (double)est_raw_bytes / 1e9, cap_gb);
         return false;
     }

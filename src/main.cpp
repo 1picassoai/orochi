@@ -237,6 +237,7 @@ int main(int argc, char** argv) {
         else if (a == "--ling" && i + 1 < argc) opt.ling_path = argv[++i];
         else if (a == "--exit-threshold" && i + 1 < argc) opt.exit_threshold = std::clamp(std::strtof(argv[++i], nullptr), 0.1f, 1.0f);
         else if (a == "--bench") opt.is_bench_cmd = true;
+        else if (a == "--cpu") opt.force_cpu = true;
         else if (a == "--verify-tokens" && i + 1 < argc) opt.verify_tokens = argv[++i];
         else if (a == "--selftest") opt.run_selftest = true;
         else if (a == "--left" && i + 1 < argc) opt.left_spec = argv[++i];
@@ -274,6 +275,7 @@ int main(int argc, char** argv) {
         print_usage(argv[0]);
         return 0;
     }
+    if (opt.force_cpu) return run_cpu_moe(opt);
     return run_metal(opt);
 #else
     if (opt.is_drift_cmd || (!opt.left_spec.empty() && !opt.right_spec.empty())) {
@@ -288,6 +290,7 @@ int main(int argc, char** argv) {
         print_usage(argv[0]);
         return 0;
     }
+    if (opt.force_cpu) return run_cpu_moe(opt);
 
     // Native Qwen/Qwen3.8-Flash-Next (180B raw official BF16, qwen4_exp_text) Dispatch
     {

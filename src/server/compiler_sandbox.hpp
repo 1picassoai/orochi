@@ -55,6 +55,8 @@ struct CompileReport {
     double wall_ms = 0.0;
     std::string engine;
     CompileError first_error;
+    std::vector<std::string> error_summaries; // Up to 10 distinct failure summaries
+    std::string diagnostics_summary;          // Formatted multi-error summary (<= ~2400 chars)
     std::string raw_output;
 };
 
@@ -107,6 +109,49 @@ inline std::string sanitize_filename(const std::string& candidate, const std::st
     while (!clean.empty() && clean[0] == '.') clean.erase(clean.begin());
     if (clean.empty() || clean == "." || clean == "..") return fallback;
     return clean;
+}
+
+inline std::string sanitize_relative_path(const std::string& candidate, const std::string& fallback) {
+    if (candidate.empty()) return fallback;
+    std::string norm = candidate;
+    for (char& c : norm) {
+        if (c == '\\') c = '/';
+    }
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (start <= norm.size()) {
+        size_t slash = norm.find('/', start);
+        std::string seg = (slash == std::string::npos)
+            ? norm.substr(start)
+            : norm.substr(start, slash - start);
+        if (!seg.empty() && seg != ".") {
+            if (seg == "..") {
+                // Reject parent traversal to keep everything strictly inside the sandbox temp dir
+                return sanitize_filename(candidate, fallback);
+            }
+            std::string clean;
+            clean.reserve(seg.size());
+            for (char c : seg) {
+                unsigned char uc = static_cast<unsigned char>(c);
+                if (std::isalnum(uc) || c == '_' || c == '-' || c == '.') {
+                    clean.push_back(c);
+                }
+            }
+            while (!clean.empty() && clean[0] == '.') clean.erase(clean.begin());
+            if (!clean.empty() && clean != "." && clean != "..") {
+                parts.push_back(std::move(clean));
+            }
+        }
+        if (slash == std::string::npos) break;
+        start = slash + 1;
+    }
+    if (parts.empty()) return fallback;
+    std::string out;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (i > 0) out.push_back('/');
+        out += parts[i];
+    }
+    return out;
 }
 
 #ifdef _WIN32
@@ -187,7 +232,16 @@ public:
     const std::string& path() const { return dir_; }
 
     bool write_file(const std::string& rel_name, const std::string& content) const {
-        if (dir_.empty()) return false;
+        if (dir_.empty() || rel_name.empty()) return false;
+        // Create any nested parent directories safely inside dir_
+        size_t pos = 0;
+        while ((pos = rel_name.find('/', pos)) != std::string::npos) {
+            if (pos > 0) {
+                std::string sub = dir_ + "/" + rel_name.substr(0, pos);
+                ::mkdir(sub.c_str(), 0700);
+            }
+            ++pos;
+        }
         std::ofstream ofs(dir_ + "/" + rel_name, std::ios::binary | std::ios::trunc);
         if (!ofs) return false;
         ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
@@ -398,11 +452,52 @@ inline std::string normalize_error_msg(const std::string& raw, const std::string
     return out;
 }
 
+inline bool is_valid_filename_token(const std::string& raw_tok, char after_char = '\0') {
+    // Generic filename.<ext> validator with ZERO static extension whitelists.
+    if (after_char == '(') return false; // Method call like pool.commit()
+    std::string tok = raw_tok;
+    while (!tok.empty() && (tok.back() == ':' || tok.back() == '.' || tok.back() == ',' || tok.back() == ';')) {
+        tok.pop_back();
+    }
+    if (tok.size() < 3 || tok.find("://") != std::string::npos) return false;
+    size_t dot = tok.find_last_of('.');
+    size_t slash = tok.find_last_of("/\\");
+    if (dot == std::string::npos || dot == 0 || dot + 1 >= tok.size()) return false;
+    if (slash != std::string::npos && dot <= slash + 1) return false;
+
+    // Validate path stem characters (reject code operators like a=b.c or a->b.c)
+    for (size_t i = 0; i < dot; ++i) {
+        unsigned char uc = static_cast<unsigned char>(tok[i]);
+        if (!(std::isalnum(uc) || tok[i] == '_' || tok[i] == '-' || tok[i] == '.' ||
+              tok[i] == '/' || tok[i] == '\\')) {
+            return false;
+        }
+    }
+
+    std::string ext = tok.substr(dot + 1);
+    if (ext.empty() || ext.size() > 10) return false;
+    bool has_alpha = false;
+    bool has_upper = false;
+    bool has_lower = false;
+    for (char c : ext) {
+        unsigned char uc = static_cast<unsigned char>(c);
+        if (!std::isalnum(uc) && c != '+') return false;
+        if (std::isalpha(uc)) {
+            has_alpha = true;
+            if (std::isupper(uc)) has_upper = true;
+            if (std::islower(uc)) has_lower = true;
+        }
+    }
+    if (!has_alpha) return false;
+    // Reject mixedCase identifier tails like `.tryAcquire`, `.TestCase`, `.isProbe`
+    if (has_upper && has_lower) return false;
+    return true;
+}
+
 inline bool extract_filename_token(const std::string& line, std::string& out_path) {
-    // Generic filename.ext extractor without static extension whitelists.
+    // Generic filename.<ext> extractor without static extension whitelists.
     std::string s = trim_ascii(line);
     if (s.empty()) return false;
-    // Look for tokens containing a dot with valid path chars on both sides
     size_t i = 0;
     while (i < s.size()) {
         while (i < s.size() && (std::isspace(static_cast<unsigned char>(s[i])) ||
@@ -422,27 +517,122 @@ inline bool extract_filename_token(const std::string& line, std::string& out_pat
             if (i < s.size()) ++i;
             continue;
         }
+        char after = (i < s.size()) ? s[i] : '\0';
         std::string tok = s.substr(start, i - start);
-        while (!tok.empty() && tok.back() == ':') tok.pop_back();
-        if (tok.size() >= 3 && tok.find("://") == std::string::npos) {
-            size_t dot = tok.find_last_of('.');
-            size_t slash = tok.find_last_of('/');
-            if (dot != std::string::npos && dot > 0 && dot + 1 < tok.size() &&
-                (slash == std::string::npos || dot > slash + 1)) {
-                std::string ext = tok.substr(dot + 1);
-                bool ext_ok = ext.size() >= 1 && ext.size() <= 10;
-                for (char c : ext) {
-                    if (!std::isalnum(static_cast<unsigned char>(c))) ext_ok = false;
-                }
-                bool has_alpha = false;
-                for (char c : ext) {
-                    if (std::isalpha(static_cast<unsigned char>(c))) has_alpha = true;
-                }
-                if (ext_ok && has_alpha) {
-                    out_path = tok;
-                    return true;
-                }
+        while (!tok.empty() && (tok.back() == ':' || tok.back() == '.')) tok.pop_back();
+        if (is_valid_filename_token(tok, after)) {
+            out_path = tok;
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool extract_filename_from_context_line(const std::string& raw_line, std::string& out_path) {
+    // Context-aware filename extraction for markdown headings/labels/prose above a code fence.
+    // Avoids false positives on plain prose like "This exports via module.exports:" while
+    // accurately extracting filenames from headings, bold text, backticks, labels, or short paths.
+    std::string s = trim_ascii(raw_line);
+    if (s.empty()) return false;
+
+    // Priority 1: Explicit backtick-wrapped filename (`hedgepool.js` or `src/hedgepool.test.js`)
+    size_t pos = 0;
+    while ((pos = s.find('`', pos)) != std::string::npos) {
+        size_t end = s.find('`', pos + 1);
+        if (end == std::string::npos) break;
+        std::string inner = trim_ascii(s.substr(pos + 1, end - pos - 1));
+        if (inner.find(' ') == std::string::npos && is_valid_filename_token(inner)) {
+            while (!inner.empty() && (inner.back() == ':' || inner.back() == '.')) inner.pop_back();
+            out_path = inner;
+            return true;
+        }
+        pos = end + 1;
+    }
+
+    // Priority 2: Bold-wrapped filename (**hedgepool.test.js** or **File: hedgepool.js**)
+    pos = 0;
+    while ((pos = s.find("**", pos)) != std::string::npos) {
+        size_t end = s.find("**", pos + 2);
+        if (end == std::string::npos) break;
+        std::string inner = trim_ascii(s.substr(pos + 2, end - pos - 2));
+        if (extract_filename_token(inner, out_path)) {
+            return true;
+        }
+        pos = end + 2;
+    }
+
+    // Priority 3: Markdown headings (### hedgepool.js), explicit file labels (File: ...),
+    // or short standalone filename lines (<= 3 tokens like "1. hedgepool.js:").
+    bool is_heading = (!s.empty() && s[0] == '#');
+    std::string low = to_lower_ascii(s);
+    bool is_label = (low.rfind("file:", 0) == 0 || low.rfind("filename:", 0) == 0 ||
+                     low.rfind("path:", 0) == 0 || low.rfind("module:", 0) == 0 ||
+                     low.rfind("save as:", 0) == 0 || low.rfind("create:", 0) == 0);
+    int word_count = 0;
+    bool in_word = false;
+    for (char c : s) {
+        if (std::isspace(static_cast<unsigned char>(c))) {
+            in_word = false;
+        } else if (!in_word) {
+            in_word = true;
+            ++word_count;
+        }
+    }
+    if (is_heading || is_label || word_count <= 3) {
+        return extract_filename_token(s, out_path);
+    }
+    return false;
+}
+
+inline bool extract_filename_from_code_header(const std::string& code, std::string& out_path) {
+    // Inspect up to the first 3 non-empty lines for a short filename comment header
+    // (e.g. `// hedgepool.js`, `/* hedgepool.test.js */`, `# hedgepool.py`, skipping `'use strict';` / shebang).
+    auto lines = split_output_lines(code);
+    int checked = 0;
+    for (const auto& raw : lines) {
+        std::string line = trim_ascii(raw);
+        if (line.empty()) continue;
+        if (line == "'use strict';" || line == "\"use strict\";" ||
+            line == "'use strict'" || line == "\"use strict\"" ||
+            line.rfind("#!", 0) == 0) {
+            continue;
+        }
+        ++checked;
+        if (checked > 3) break;
+
+        std::string body;
+        if (line.rfind("//", 0) == 0) {
+            body = trim_ascii(line.substr(2));
+        } else if (line.rfind("#", 0) == 0) {
+            body = trim_ascii(line.substr(1));
+        } else if (line.rfind("/*", 0) == 0) {
+            size_t close = line.find("*/", 2);
+            body = (close == std::string::npos) ? line.substr(2) : line.substr(2, close - 2);
+            while (!body.empty() && body[0] == '*') body.erase(body.begin());
+            body = trim_ascii(body);
+        } else if (line.rfind("--", 0) == 0) {
+            body = trim_ascii(line.substr(2));
+        } else {
+            break; // First real code statement reached
+        }
+
+        std::string low = to_lower_ascii(body);
+        for (const char* prefix : {"file:", "filename:", "path:", "module:"}) {
+            size_t plen = std::strlen(prefix);
+            if (low.rfind(prefix, 0) == 0) {
+                body = trim_ascii(body.substr(plen));
+                break;
             }
+        }
+        // Only treat short header comments (<= 3 tokens) as filename declarations
+        int words = 0;
+        bool in_w = false;
+        for (char c : body) {
+            if (std::isspace(static_cast<unsigned char>(c))) in_w = false;
+            else if (!in_w) { in_w = true; ++words; }
+        }
+        if (words >= 1 && words <= 3 && extract_filename_token(body, out_path)) {
+            return true;
         }
     }
     return false;
@@ -555,8 +745,30 @@ inline std::string find_tool(const std::string& name) {
     }
 
     if (const char* home = std::getenv("HOME")) {
-        dirs.push_back(std::string(home) + "/.cargo/bin");
-        dirs.push_back(std::string(home) + "/.local/bin");
+        std::string h(home);
+        dirs.push_back(h + "/.cargo/bin");
+        dirs.push_back(h + "/.local/bin");
+        dirs.push_back(h + "/.local/node/bin");
+        dirs.push_back(h + "/.volta/bin");
+        dirs.push_back(h + "/.fnm/current/bin");
+        dirs.push_back(h + "/.asdf/shims");
+        dirs.push_back(h + "/.local/share/mise/shims");
+#ifndef _WIN32
+        std::string nvm_root = h + "/.nvm/versions/node";
+        if (DIR* nd = ::opendir(nvm_root.c_str())) {
+            std::vector<std::string> vers;
+            while (struct dirent* ent = ::readdir(nd)) {
+                if (ent->d_name[0] != '.') vers.emplace_back(ent->d_name);
+            }
+            ::closedir(nd);
+            std::sort(vers.begin(), vers.end(), [](const std::string& a, const std::string& b) {
+                return a > b;
+            });
+            for (const auto& v : vers) {
+                dirs.push_back(nvm_root + "/" + v + "/bin");
+            }
+        }
+#endif
     }
     dirs.push_back("/opt/homebrew/bin");
     dirs.push_back("/usr/local/bin");
@@ -578,7 +790,7 @@ inline std::vector<CodeBlock> extract_code_blocks(const std::string& md) {
     std::vector<CodeBlock> blocks;
     const size_t n = md.size();
     size_t pos = 0;
-    std::string prev_nonempty_line;
+    std::vector<std::string> prev_nonempty_lines;
 
     while (pos < n) {
         size_t line_start = pos;
@@ -604,7 +816,7 @@ inline std::vector<CodeBlock> extract_code_blocks(const std::string& md) {
             blk.fence_start = line_start;
             blk.body_start = next_pos;
 
-            // Parse info string: "lang", "lang:path", "lang path", or "path.ext"
+            // Parse info string: "lang", "lang:path", "lang path", "lang // path", or "path.ext"
             if (!info.empty()) {
                 size_t sp = 0;
                 while (sp < info.size() && !std::isspace(static_cast<unsigned char>(info[sp]))) ++sp;
@@ -629,8 +841,13 @@ inline std::vector<CodeBlock> extract_code_blocks(const std::string& md) {
                 }
             }
 
-            if (blk.file_path.empty() && !prev_nonempty_line.empty()) {
-                detail::extract_filename_token(prev_nonempty_line, blk.file_path);
+            // Check up to the 3 closest non-empty context lines above the fence (headings/bold/backticks/labels)
+            if (blk.file_path.empty() && !prev_nonempty_lines.empty()) {
+                for (auto it = prev_nonempty_lines.rbegin(); it != prev_nonempty_lines.rend(); ++it) {
+                    if (detail::extract_filename_from_context_line(*it, blk.file_path)) {
+                        break;
+                    }
+                }
             }
 
             // Scan for matching closing fence
@@ -668,27 +885,25 @@ inline std::vector<CodeBlock> extract_code_blocks(const std::string& md) {
 
             blk.code = md.substr(blk.body_start, blk.body_end - blk.body_start);
 
-            // Fallback: check first comment line inside block for filename
+            // Fallback: inspect leading comment lines inside block (handles //, #, /* */, skipping 'use strict'/shebang)
             if (blk.file_path.empty() && !blk.code.empty()) {
-                size_t fl_nl = blk.code.find('\n');
-                std::string first_line = detail::trim_ascii(
-                    fl_nl == std::string::npos ? blk.code : blk.code.substr(0, fl_nl));
-                if (first_line.rfind("//", 0) == 0 || first_line.rfind("#", 0) == 0) {
-                    detail::extract_filename_token(first_line, blk.file_path);
-                }
+                detail::extract_filename_from_code_header(blk.code, blk.file_path);
             }
             if (blk.lang.empty() && !blk.file_path.empty()) {
                 blk.lang = detail::path_extension(blk.file_path);
             }
 
             blocks.push_back(std::move(blk));
-            prev_nonempty_line.clear();
+            prev_nonempty_lines.clear();
             continue;
         }
 
         std::string cur_line = detail::trim_ascii(md.substr(line_start, line_end - line_start));
         if (!cur_line.empty()) {
-            prev_nonempty_line = cur_line;
+            prev_nonempty_lines.push_back(std::move(cur_line));
+            if (prev_nonempty_lines.size() > 3) {
+                prev_nonempty_lines.erase(prev_nonempty_lines.begin());
+            }
         }
         pos = next_pos;
     }
@@ -716,6 +931,29 @@ inline std::string splice_code_into_markdown(
     return out;
 }
 
+inline std::string splice_code_blocks_into_markdown(
+    const std::string& original_md,
+    const std::vector<CodeBlock>& orig_blocks,
+    const std::vector<CodeBlock>& updated_blocks) {
+    const size_t count = std::min(orig_blocks.size(), updated_blocks.size());
+    std::vector<size_t> changed;
+    for (size_t i = 0; i < count; ++i) {
+        if (updated_blocks[i].code != orig_blocks[i].code) {
+            changed.push_back(i);
+        }
+    }
+    if (changed.empty()) return original_md;
+    // Splice from highest offset to lowest so earlier block byte ranges never shift
+    std::sort(changed.begin(), changed.end(), [&](size_t a, size_t b) {
+        return orig_blocks[a].body_start > orig_blocks[b].body_start;
+    });
+    std::string out = original_md;
+    for (size_t idx : changed) {
+        out = splice_code_into_markdown(out, orig_blocks[idx], updated_blocks[idx].code);
+    }
+    return out;
+}
+
 inline std::string normalize_language_family(const CodeBlock& block) {
     std::string l = detail::to_lower_ascii(block.lang);
     if (l.empty() && !block.file_path.empty()) {
@@ -723,8 +961,8 @@ inline std::string normalize_language_family(const CodeBlock& block) {
     }
     if (l == "rust" || l == "rs") return "rust";
     if (l == "python" || l == "python3" || l == "py") return "python";
-    if (l == "cpp" || l == "c++" || l == "cxx" || l == "cc" || l == "hpp" || l == "h++") return "cpp";
-    if (l == "c") return "c";
+    if (l == "cpp" || l == "c++" || l == "cxx" || l == "cc" || l == "hpp" || l == "hh" || l == "hxx" || l == "h++") return "cpp";
+    if (l == "c" || l == "h") return "c";
     if (l == "ts" || l == "tsx" || l == "typescript") return "ts";
     if (l == "js" || l == "jsx" || l == "javascript" || l == "mjs" || l == "cjs") return "js";
     if (l == "swift") return "swift";
@@ -732,25 +970,274 @@ inline std::string normalize_language_family(const CodeBlock& block) {
     return "";
 }
 
+inline bool is_test_filename(const std::string& file_path) {
+    if (file_path.empty()) return false;
+    std::string base = detail::to_lower_ascii(detail::path_basename(file_path));
+    if (base.find(".test.") != std::string::npos ||
+        base.find(".spec.") != std::string::npos ||
+        base.find("_test.") != std::string::npos ||
+        base.find("_spec.") != std::string::npos ||
+        base.find("-test.") != std::string::npos ||
+        base.find("-spec.") != std::string::npos) {
+        return true;
+    }
+    if (base.rfind("test_", 0) == 0 || base.rfind("test-", 0) == 0 ||
+        base.rfind("spec_", 0) == 0) {
+        return true;
+    }
+    return false;
+}
+
+inline bool contains_call_token(const std::string& code, const std::string& token) {
+    size_t pos = 0;
+    while ((pos = code.find(token, pos)) != std::string::npos) {
+        if (pos == 0) return true;
+        unsigned char prev = static_cast<unsigned char>(code[pos - 1]);
+        if (!(std::isalnum(prev) || prev == '_' || prev == '$' || prev == '.')) {
+            return true;
+        }
+        pos += 1;
+    }
+    return false;
+}
+
+inline bool is_jest_like_code(const std::string& code) {
+    if (code.find("node:test") != std::string::npos) return false;
+    return (contains_call_token(code, "expect(") ||
+            contains_call_token(code, "describe(") ||
+            contains_call_token(code, "describe.") ||
+            contains_call_token(code, "jest.") ||
+            contains_call_token(code, "beforeEach(") ||
+            contains_call_token(code, "afterEach(") ||
+            contains_call_token(code, "test('") ||
+            contains_call_token(code, "test(\"") ||
+            contains_call_token(code, "test(`") ||
+            contains_call_token(code, "it('") ||
+            contains_call_token(code, "it(\"") ||
+            contains_call_token(code, "it(`"));
+}
+
+inline bool is_test_code_block(const CodeBlock& block) {
+    if (is_test_filename(block.file_path)) return true;
+    std::string fam = normalize_language_family(block);
+    const std::string& c = block.code;
+    if (fam == "js" || fam == "ts") {
+        return is_jest_like_code(c) ||
+               c.find("node:test") != std::string::npos ||
+               c.find("assert.") != std::string::npos ||
+               c.find("assert(") != std::string::npos ||
+               c.find("console.assert") != std::string::npos ||
+               c.find("runTests") != std::string::npos;
+    }
+    if (fam == "python") {
+        return c.find("def test_") != std::string::npos ||
+               c.find("unittest") != std::string::npos ||
+               c.find("pytest") != std::string::npos ||
+               c.find("if __name__") != std::string::npos;
+    }
+    if (fam == "rust") {
+        return c.find("#[test]") != std::string::npos ||
+               c.find("#[cfg(test)]") != std::string::npos ||
+               c.find("fn main(") != std::string::npos ||
+               c.find("fn main (") != std::string::npos;
+    }
+    if (fam == "cpp" || fam == "c") {
+        return c.find("main(") != std::string::npos ||
+               c.find("main (") != std::string::npos;
+    }
+    if (fam == "go") {
+        return c.find("func Test") != std::string::npos ||
+               c.find("func main(") != std::string::npos;
+    }
+    return false;
+}
+
 inline int select_verifiable_block(const std::vector<CodeBlock>& blocks) {
-    int best_idx = -1;
-    size_t best_len = 0;
+    int best_test_idx = -1;
+    size_t best_test_len = 0;
+    int best_any_idx = -1;
+    size_t best_any_len = 0;
     for (size_t i = 0; i < blocks.size(); ++i) {
         if (normalize_language_family(blocks[i]).empty()) continue;
-        if (blocks[i].code.size() > best_len) {
-            best_len = blocks[i].code.size();
-            best_idx = static_cast<int>(i);
+        if (is_test_code_block(blocks[i]) && blocks[i].code.size() > best_test_len) {
+            best_test_len = blocks[i].code.size();
+            best_test_idx = static_cast<int>(i);
+        }
+        if (blocks[i].code.size() > best_any_len) {
+            best_any_len = blocks[i].code.size();
+            best_any_idx = static_cast<int>(i);
         }
     }
-    return best_idx;
+    return (best_test_idx >= 0) ? best_test_idx : best_any_idx;
 }
 
 namespace detail {
 
+struct WorkspaceFile {
+    size_t block_idx = 0;
+    std::string rel_path;
+    std::string family;
+    bool is_primary = false;
+    bool is_test = false;
+};
+
+struct SandboxWorkspace {
+    std::vector<WorkspaceFile> files;
+    std::string primary_path;
+
+    bool write_all(const SandboxTempDir& tmp, const std::vector<CodeBlock>& blocks) const {
+        bool ok = true;
+        for (const auto& f : files) {
+            if (f.block_idx < blocks.size()) {
+                if (!tmp.write_file(f.rel_path, blocks[f.block_idx].code)) {
+                    ok = false;
+                }
+            }
+        }
+        return ok;
+    }
+};
+
+inline std::vector<std::string> extract_relative_module_refs(
+    const std::string& code,
+    const std::string& family) {
+    std::vector<std::string> refs;
+    if (family == "js" || family == "ts") {
+        // Match require('./foo'), require("./foo.js"), from './foo', from "./foo"
+        auto scan_quoted_after = [&](const std::string& marker) {
+            size_t pos = 0;
+            while ((pos = code.find(marker, pos)) != std::string::npos) {
+                pos += marker.size();
+                while (pos < code.size() && std::isspace(static_cast<unsigned char>(code[pos]))) ++pos;
+                if (pos < code.size() && (code[pos] == '\'' || code[pos] == '"')) {
+                    char q = code[pos++];
+                    size_t end = code.find(q, pos);
+                    if (end != std::string::npos && end > pos) {
+                        std::string spec = code.substr(pos, end - pos);
+                        if (spec.rfind("./", 0) == 0 && spec.size() > 2) {
+                            refs.push_back(spec.substr(2));
+                        }
+                        pos = end + 1;
+                    }
+                }
+            }
+        };
+        scan_quoted_after("require(");
+        scan_quoted_after("from ");
+    } else if (family == "python") {
+        // Match `from <mod> import ...` or `import <mod>`
+        auto lines = split_output_lines(code);
+        for (const auto& raw : lines) {
+            std::string l = trim_ascii(raw);
+            if (l.rfind("from ", 0) == 0) {
+                size_t sp = l.find(' ', 5);
+                if (sp != std::string::npos && sp > 5) {
+                    std::string mod = l.substr(5, sp - 5);
+                    if (!mod.empty() && mod[0] != '.' && mod.find('.') == std::string::npos) {
+                        refs.push_back(mod);
+                    }
+                }
+            }
+        }
+    }
+    return refs;
+}
+
+inline bool families_compatible_for_workspace(const std::string& primary_fam, const std::string& other_fam) {
+    if (other_fam == primary_fam) return true;
+    if ((primary_fam == "cpp" && other_fam == "c") || (primary_fam == "c" && other_fam == "cpp")) return true;
+    if ((primary_fam == "ts" && other_fam == "js") || (primary_fam == "js" && other_fam == "ts")) return true;
+    return false;
+}
+
+inline SandboxWorkspace resolve_workspace_files(
+    const std::vector<CodeBlock>& blocks,
+    size_t primary_idx,
+    const std::string& primary_family,
+    const std::string& default_primary_name,
+    const std::string& default_ext) {
+    SandboxWorkspace ws;
+    if (primary_idx >= blocks.size()) return ws;
+
+    auto path_exists = [&](const std::string& p) {
+        std::string lp = to_lower_ascii(p);
+        for (const auto& f : ws.files) {
+            if (to_lower_ascii(f.rel_path) == lp) return true;
+        }
+        return false;
+    };
+
+    // 1. Resolve primary block first
+    std::string p_path = sanitize_relative_path(blocks[primary_idx].file_path, default_primary_name);
+    if (path_extension(p_path).empty() && !default_ext.empty()) {
+        p_path += "." + default_ext;
+    }
+    ws.primary_path = p_path;
+    ws.files.push_back(WorkspaceFile{
+        primary_idx, p_path, primary_family, true, is_test_code_block(blocks[primary_idx])
+    });
+
+    // 2. Collect relative module imports referenced by the primary block (for unnamed sibling inference)
+    std::vector<std::string> inferred_refs =
+        extract_relative_module_refs(blocks[primary_idx].code, primary_family);
+
+    // 3. First pass: add all blocks that have an explicit file_path (same family or named companion like package.json)
+    std::vector<size_t> unnamed_companions;
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        if (i == primary_idx) continue;
+        std::string fam = normalize_language_family(blocks[i]);
+        bool same_fam = !fam.empty() && families_compatible_for_workspace(primary_family, fam);
+        if (!blocks[i].file_path.empty()) {
+            // Skip non-source shell scripts or unrelated docs unless explicitly compatible or data/config
+            std::string rel = sanitize_relative_path(blocks[i].file_path, "");
+            if (rel.empty()) continue;
+            if (same_fam && path_extension(rel).empty() && !default_ext.empty()) {
+                rel += "." + default_ext;
+            }
+            if (path_exists(rel)) continue;
+            ws.files.push_back(WorkspaceFile{
+                i, rel, fam, false, is_test_code_block(blocks[i])
+            });
+        } else if (same_fam) {
+            unnamed_companions.push_back(i);
+        }
+    }
+
+    // 4. Second pass: assign inferred module filenames (e.g. require('./hedgepool') -> hedgepool.js)
+    //    to unnamed same-family companion blocks so CommonJS/Python imports work even when a heading was omitted!
+    for (size_t idx : unnamed_companions) {
+        std::string assigned;
+        for (const auto& ref : inferred_refs) {
+            std::string cand = sanitize_relative_path(ref, "");
+            if (cand.empty()) continue;
+            if (path_extension(cand).empty() && !default_ext.empty()) {
+                cand += "." + default_ext;
+            }
+            if (!path_exists(cand)) {
+                assigned = cand;
+                break;
+            }
+        }
+        if (assigned.empty()) {
+            assigned = "module_" + std::to_string(idx) + (default_ext.empty() ? "" : ("." + default_ext));
+        }
+        if (!path_exists(assigned)) {
+            ws.files.push_back(WorkspaceFile{
+                idx, assigned, normalize_language_family(blocks[idx]), false, is_test_code_block(blocks[idx])
+            });
+        }
+    }
+
+    return ws;
+}
+
 inline CompileReport verify_rust(
-    const CodeBlock& block,
+    const std::vector<CodeBlock>& blocks,
+    size_t primary_idx,
     const std::atomic<bool>* cancel) {
     CompileReport rep;
+    if (primary_idx >= blocks.size()) return rep;
+    const CodeBlock& block = blocks[primary_idx];
     std::string rustc = find_tool("rustc");
     if (rustc.empty()) return rep;
 
@@ -761,9 +1248,13 @@ inline CompileReport verify_rust(
     rep.ran = true;
     rep.engine = "rustc";
 
-    std::string fname = sanitize_filename(block.file_path, "main.rs");
-    if (path_extension(fname) != "rs") fname = "main.rs";
-    tmp.write_file(fname, block.code);
+    SandboxWorkspace ws = resolve_workspace_files(blocks, primary_idx, "rust", "main.rs", "rs");
+    std::string fname = ws.primary_path;
+    if (path_extension(fname) != "rs") {
+        fname = "main.rs";
+        if (!ws.files.empty()) ws.files[0].rel_path = fname;
+    }
+    ws.write_all(tmp, blocks);
 
     bool has_tests = (block.code.find("#[test]") != std::string::npos ||
                       block.code.find("#[cfg(test)]") != std::string::npos);
@@ -962,6 +1453,11 @@ inline CompileReport verify_rust(
             size_t fidx = clean.find(fname + ":");
             if (fidx != std::string::npos) {
                 rep.first_error.line = parse_positive_int(clean, fidx + fname.size() + 1);
+            } else {
+                size_t lidx = clean.find(", line ");
+                if (lidx != std::string::npos) {
+                    rep.first_error.line = parse_positive_int(clean, lidx + 7);
+                }
             }
             rep.first_error.message = run.timed_out
                 ? "rust binary execution timed out (>6s)"
@@ -981,10 +1477,13 @@ inline CompileReport verify_rust(
 }
 
 inline CompileReport verify_python(
-    const CodeBlock& block,
+    const std::vector<CodeBlock>& blocks,
+    size_t primary_idx,
     const std::string& user_prompt,
     const std::atomic<bool>* cancel) {
     CompileReport rep;
+    if (primary_idx >= blocks.size()) return rep;
+    const CodeBlock& block = blocks[primary_idx];
     std::string py = find_tool("python3");
     if (py.empty()) return rep;
 
@@ -995,45 +1494,60 @@ inline CompileReport verify_python(
     rep.ran = true;
     rep.engine = "python3";
 
-    std::string fname = sanitize_filename(block.file_path, "module.py");
-    if (path_extension(fname) != "py") fname = "module.py";
-    tmp.write_file(fname, block.code);
+    SandboxWorkspace ws = resolve_workspace_files(blocks, primary_idx, "python", "module.py", "py");
+    std::string fname = ws.primary_path;
+    if (path_extension(fname) != "py") {
+        fname = "module.py";
+        if (!ws.files.empty()) ws.files[0].rel_path = fname;
+    }
+    ws.write_all(tmp, blocks);
 
     const std::vector<std::pair<std::string, std::string>> py_env = {
         {"PYTHONDONTWRITEBYTECODE", "1"},
         {"PYTHONUNBUFFERED", "1"},
     };
 
-    // Step 1: Syntax check via py_compile
-    ProcResult syn = run_sandbox_process({py, "-m", "py_compile", fname}, tmp.path(), 6000, py_env, cancel);
-    rep.raw_output = syn.output;
-    rep.timed_out = syn.timed_out;
-    if (syn.timed_out || syn.exit_code != 0) {
-        rep.first_error.kind = syn.timed_out ? "timeout" : "syntax";
-        rep.first_error.file = fname;
-        auto lines = split_output_lines(syn.output);
-        for (const auto& l : lines) {
-            size_t lp = l.find(", line ");
-            if (lp != std::string::npos) {
-                int ln = parse_positive_int(l, lp + 7);
-                if (ln > 0) rep.first_error.line = ln;
-            }
-            std::string tr = trim_ascii(l);
-            if (tr.find("SyntaxError:") != std::string::npos ||
-                tr.find("IndentationError:") != std::string::npos ||
-                tr.find("TabError:") != std::string::npos) {
-                rep.first_error.message = tr;
-            }
+    // Step 1: Syntax check all Python workspace files via py_compile (dependencies first, primary last)
+    std::vector<std::string> py_files;
+    for (const auto& wf : ws.files) {
+        if (!wf.is_primary && path_extension(wf.rel_path) == "py") {
+            py_files.push_back(wf.rel_path);
         }
-        if (rep.first_error.message.empty()) {
-            rep.first_error.message = syn.timed_out
-                ? "python3 syntax check timed out"
-                : normalize_error_msg(syn.output.substr(0, 240), tmp.path());
+    }
+    py_files.push_back(fname);
+
+    for (const auto& pf : py_files) {
+        ProcResult syn = run_sandbox_process({py, "-m", "py_compile", pf}, tmp.path(), 6000, py_env, cancel);
+        if (!rep.raw_output.empty() && !syn.output.empty()) rep.raw_output += "\n";
+        rep.raw_output += syn.output;
+        rep.timed_out = syn.timed_out;
+        if (syn.timed_out || syn.exit_code != 0) {
+            rep.first_error.kind = syn.timed_out ? "timeout" : "syntax";
+            rep.first_error.file = pf;
+            auto lines = split_output_lines(syn.output);
+            for (const auto& l : lines) {
+                size_t lp = l.find(", line ");
+                if (lp != std::string::npos) {
+                    int ln = parse_positive_int(l, lp + 7);
+                    if (ln > 0) rep.first_error.line = ln;
+                }
+                std::string tr = trim_ascii(l);
+                if (tr.find("SyntaxError:") != std::string::npos ||
+                    tr.find("IndentationError:") != std::string::npos ||
+                    tr.find("TabError:") != std::string::npos) {
+                    rep.first_error.message = tr;
+                }
+            }
+            if (rep.first_error.message.empty()) {
+                rep.first_error.message = syn.timed_out
+                    ? "python3 syntax check timed out"
+                    : normalize_error_msg(syn.output.substr(0, 240), tmp.path());
+            }
+            rep.first_error.hash = fnv1a_error_hash(
+                rep.first_error.kind, rep.first_error.message, rep.first_error.line);
+            rep.wall_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            return rep;
         }
-        rep.first_error.hash = fnv1a_error_hash(
-            rep.first_error.kind, rep.first_error.message, rep.first_error.line);
-        rep.wall_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        return rep;
     }
 
     // Step 2: Strict type check if prompt mentions mypy or strict
@@ -1154,6 +1668,11 @@ _ORIG_STDOUT = sys.stdout
 _ORIG_STDERR = sys.stderr
 target = os.path.abspath(sys.argv[1])
 target_real = os.path.realpath(target)
+_target_dir = os.path.dirname(target_real)
+if _target_dir and _target_dir not in sys.path:
+    sys.path.insert(0, _target_dir)
+if os.getcwd() not in sys.path:
+    sys.path.insert(0, os.getcwd())
 src = open(target, encoding="utf-8").read()
 src_lines = src.splitlines()
 _last_main_stats = None
@@ -1284,7 +1803,7 @@ def _install_pytest_shim():
         global _last_main_stats
         frame = inspect.currentframe()
         caller_globals = frame.f_back.f_globals if (frame and frame.f_back) else {}
-        p, f, fe, _ = _run_namespace_tests(caller_globals, caller_globals.get("__name__", "__main__"))
+        p, f, fe, _, _errs = _run_namespace_tests(caller_globals, caller_globals.get("__name__", "__main__"))
         _last_main_stats = (p, f, fe)
         return 0 if f == 0 else 1
     _fail.Exception = _Failed
@@ -1565,14 +2084,22 @@ def _run_namespace_tests(ns, mod_name):
     passed = 0
     failed = 0
     first_err = None
+    all_errs = []
+    seen_err_keys = set()
     mod_fixtures = _collect_fixtures(ns)
 
     def _record_fail(kind, tname, exc, tb):
         nonlocal failed, first_err
         failed += 1
+        ln, msg = _extract_line_and_msg(exc, tb)
+        entry = (kind, ln, f"{tname}: {msg}")
         if first_err is None:
-            ln, msg = _extract_line_and_msg(exc, tb)
-            first_err = (kind, ln, f"{tname}: {msg}")
+            first_err = entry
+        if len(all_errs) < 5:
+            ek = f"{ln}:{tname}:{msg}"
+            if ek not in seen_err_keys:
+                seen_err_keys.add(ek)
+                all_errs.append(entry)
 
     def _exec_one(tname, fn, combo, all_marks, fixtures, inst=None, setup_fn=None, teardown_fn=None):
         nonlocal passed
@@ -1707,7 +2234,7 @@ def _run_namespace_tests(ns, mod_name):
                     try: teardown_cls()
                     except Exception: pass
 
-    return passed, failed, first_err, bool(test_items)
+    return passed, failed, first_err, bool(test_items), all_errs
 
 mod_name = "_orochi_user_mod"
 user_mod = types.ModuleType(mod_name)
@@ -1734,7 +2261,7 @@ except BaseException as exc:
     _ORIG_STDOUT.flush()
     sys.exit(1)
 
-passed, failed, first_err, found_tests = _run_namespace_tests(ns, mod_name)
+passed, failed, first_err, found_tests, all_errs = _run_namespace_tests(ns, mod_name)
 
 if not found_tests:
     if "if __name__" in src:
@@ -1772,6 +2299,8 @@ if not found_tests:
 
 if first_err is not None:
     _ORIG_STDOUT.write(f"\nOROCHI_PY_FIRST_ERR:{first_err[0]}:{first_err[1]}:{first_err[2]}\n")
+for e_kind, e_ln, e_msg in all_errs[:10]:
+    _ORIG_STDOUT.write(f"OROCHI_PY_ERR:{e_ln}:{e_msg}\n")
 _ORIG_STDOUT.write(f"OROCHI_PY_TESTS {passed} {failed}\n")
 _ORIG_STDOUT.flush()
 sys.exit(0 if failed == 0 else 1)
@@ -1811,6 +2340,22 @@ sys.exit(0 if failed == 0 else 1)
                 }
             }
         }
+        const std::string multi_tag = "OROCHI_PY_ERR:";
+        size_t mp = l.find(multi_tag);
+        if (mp != std::string::npos && rep.error_summaries.size() < 10) {
+            size_t p1 = mp + multi_tag.size();
+            size_t c1 = l.find(':', p1);
+            if (c1 != std::string::npos) {
+                int eln = parse_positive_int(l, p1);
+                std::string emsg = trim_ascii(l.substr(c1 + 1));
+                if (!emsg.empty()) {
+                    std::string item = fname;
+                    if (eln > 0) item += ":" + std::to_string(eln);
+                    item += ": " + emsg;
+                    rep.error_summaries.push_back(std::move(item));
+                }
+            }
+        }
         const std::string sum_tag = "OROCHI_PY_TESTS ";
         size_t sp = l.find(sum_tag);
         if (sp != std::string::npos) {
@@ -1845,10 +2390,12 @@ sys.exit(0 if failed == 0 else 1)
 }
 
 inline CompileReport verify_cpp(
-    const CodeBlock& block,
+    const std::vector<CodeBlock>& blocks,
+    size_t primary_idx,
     bool is_c,
     const std::atomic<bool>* cancel) {
     CompileReport rep;
+    if (primary_idx >= blocks.size()) return rep;
     std::string compiler = is_c ? find_tool("clang") : find_tool("clang++");
     if (compiler.empty()) compiler = is_c ? find_tool("gcc") : find_tool("g++");
     if (compiler.empty()) return rep;
@@ -1861,23 +2408,48 @@ inline CompileReport verify_cpp(
     rep.engine = path_basename(compiler);
 
     std::string default_name = is_c ? "main.c" : "main.cpp";
-    std::string fname = sanitize_filename(block.file_path, default_name);
+    std::string default_ext = is_c ? "c" : "cpp";
+    SandboxWorkspace ws = resolve_workspace_files(blocks, primary_idx, is_c ? "c" : "cpp", default_name, default_ext);
+    std::string fname = ws.primary_path;
     std::string ext = path_extension(fname);
-    if (is_c && ext != "c") fname = "main.c";
-    if (!is_c && ext != "cpp" && ext != "cc" && ext != "cxx") fname = "main.cpp";
-    tmp.write_file(fname, block.code);
+    if (is_c && ext != "c") {
+        fname = "main.c";
+        if (!ws.files.empty()) ws.files[0].rel_path = fname;
+    }
+    if (!is_c && ext != "cpp" && ext != "cc" && ext != "cxx") {
+        fname = "main.cpp";
+        if (!ws.files.empty()) ws.files[0].rel_path = fname;
+    }
+    ws.write_all(tmp, blocks);
 
-    bool has_main = (block.code.find("main(") != std::string::npos ||
-                     block.code.find("main (") != std::string::npos);
+    std::vector<std::string> compile_units;
+    bool has_main = false;
+    for (const auto& wf : ws.files) {
+        std::string wext = path_extension(wf.rel_path);
+        const std::string& wcode = blocks[wf.block_idx].code;
+        if (wcode.find("main(") != std::string::npos || wcode.find("main (") != std::string::npos) {
+            has_main = true;
+        }
+        bool is_src = is_c ? (wext == "c") : (wext == "cpp" || wext == "cc" || wext == "cxx" || wext == "c");
+        if (is_src) compile_units.push_back(wf.rel_path);
+    }
+    if (compile_units.empty()) compile_units.push_back(fname);
 
-    std::vector<std::string> cmd = {compiler, is_c ? "-std=c11" : "-std=c++17", "-Wall", "-fno-color-diagnostics"};
+    const bool is_clang = (rep.engine.find("clang") != std::string::npos);
+    std::vector<std::string> cmd = {
+        compiler,
+        is_c ? "-std=c11" : "-std=c++17",
+        "-Wall",
+        is_clang ? "-fno-color-diagnostics" : "-fdiagnostics-color=never"
+    };
     if (has_main) {
-        cmd.push_back(fname);
+        cmd.push_back("-pthread");
+        for (const auto& cu : compile_units) cmd.push_back(cu);
         cmd.push_back("-o");
         cmd.push_back("orochi_bin");
     } else {
         cmd.push_back("-fsyntax-only");
-        cmd.push_back(fname);
+        for (const auto& cu : compile_units) cmd.push_back(cu);
     }
 
     ProcResult comp = run_sandbox_process(cmd, tmp.path(), 6000, {}, cancel);
@@ -1889,10 +2461,20 @@ inline CompileReport verify_cpp(
             rep.first_error.kind = "timeout";
             rep.first_error.file = fname;
             rep.first_error.message = rep.engine + " compilation timed out (>6s)";
-        } else if (!parse_file_line_col_error(comp.output, fname, tmp.path(), rep.first_error, "compile")) {
-            rep.first_error.kind = "compile";
-            rep.first_error.file = fname;
-            rep.first_error.message = normalize_error_msg(comp.output.substr(0, 240), tmp.path());
+        } else {
+            bool parsed = false;
+            for (const auto& wf : ws.files) {
+                if (parse_file_line_col_error(comp.output, wf.rel_path, tmp.path(), rep.first_error, "compile")) {
+                    rep.first_error.file = wf.rel_path;
+                    parsed = true;
+                    break;
+                }
+            }
+            if (!parsed) {
+                rep.first_error.kind = "compile";
+                rep.first_error.file = fname;
+                rep.first_error.message = normalize_error_msg(comp.output.substr(0, 240), tmp.path());
+            }
         }
         rep.first_error.hash = fnv1a_error_hash(
             rep.first_error.kind, rep.first_error.message, rep.first_error.line);
@@ -1914,9 +2496,20 @@ inline CompileReport verify_cpp(
             rep.first_error.kind = run.timed_out ? "timeout" : "runtime";
             rep.first_error.file = fname;
             std::string clean = strip_temp_paths(run.output, tmp.path());
-            size_t fidx = clean.find(fname + ":");
-            if (fidx != std::string::npos) {
-                rep.first_error.line = parse_positive_int(clean, fidx + fname.size() + 1);
+            for (const auto& wf : ws.files) {
+                std::string wb = path_basename(wf.rel_path);
+                size_t fidx = clean.find(wb + ":");
+                if (fidx != std::string::npos) {
+                    rep.first_error.file = wf.rel_path;
+                    rep.first_error.line = parse_positive_int(clean, fidx + wb.size() + 1);
+                    break;
+                }
+            }
+            if (rep.first_error.line == 0) {
+                size_t lidx = clean.find(", line ");
+                if (lidx != std::string::npos) {
+                    rep.first_error.line = parse_positive_int(clean, lidx + 7);
+                }
             }
             rep.first_error.message = run.timed_out
                 ? "C/C++ binary execution timed out (>6s)"
@@ -1935,11 +2528,664 @@ inline CompileReport verify_cpp(
     return rep;
 }
 
+inline const char* js_jest_runner_source() {
+    static const char* kJsJestRunner = R"JS(
+const fs = require('fs');
+const path = require('path');
+const Module = require('module');
+
+const sandboxRoot = fs.realpathSync(process.cwd());
+const targets = process.argv.slice(2).map(p => path.resolve(p));
+const primaryRel = targets.length > 0
+  ? path.relative(sandboxRoot, fs.realpathSync(targets[0])).split(path.sep).join('/')
+  : 'index.js';
+
+const ASYM = Symbol('orochi.asym');
+const allMocks = [];
+const allSpies = [];
+
+function fmt(v) {
+  if (v && v[ASYM]) return v.desc;
+  if (v instanceof RegExp) return String(v);
+  if (v instanceof Error) return `${v.name}(${JSON.stringify(v.message)}${v.code !== undefined ? ', code=' + JSON.stringify(v.code) : ''})`;
+  if (typeof v === 'function') return `[Function ${v.name || 'anonymous'}]`;
+  if (v === undefined) return 'undefined';
+  try { return JSON.stringify(v); } catch (_) { return String(v); }
+}
+
+function deepEq(a, b, strict = false, seen = new Map()) {
+  if (b && b[ASYM]) return b.match(a);
+  if (a && a[ASYM]) return a.match(b);
+  if (Object.is(a, b)) return true;
+  if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (seen.get(a) === b) return true;
+  seen.set(a, b);
+
+  if (a instanceof Date || b instanceof Date) {
+    return (a instanceof Date) && (b instanceof Date) && Object.is(a.getTime(), b.getTime());
+  }
+  if (a instanceof RegExp || b instanceof RegExp) {
+    return (a instanceof RegExp) && (b instanceof RegExp) && a.source === b.source && a.flags === b.flags;
+  }
+  if (a instanceof Error || b instanceof Error) {
+    if (!(a instanceof Error) || !(b instanceof Error)) return false;
+    if (strict && Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+    return a.name === b.name && a.message === b.message && deepEq(a.code, b.code, strict, seen);
+  }
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false;
+    for (const [k, v] of a.entries()) {
+      if (!b.has(k) || !deepEq(v, b.get(k), strict, seen)) return false;
+    }
+    return true;
+  }
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
+    for (const v of a.values()) {
+      let found = b.has(v);
+      if (!found) {
+        for (const bv of b.values()) {
+          if (deepEq(v, bv, strict, seen)) { found = true; break; }
+        }
+      }
+      if (!found) return false;
+    }
+    return true;
+  }
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b)) return false;
+    if (a.constructor !== b.constructor || a.byteLength !== b.byteLength) return false;
+    const ua = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    const ub = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+    for (let i = 0; i < ua.length; i++) if (ua[i] !== ub[i]) return false;
+    return true;
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (strict && ((i in a) !== (i in b))) return false;
+      if (!deepEq(a[i], b[i], strict, seen)) return false;
+    }
+    return true;
+  }
+  if (strict && Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+  const ka = strict ? Object.keys(a) : Object.keys(a).filter(k => a[k] !== undefined);
+  const kb = strict ? Object.keys(b) : Object.keys(b).filter(k => b[k] !== undefined);
+  if (ka.length !== kb.length) return false;
+  return ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && deepEq(a[k], b[k], strict, seen));
+}
+
+function matchesObject(val, subset) {
+  if (subset && subset[ASYM]) return subset.match(val);
+  if (subset == null || typeof subset !== 'object') return deepEq(val, subset, false);
+  if (val == null || typeof val !== 'object') return false;
+  if (Array.isArray(subset)) {
+    return Array.isArray(val) && val.length === subset.length &&
+           subset.every((s, i) => matchesObject(val[i], s));
+  }
+  for (const k of Object.keys(subset)) {
+    if (!(k in val)) return false;
+    if (!matchesObject(val[k], subset[k])) return false;
+  }
+  return true;
+}
+
+function resolvePropertyPath(obj, keyPath) {
+  if (obj == null || (typeof obj !== 'object' && typeof obj !== 'function')) {
+    return { found: false, value: undefined };
+  }
+  if (typeof keyPath === 'string' && Object.prototype.hasOwnProperty.call(obj, keyPath)) {
+    return { found: true, value: obj[keyPath] };
+  }
+  const parts = Array.isArray(keyPath)
+    ? keyPath
+    : String(keyPath).replace(/\[([^\]]+)\]/g, '.$1').split('.').filter(p => p.length > 0);
+  if (parts.length === 0) return { found: false, value: undefined };
+  let cur = obj;
+  for (const rawKey of parts) {
+    const key = String(rawKey).replace(/^['"]|['"]$/g, '');
+    if (cur == null || (typeof cur !== 'object' && typeof cur !== 'function') || !(key in cur)) {
+      return { found: false, value: undefined };
+    }
+    cur = cur[key];
+  }
+  return { found: true, value: cur };
+}
+
+function makeMatchers(val, inv) {
+  const chk = (cond, msg) => {
+    if (inv ? cond : !cond) throw new Error(inv ? ('Not ' + msg) : msg);
+  };
+  const doThrow = (pat) => {
+    if (typeof val !== 'function') {
+      throw new Error(`Expected a function for toThrow, got ${typeof val}`);
+    }
+    let threw = false, err = null;
+    try { val(); } catch (e) { threw = true; err = e; }
+    let ok = threw;
+    const msg = (err && typeof err === 'object' && 'message' in err) ? String(err.message) : String(err);
+    if (ok && pat !== undefined) {
+      if (pat && pat[ASYM]) {
+        ok = pat.match(err);
+      } else if (pat instanceof RegExp) {
+        ok = pat.test(msg);
+      } else if (typeof pat === 'function') {
+        ok = pat.prototype ? (err instanceof pat) : Boolean(pat(err));
+      } else if (pat instanceof Error) {
+        ok = (err instanceof pat.constructor) &&
+             (pat.message === '' || msg.includes(pat.message)) &&
+             (pat.code === undefined || (err && err.code === pat.code));
+      } else if (pat && typeof pat === 'object') {
+        ok = matchesObject(err, pat);
+      } else {
+        ok = msg.includes(String(pat));
+      }
+    }
+    const patDesc = pat === undefined ? '' : (' ' + (typeof pat === 'function' ? (pat.name || 'Error') : fmt(pat)));
+    const actualDesc = !threw
+      ? 'did not throw'
+      : `threw ${err && err.constructor ? err.constructor.name : typeof err}(${fmt(msg)}${err && err.code !== undefined ? ', code=' + fmt(err.code) : ''})`;
+    chk(ok, `Expected function to throw${patDesc}, but ${actualDesc}`);
+  };
+
+  const api = {
+    toBe: (exp) => chk(Object.is(val, exp), `Expected ${fmt(val)} to be ${fmt(exp)}`),
+    toEqual: (exp) => chk(deepEq(val, exp, false), `Expected ${fmt(val)} to equal ${fmt(exp)}`),
+    toStrictEqual: (exp) => chk(deepEq(val, exp, true), `Expected ${fmt(val)} to strictly equal ${fmt(exp)}`),
+    toBeTruthy: () => chk(Boolean(val), `Expected ${fmt(val)} to be truthy`),
+    toBeFalsy: () => chk(!val, `Expected ${fmt(val)} to be falsy`),
+    toBeNull: () => chk(val === null, `Expected ${fmt(val)} to be null`),
+    toBeUndefined: () => chk(val === undefined, `Expected ${fmt(val)} to be undefined`),
+    toBeDefined: () => chk(val !== undefined, `Expected value to be defined`),
+    toBeNaN: () => chk(Number.isNaN(val), `Expected ${fmt(val)} to be NaN`),
+    toBeInstanceOf: (Cls) => chk(typeof Cls === 'function' && val instanceof Cls, `Expected ${fmt(val)} to be instance of ${Cls && Cls.name ? Cls.name : String(Cls)}`),
+    toBeGreaterThan: (n) => chk(val > n, `Expected ${fmt(val)} > ${fmt(n)}`),
+    toBeGreaterThanOrEqual: (n) => chk(val >= n, `Expected ${fmt(val)} >= ${fmt(n)}`),
+    toBeLessThan: (n) => chk(val < n, `Expected ${fmt(val)} < ${fmt(n)}`),
+    toBeLessThanOrEqual: (n) => chk(val <= n, `Expected ${fmt(val)} <= ${fmt(n)}`),
+    toBeCloseTo: (n, d = 2) => chk(typeof val === 'number' && Math.abs(val - n) < Math.pow(10, -d) / 2, `Expected ${fmt(val)} close to ${fmt(n)}`),
+    toHaveLength: (n) => chk(val != null && val.length === n, `Expected length ${n}, got ${val && val.length}`),
+    toContain: (item) => {
+      let ok = false;
+      if (typeof val === 'string') ok = val.includes(String(item));
+      else if (Array.isArray(val)) ok = val.includes(item);
+      else if (val instanceof Set) ok = val.has(item);
+      else if (val != null && typeof val[Symbol.iterator] === 'function') ok = Array.from(val).includes(item);
+      chk(ok, `Expected ${fmt(val)} to contain ${fmt(item)}`);
+    },
+    toContainEqual: (item) => {
+      const arr = Array.isArray(val) ? val : (val != null && typeof val[Symbol.iterator] === 'function' ? Array.from(val) : []);
+      chk(arr.some(v => deepEq(v, item, false)), `Expected ${fmt(val)} to contain equal ${fmt(item)}`);
+    },
+    toHaveProperty: function(keyPath, expectedVal) {
+      const hasExp = arguments.length >= 2;
+      const res = resolvePropertyPath(val, keyPath);
+      const ok = res.found && (!hasExp || deepEq(res.value, expectedVal, false));
+      chk(ok, hasExp
+        ? `Expected ${fmt(val)} to have property ${fmt(keyPath)} = ${fmt(expectedVal)}, got ${res.found ? fmt(res.value) : '<missing>'}`
+        : `Expected ${fmt(val)} to have property ${fmt(keyPath)}`);
+    },
+    toMatch: (re) => chk(re instanceof RegExp ? re.test(String(val)) : String(val).includes(String(re)), `Expected ${fmt(val)} to match ${re}`),
+    toMatchObject: (subset) => chk(matchesObject(val, subset), `Expected ${fmt(val)} to match object ${fmt(subset)}`),
+    toThrow: doThrow,
+    toThrowError: doThrow,
+    toHaveBeenCalled: () => chk(Boolean(val && val.mock && val.mock.calls.length > 0), 'Expected mock to have been called'),
+    toHaveBeenCalledTimes: (n) => chk(Boolean(val && val.mock && val.mock.calls.length === n), `Expected mock called ${n} times, got ${val && val.mock ? val.mock.calls.length : 0}`),
+    toHaveBeenCalledWith: (...args) => chk(Boolean(val && val.mock && val.mock.calls.some(c => deepEq(c, args, false))), `Expected mock called with ${fmt(args)}`),
+    toHaveBeenLastCalledWith: (...args) => {
+      const calls = val && val.mock ? val.mock.calls : [];
+      chk(calls.length > 0 && deepEq(calls[calls.length - 1], args, false), `Expected mock last called with ${fmt(args)}`);
+    },
+    toHaveBeenNthCalledWith: (nth, ...args) => {
+      const calls = val && val.mock ? val.mock.calls : [];
+      chk(nth >= 1 && nth <= calls.length && deepEq(calls[nth - 1], args, false), `Expected mock call #${nth} with ${fmt(args)}`);
+    },
+    toHaveReturned: () => chk(Boolean(val && val.mock && val.mock.results.some(r => r.type === 'return')), 'Expected mock to have returned'),
+    toHaveReturnedWith: (v) => chk(Boolean(val && val.mock && val.mock.results.some(r => r.type === 'return' && deepEq(r.value, v, false))), `Expected mock to have returned ${fmt(v)}`),
+  };
+
+  if (!inv) {
+    api.not = makeMatchers(val, true);
+    const makeAsyncProxy = (isReject, isNot) => new Proxy({}, {
+      get: (_, k) => {
+        if (k === 'not' && !isNot) return makeAsyncProxy(isReject, true);
+        return async (...a) => {
+          if (!isReject) {
+            const resolved = await val;
+            const m = makeMatchers(resolved, isNot);
+            return m[k](...a);
+          }
+          let err, rejected = false;
+          try { await val; } catch (e) { rejected = true; err = e; }
+          if (!rejected) {
+            if (isNot && (k === 'toThrow' || k === 'toThrowError')) return;
+            throw new Error('Expected promise to reject');
+          }
+          if (k === 'toThrow' || k === 'toThrowError') {
+            return makeMatchers(() => { throw err; }, isNot)[k](...a);
+          }
+          return makeMatchers(err, isNot)[k](...a);
+        };
+      }
+    });
+    api.resolves = makeAsyncProxy(false, false);
+    api.rejects = makeAsyncProxy(true, false);
+  }
+  return api;
+}
+
+const expectFn = (val) => makeMatchers(val, false);
+expectFn.any = (Cls) => ({
+  [ASYM]: true,
+  desc: `Any<${Cls && Cls.name ? Cls.name : String(Cls)}>`,
+  match: (v) => {
+    if (Cls === String) return typeof v === 'string' || v instanceof String;
+    if (Cls === Number) return typeof v === 'number' || v instanceof Number;
+    if (Cls === Boolean) return typeof v === 'boolean' || v instanceof Boolean;
+    if (Cls === Function) return typeof v === 'function';
+    if (Cls === Object) return typeof v === 'object' && v !== null;
+    if (Cls === Array) return Array.isArray(v);
+    if (Cls === Symbol) return typeof v === 'symbol';
+    if (Cls === BigInt) return typeof v === 'bigint';
+    return v instanceof Cls;
+  },
+});
+expectFn.anything = () => ({ [ASYM]: true, desc: 'Anything', match: (v) => v !== null && v !== undefined });
+expectFn.objectContaining = (obj) => ({ [ASYM]: true, desc: `ObjectContaining(${fmt(obj)})`, match: (v) => matchesObject(v, obj) });
+expectFn.arrayContaining = (arr) => ({ [ASYM]: true, desc: `ArrayContaining(${fmt(arr)})`, match: (v) => Array.isArray(v) && arr.every(e => v.some(x => deepEq(x, e, false))) });
+expectFn.stringContaining = (s) => ({ [ASYM]: true, desc: `StringContaining(${fmt(s)})`, match: (v) => typeof v === 'string' && v.includes(String(s)) });
+expectFn.stringMatching = (re) => ({ [ASYM]: true, desc: `StringMatching(${re})`, match: (v) => typeof v === 'string' && (re instanceof RegExp ? re.test(v) : v.includes(String(re))) });
+expectFn.closeTo = (n, d = 2) => ({ [ASYM]: true, desc: `CloseTo(${n})`, match: (v) => typeof v === 'number' && Math.abs(v - n) < Math.pow(10, -d) / 2 });
+expectFn.assertions = () => {};
+expectFn.hasAssertions = () => {};
+global.expect = expectFn;
+
+function createMockFn(impl) {
+  let curImpl = impl;
+  const onceQueue = [];
+  const mock = { calls: [], results: [], instances: [] };
+  const f = function(...args) {
+    mock.calls.push(args);
+    mock.instances.push(this);
+    const fn = onceQueue.length > 0 ? onceQueue.shift() : curImpl;
+    try {
+      const v = fn ? fn.apply(this, args) : undefined;
+      mock.results.push({ type: 'return', value: v });
+      return v;
+    } catch (e) {
+      mock.results.push({ type: 'throw', value: e });
+      throw e;
+    }
+  };
+  f.mock = mock;
+  f.mockImplementation = (fn) => { curImpl = fn; return f; };
+  f.mockImplementationOnce = (fn) => { onceQueue.push(fn); return f; };
+  f.mockReturnValue = (v) => { curImpl = () => v; return f; };
+  f.mockReturnValueOnce = (v) => { onceQueue.push(() => v); return f; };
+  f.mockResolvedValue = (v) => { curImpl = () => Promise.resolve(v); return f; };
+  f.mockResolvedValueOnce = (v) => { onceQueue.push(() => Promise.resolve(v)); return f; };
+  f.mockRejectedValue = (e) => { curImpl = () => Promise.reject(e); return f; };
+  f.mockRejectedValueOnce = (e) => { onceQueue.push(() => Promise.reject(e)); return f; };
+  f.mockClear = () => { mock.calls.length = 0; mock.results.length = 0; mock.instances.length = 0; return f; };
+  f.mockReset = () => { f.mockClear(); curImpl = undefined; onceQueue.length = 0; return f; };
+  f.mockRestore = () => { f.mockReset(); return f; };
+  allMocks.push(f);
+  return f;
+}
+
+global.jest = {
+  fn: createMockFn,
+  spyOn: (obj, prop) => {
+    const orig = obj[prop];
+    const spy = createMockFn(typeof orig === 'function' ? function(...a) { return orig.apply(this, a); } : undefined);
+    spy.mockRestore = () => { obj[prop] = orig; };
+    obj[prop] = spy;
+    allSpies.push(spy);
+    return spy;
+  },
+  clearAllMocks: () => { for (const m of allMocks) m.mockClear(); },
+  resetAllMocks: () => { for (const m of allMocks) m.mockReset(); },
+  restoreAllMocks: () => { for (const s of allSpies) s.mockRestore(); allSpies.length = 0; },
+};
+
+const rootSuite = { name: '', beforeEach: [], afterEach: [], beforeAll: [], afterAll: [], tests: [], children: [], only: false, skip: false };
+let curSuite = rootSuite;
+let anyOnly = false;
+
+function createSuite(name, fn, opts = {}) {
+  const s = {
+    name: String(name),
+    beforeEach: [], afterEach: [], beforeAll: [], afterAll: [],
+    tests: [], children: [],
+    only: !!opts.only, skip: !!opts.skip,
+  };
+  if (s.only) anyOnly = true;
+  curSuite.children.push(s);
+  const prev = curSuite;
+  curSuite = s;
+  try { fn(); } finally { curSuite = prev; }
+}
+
+function makeEach(regFn) {
+  return (table) => (title, fn) => {
+    for (const row of table) {
+      const args = Array.isArray(row) ? row : [row];
+      let idx = 0;
+      const name = String(title).replace(/%[sdifjoOp%]/g, (m) => {
+        if (m === '%%') return '%';
+        const v = args[idx++];
+        if (m === '%j' || m === '%o' || m === '%O') return fmt(v);
+        return String(v);
+      });
+      regFn(name, () => fn(...args));
+    }
+  };
+}
+
+global.describe = (name, fn) => createSuite(name, fn);
+global.describe.only = (name, fn) => createSuite(name, fn, { only: true });
+global.describe.skip = (name, fn) => createSuite(name, fn, { skip: true });
+global.describe.each = makeEach((name, fn) => createSuite(name, fn));
+global.fdescribe = global.describe.only;
+global.xdescribe = global.describe.skip;
+
+global.beforeEach = (fn) => { curSuite.beforeEach.push(fn); };
+global.afterEach = (fn) => { curSuite.afterEach.push(fn); };
+global.beforeAll = (fn) => { curSuite.beforeAll.push(fn); };
+global.afterAll = (fn) => { curSuite.afterAll.push(fn); };
+
+function registerTest(name, fn, opts = {}) {
+  if (opts.only) anyOnly = true;
+  curSuite.tests.push({ name: String(name), fn, only: !!opts.only, skip: !!opts.skip });
+}
+global.test = (name, fn) => registerTest(name, fn);
+global.test.only = (name, fn) => registerTest(name, fn, { only: true });
+global.test.skip = (name, fn) => registerTest(name, fn, { skip: true });
+global.test.todo = () => {};
+global.test.each = makeEach((name, fn) => registerTest(name, fn));
+global.it = global.test;
+global.fit = global.test.only;
+global.xit = global.test.skip;
+global.fail = (msg) => { throw new Error(msg ? String(msg) : 'Failed'); };
+
+// Support `require('@jest/globals')` seamlessly without npm install
+const origLoad = Module._load;
+Module._load = function(request, parent, isMain) {
+  if (request === '@jest/globals') {
+    return {
+      describe: global.describe,
+      fdescribe: global.fdescribe,
+      xdescribe: global.xdescribe,
+      test: global.test,
+      it: global.it,
+      fit: global.fit,
+      xit: global.xit,
+      expect: global.expect,
+      beforeEach: global.beforeEach,
+      afterEach: global.afterEach,
+      beforeAll: global.beforeAll,
+      afterAll: global.afterAll,
+      jest: global.jest,
+    };
+  }
+  return origLoad.apply(this, arguments);
+};
+
+function extractErrLocation(err) {
+  const st = (err && err.stack) ? String(err.stack) : '';
+  const runnerName = '_orochi_js_runner.js';
+  for (const rawLine of st.split('\n')) {
+    if (rawLine.includes(runnerName) || rawLine.includes('node:internal')) continue;
+    const m = rawLine.match(/(?:\(|at\s+)([^\s()]+):(\d+):(\d+)\)?/);
+    if (!m) continue;
+    let fpath = m[1];
+    const lineNo = parseInt(m[2], 10);
+    try { fpath = fs.realpathSync(fpath); } catch (_) {}
+    if (fpath === sandboxRoot || fpath.startsWith(sandboxRoot + path.sep)) {
+      const rel = path.relative(sandboxRoot, fpath).split(path.sep).join('/');
+      if (rel && rel !== runnerName) {
+        return { file: rel, line: lineNo };
+      }
+    }
+  }
+  return { file: primaryRel, line: 0 };
+}
+
+function runCallable(fn) {
+  if (typeof fn !== 'function') return Promise.resolve();
+  if (fn.length >= 1) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (err) => {
+        if (settled) return;
+        settled = true;
+        if (err) reject(err);
+        else resolve();
+      };
+      done.fail = (err) => done(err instanceof Error ? err : new Error(String(err || 'Failed')));
+      try {
+        const ret = fn(done);
+        if (ret && typeof ret.then === 'function') ret.then(() => done(), done);
+      } catch (e) {
+        done(e);
+      }
+    });
+  }
+  return Promise.resolve().then(() => fn());
+}
+
+function hasActiveTests(suite, ancestorOnly) {
+  if (suite.skip) return false;
+  const inOnly = ancestorOnly || suite.only;
+  for (const t of suite.tests) {
+    if (!t.skip && (!anyOnly || inOnly || t.only)) return true;
+  }
+  for (const c of suite.children) {
+    if (hasActiveTests(c, inOnly)) return true;
+  }
+  return false;
+}
+
+function recordErr(state, kind, prefixName, err) {
+  const loc = extractErrLocation(err);
+  const rawMsg = (err && err.message) ? String(err.message) : String(err);
+  const cleanMsg = rawMsg.replace(/\s+/g, ' ').trim();
+  const entry = {
+    kind,
+    file: loc.file || primaryRel,
+    line: loc.line || 0,
+    msg: prefixName ? `${prefixName}: ${cleanMsg}` : cleanMsg,
+  };
+  if (!state.firstErr) {
+    state.firstErr = entry;
+  }
+  if (state.errors.length < 10) {
+    const key = `${entry.file}:${entry.line}:${entry.msg}`;
+    if (!state.seenErrKeys.has(key)) {
+      state.seenErrKeys.add(key);
+      state.errors.push(entry);
+    }
+  }
+}
+
+async function runSuite(suite, prefix, ancBefore, ancAfter, ancestorOnly, state) {
+  if (!hasActiveTests(suite, ancestorOnly)) return;
+  const inOnly = ancestorOnly || suite.only;
+  const fullPrefix = suite.name ? (prefix ? `${prefix} > ${suite.name}` : suite.name) : prefix;
+  let beforeAllFailed = false;
+  for (const h of suite.beforeAll) {
+    try {
+      await runCallable(h);
+    } catch (err) {
+      beforeAllFailed = true;
+      state.failed++;
+      recordErr(state, 'test', fullPrefix ? `${fullPrefix} > beforeAll` : 'beforeAll', err);
+      break;
+    }
+  }
+  if (!beforeAllFailed) {
+    const bHooks = [...ancBefore, ...suite.beforeEach];
+    const aHooks = [...suite.afterEach, ...ancAfter];
+    for (const t of suite.tests) {
+      if (t.skip) continue;
+      if (anyOnly && !inOnly && !t.only) continue;
+      const tname = fullPrefix ? `${fullPrefix} > ${t.name}` : t.name;
+      let errCaught = null;
+      let ranBody = false;
+      try {
+        for (const h of bHooks) await runCallable(h);
+        ranBody = true;
+        await runCallable(t.fn);
+      } catch (err) {
+        errCaught = err;
+      } finally {
+        if (ranBody) {
+          for (const h of aHooks) {
+            try { await runCallable(h); } catch (ae) { if (!errCaught) errCaught = ae; }
+          }
+        }
+      }
+      if (errCaught) {
+        state.failed++;
+        recordErr(state, 'test', tname, errCaught);
+      } else {
+        state.passed++;
+      }
+    }
+    for (const c of suite.children) {
+      await runSuite(c, fullPrefix, bHooks, aHooks, inOnly, state);
+    }
+  }
+  for (const h of suite.afterAll) {
+    try {
+      await runCallable(h);
+    } catch (err) {
+      state.failed++;
+      recordErr(state, 'test', fullPrefix ? `${fullPrefix} > afterAll` : 'afterAll', err);
+    }
+  }
+}
+
+(async () => {
+  const state = { passed: 0, failed: 0, firstErr: null, errors: [], seenErrKeys: new Set() };
+  try {
+    for (const t of targets) {
+      require(t);
+    }
+  } catch (err) {
+    state.failed = 1;
+    recordErr(state, 'runtime', '', err);
+    console.log(`OROCHI_JS_FIRST_ERR:${state.firstErr.kind}:${state.firstErr.file}:${state.firstErr.line}:${state.firstErr.msg}`);
+    for (const e of state.errors) {
+      console.log(`OROCHI_JS_ERR:${e.file}:${e.line}:${e.msg}`);
+    }
+    console.log(`OROCHI_JS_TESTS ${state.passed} ${state.failed}`);
+    process.exit(1);
+  }
+  await runSuite(rootSuite, '', [], [], false, state);
+  if (state.firstErr) {
+    console.log(`OROCHI_JS_FIRST_ERR:${state.firstErr.kind}:${state.firstErr.file}:${state.firstErr.line}:${state.firstErr.msg}`);
+  }
+  for (const e of state.errors) {
+    console.log(`OROCHI_JS_ERR:${e.file}:${e.line}:${e.msg}`);
+  }
+  console.log(`OROCHI_JS_TESTS ${state.passed} ${state.failed}`);
+  process.exit(state.failed === 0 ? 0 : 1);
+})();
+)JS";
+    return kJsJestRunner;
+}
+
+inline void parse_js_runner_output(
+    const ProcResult& run,
+    const std::string& default_file,
+    const std::string& temp_dir,
+    CompileReport& rep) {
+    auto lines = split_output_lines(run.output);
+    bool saw_sum = false;
+    for (const auto& l : lines) {
+        const std::string etag = "OROCHI_JS_FIRST_ERR:";
+        size_t ep = l.find(etag);
+        if (ep != std::string::npos && rep.first_error.message.empty()) {
+            size_t p1 = ep + etag.size();
+            size_t c1 = l.find(':', p1);
+            if (c1 != std::string::npos) {
+                size_t c2 = l.find(':', c1 + 1);
+                if (c2 != std::string::npos) {
+                    size_t c3 = l.find(':', c2 + 1);
+                    rep.first_error.kind = l.substr(p1, c1 - p1);
+                    // Support 4-field `<kind>:<file>:<line>:<msg>` and legacy 3-field `<kind>:<line>:<msg>`
+                    if (c3 != std::string::npos) {
+                        std::string ftok = l.substr(c1 + 1, c2 - (c1 + 1));
+                        rep.first_error.file = ftok.empty() ? default_file : ftok;
+                        rep.first_error.line = parse_positive_int(l, c2 + 1);
+                        rep.first_error.message = trim_ascii(l.substr(c3 + 1));
+                    } else {
+                        rep.first_error.file = default_file;
+                        rep.first_error.line = parse_positive_int(l, c1 + 1);
+                        rep.first_error.message = trim_ascii(l.substr(c2 + 1));
+                    }
+                }
+            }
+        }
+        const std::string mtag = "OROCHI_JS_ERR:";
+        size_t mp = l.find(mtag);
+        if (mp != std::string::npos && rep.error_summaries.size() < 10) {
+            size_t p1 = mp + mtag.size();
+            size_t c1 = l.find(':', p1);
+            if (c1 != std::string::npos) {
+                size_t c2 = l.find(':', c1 + 1);
+                if (c2 != std::string::npos) {
+                    std::string ef = l.substr(p1, c1 - p1);
+                    int eln = parse_positive_int(l, c1 + 1);
+                    std::string emsg = trim_ascii(l.substr(c2 + 1));
+                    if (!emsg.empty()) {
+                        std::string item = ef.empty() ? default_file : ef;
+                        if (eln > 0) item += ":" + std::to_string(eln);
+                        item += ": " + emsg;
+                        rep.error_summaries.push_back(std::move(item));
+                    }
+                }
+            }
+        }
+        const std::string stag = "OROCHI_JS_TESTS ";
+        size_t sp = l.find(stag);
+        if (sp != std::string::npos) {
+            int p = 0, f = 0;
+            if (std::sscanf(l.c_str() + sp + stag.size(), "%d %d", &p, &f) == 2) {
+                rep.tests_passed = p;
+                rep.tests_failed = f;
+                saw_sum = true;
+            }
+        }
+    }
+    if (run.exit_code == 0 && rep.tests_failed == 0) {
+        rep.tests_ok = true;
+    } else {
+        rep.tests_ok = false;
+        if (!saw_sum && rep.tests_failed == 0) rep.tests_failed = 1;
+        if (rep.first_error.message.empty()) {
+            rep.first_error.kind = "test";
+            rep.first_error.file = default_file;
+            rep.first_error.message = normalize_error_msg(run.output.substr(0, 240), temp_dir);
+            if (rep.first_error.message.empty()) {
+                rep.first_error.message = "node jest runner exited with code " + std::to_string(run.exit_code);
+            }
+        }
+        rep.first_error.hash = fnv1a_error_hash(
+            rep.first_error.kind, rep.first_error.message, rep.first_error.line);
+    }
+}
+
 inline CompileReport verify_ts_js(
-    const CodeBlock& block,
+    const std::vector<CodeBlock>& blocks,
+    size_t primary_idx,
     bool is_ts,
     const std::atomic<bool>* cancel) {
     CompileReport rep;
+    if (primary_idx >= blocks.size()) return rep;
+    const CodeBlock& block = blocks[primary_idx];
     std::string tool = is_ts ? find_tool("tsc") : find_tool("node");
     if (tool.empty()) return rep;
 
@@ -1952,29 +3198,84 @@ inline CompileReport verify_ts_js(
 
     std::string default_ext = is_ts ? (to_lower_ascii(block.lang) == "tsx" ? "tsx" : "ts")
                                     : (to_lower_ascii(block.lang) == "jsx" ? "jsx" : "js");
-    std::string fname = sanitize_filename(block.file_path, "index." + default_ext);
-    if (path_extension(fname).empty()) fname = "index." + default_ext;
-    tmp.write_file(fname, block.code);
+    SandboxWorkspace ws = resolve_workspace_files(
+        blocks, primary_idx, is_ts ? "ts" : "js", "index." + default_ext, default_ext);
+    std::string fname = ws.primary_path;
+    ws.write_all(tmp, blocks);
 
     if (is_ts) {
         std::string node_tool = find_tool("node");
-        bool has_run = (!node_tool.empty() && default_ext == "ts" &&
-                        (block.code.find("assert") != std::string::npos ||
-                         block.code.find("console.assert") != std::string::npos ||
-                         block.code.find("runTests") != std::string::npos));
+        std::vector<std::string> ts_files;
+        std::vector<std::string> jest_ts_files;
+        bool has_assert_run = false;
+        for (const auto& wf : ws.files) {
+            std::string wext = path_extension(wf.rel_path);
+            if (wext == "ts" || wext == "tsx") {
+                ts_files.push_back(wf.rel_path);
+                const std::string& wc = blocks[wf.block_idx].code;
+                if (wext == "ts" && is_jest_like_code(wc)) {
+                    jest_ts_files.push_back(wf.rel_path);
+                }
+                if (wext == "ts" &&
+                    (wc.find("assert") != std::string::npos ||
+                     wc.find("console.assert") != std::string::npos ||
+                     wc.find("runTests") != std::string::npos)) {
+                    has_assert_run = true;
+                }
+            }
+        }
+        if (ts_files.empty()) ts_files.push_back(fname);
+
+        bool is_jest_run = (!node_tool.empty() && !jest_ts_files.empty());
+        bool has_run = is_jest_run || (!node_tool.empty() && default_ext == "ts" && has_assert_run);
+        if (is_jest_run) {
+            static const char* kJestAmbientDts =
+                "declare const describe: any; declare const fdescribe: any; declare const xdescribe: any;\n"
+                "declare const test: any; declare const it: any; declare const fit: any; declare const xit: any;\n"
+                "declare const expect: any; declare const jest: any; declare const fail: any;\n"
+                "declare const beforeEach: any; declare const afterEach: any;\n"
+                "declare const beforeAll: any; declare const afterAll: any;\n";
+            tmp.write_file("_orochi_jest_ambient.d.ts", kJestAmbientDts);
+            ts_files.push_back("_orochi_jest_ambient.d.ts");
+        }
+
         std::vector<std::string> cmd;
         if (has_run) {
             cmd = {tool, "--strict", "--target", "ES2022", "--module", "commonjs",
-                   "--outDir", "out", "--pretty", "false", fname};
+                   "--outDir", "out", "--pretty", "false"};
         } else {
-            cmd = {tool, "--noEmit", "--strict", "--pretty", "false", fname};
+            cmd = {tool, "--noEmit", "--strict", "--pretty", "false"};
         }
+        for (const auto& tf : ts_files) cmd.push_back(tf);
+
         ProcResult r = run_sandbox_process(cmd, tmp.path(), 12000, {}, cancel);
         rep.raw_output = r.output;
         rep.timed_out = r.timed_out;
         if (!r.timed_out && r.exit_code == 0) {
             rep.compiled_ok = true;
-            if (has_run) {
+            if (is_jest_run) {
+                tmp.write_file("_orochi_js_runner.js", js_jest_runner_source());
+                std::vector<std::string> run_cmd = {node_tool, "_orochi_js_runner.js"};
+                for (const auto& jf : jest_ts_files) {
+                    std::string js_name = jf;
+                    size_t dot = js_name.find_last_of('.');
+                    if (dot != std::string::npos) js_name = js_name.substr(0, dot) + ".js";
+                    else js_name += ".js";
+                    run_cmd.push_back("out/" + js_name);
+                }
+                ProcResult run = run_sandbox_process(run_cmd, tmp.path(), 8000, {}, cancel);
+                rep.raw_output += "\n" + run.output;
+                rep.timed_out = run.timed_out;
+                if (run.timed_out) {
+                    rep.tests_failed = 1;
+                    rep.first_error.kind = "timeout";
+                    rep.first_error.file = fname;
+                    rep.first_error.message = "node jest test execution timed out (>8s)";
+                    rep.first_error.hash = fnv1a_error_hash("timeout", rep.first_error.message, 0);
+                } else {
+                    parse_js_runner_output(run, fname, tmp.path(), rep);
+                }
+            } else if (has_run) {
                 std::string js_name = fname;
                 size_t dot = js_name.find_last_of('.');
                 if (dot != std::string::npos) js_name = js_name.substr(0, dot) + ".js";
@@ -2004,72 +3305,146 @@ inline CompileReport verify_ts_js(
                 rep.first_error.kind = "timeout";
                 rep.first_error.file = fname;
                 rep.first_error.message = "tsc typecheck timed out (>12s)";
-            } else if (!parse_file_line_col_error(r.output, fname, tmp.path(), rep.first_error, "type")) {
-                rep.first_error.kind = "type";
-                rep.first_error.file = fname;
-                rep.first_error.message = normalize_error_msg(r.output.substr(0, 240), tmp.path());
+            } else {
+                bool parsed = false;
+                for (const auto& wf : ws.files) {
+                    if (parse_file_line_col_error(r.output, wf.rel_path, tmp.path(), rep.first_error, "type")) {
+                        rep.first_error.file = wf.rel_path;
+                        parsed = true;
+                        break;
+                    }
+                }
+                if (!parsed) {
+                    rep.first_error.kind = "type";
+                    rep.first_error.file = fname;
+                    rep.first_error.message = normalize_error_msg(r.output.substr(0, 240), tmp.path());
+                }
             }
             rep.first_error.hash = fnv1a_error_hash(
                 rep.first_error.kind, rep.first_error.message, rep.first_error.line);
         }
     } else {
-        ProcResult syn = run_sandbox_process({tool, "--check", fname}, tmp.path(), 6000, {}, cancel);
-        rep.raw_output = syn.output;
-        rep.timed_out = syn.timed_out;
-        if (syn.timed_out || syn.exit_code != 0) {
-            rep.first_error.kind = syn.timed_out ? "timeout" : "syntax";
-            rep.first_error.file = fname;
-            if (!syn.timed_out) {
-                std::string clean = strip_temp_paths(syn.output, tmp.path());
-                size_t fidx = clean.find(fname + ":");
-                if (fidx != std::string::npos) {
-                    rep.first_error.line = parse_positive_int(clean, fidx + fname.size() + 1);
+        // Step 1: Syntax-check ALL JS workspace files (dependency modules first, primary/test file last)
+        std::vector<std::string> js_check_files;
+        for (const auto& wf : ws.files) {
+            std::string wext = path_extension(wf.rel_path);
+            if (!wf.is_primary && (wext == "js" || wext == "cjs" || wext == "mjs")) {
+                js_check_files.push_back(wf.rel_path);
+            }
+        }
+        js_check_files.push_back(fname);
+
+        for (const auto& jf : js_check_files) {
+            ProcResult syn = run_sandbox_process({tool, "--check", jf}, tmp.path(), 6000, {}, cancel);
+            if (!rep.raw_output.empty() && !syn.output.empty()) rep.raw_output += "\n";
+            rep.raw_output += syn.output;
+            rep.timed_out = syn.timed_out;
+            if (syn.timed_out || syn.exit_code != 0) {
+                rep.first_error.kind = syn.timed_out ? "timeout" : "syntax";
+                rep.first_error.file = jf;
+                if (!syn.timed_out) {
+                    std::string clean = strip_temp_paths(syn.output, tmp.path());
+                    std::string jbase = path_basename(jf);
+                    size_t fidx = clean.find(jf + ":");
+                    size_t flen = jf.size();
+                    if (fidx == std::string::npos) {
+                        fidx = clean.find(jbase + ":");
+                        flen = jbase.size();
+                    }
+                    if (fidx != std::string::npos) {
+                        rep.first_error.line = parse_positive_int(clean, fidx + flen + 1);
+                    }
+                    auto lines = split_output_lines(clean);
+                    for (const auto& l : lines) {
+                        if (l.find("SyntaxError:") != std::string::npos || l.find("Error:") != std::string::npos) {
+                            rep.first_error.message = trim_ascii(l);
+                            break;
+                        }
+                    }
                 }
-                auto lines = split_output_lines(clean);
-                for (const auto& l : lines) {
-                    if (l.find("SyntaxError:") != std::string::npos || l.find("Error:") != std::string::npos) {
-                        rep.first_error.message = trim_ascii(l);
+                if (rep.first_error.message.empty()) {
+                    rep.first_error.message = syn.timed_out
+                        ? "node syntax check timed out"
+                        : normalize_error_msg(syn.output.substr(0, 240), tmp.path());
+                }
+                rep.first_error.hash = fnv1a_error_hash(
+                    rep.first_error.kind, rep.first_error.message, rep.first_error.line);
+                rep.wall_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                return rep;
+            }
+        }
+
+        rep.compiled_ok = true;
+
+        // Step 2: Determine test entry files across the whole JS workspace (so hedgepool.test.js always runs!)
+        std::vector<std::string> jest_targets;
+        std::string runnable_target;
+        bool uses_node_test = false;
+        for (const auto& wf : ws.files) {
+            std::string wext = path_extension(wf.rel_path);
+            if (wext != "js" && wext != "cjs" && wext != "mjs") continue;
+            const std::string& wc = blocks[wf.block_idx].code;
+            if (wc.find("node:test") != std::string::npos) {
+                uses_node_test = true;
+                if (runnable_target.empty() || wf.is_primary) runnable_target = wf.rel_path;
+            } else if (is_jest_like_code(wc)) {
+                jest_targets.push_back(wf.rel_path);
+            } else if (wc.find("assert.") != std::string::npos ||
+                       wc.find("assert(") != std::string::npos ||
+                       wc.find("console.assert") != std::string::npos ||
+                       wc.find("test(") != std::string::npos) {
+                if (runnable_target.empty() || wf.is_primary) runnable_target = wf.rel_path;
+            }
+        }
+
+        if (!jest_targets.empty()) {
+            tmp.write_file("_orochi_js_runner.js", js_jest_runner_source());
+            std::vector<std::string> run_cmd = {tool, "_orochi_js_runner.js"};
+            for (const auto& jt : jest_targets) run_cmd.push_back(jt);
+            ProcResult run = run_sandbox_process(run_cmd, tmp.path(), 8000, {}, cancel);
+            rep.raw_output += "\n" + run.output;
+            rep.timed_out = run.timed_out;
+            if (run.timed_out) {
+                rep.tests_failed = 1;
+                rep.first_error.kind = "timeout";
+                rep.first_error.file = jest_targets[0];
+                rep.first_error.message = "node jest test execution timed out (>8s)";
+                rep.first_error.hash = fnv1a_error_hash("timeout", rep.first_error.message, 0);
+            } else {
+                parse_js_runner_output(run, jest_targets[0], tmp.path(), rep);
+            }
+        } else if (!runnable_target.empty()) {
+            std::vector<std::string> run_cmd = uses_node_test
+                ? std::vector<std::string>{tool, "--test", runnable_target}
+                : std::vector<std::string>{tool, runnable_target};
+            ProcResult run = run_sandbox_process(run_cmd, tmp.path(), 8000, {}, cancel);
+            rep.raw_output += "\n" + run.output;
+            rep.timed_out = run.timed_out;
+            if (!run.timed_out && run.exit_code == 0) {
+                rep.tests_ok = true;
+                rep.tests_passed = 1;
+            } else {
+                rep.tests_failed = 1;
+                rep.first_error.kind = run.timed_out ? "timeout" : "runtime";
+                rep.first_error.file = runnable_target;
+                std::string clean = strip_temp_paths(run.output, tmp.path());
+                for (const auto& wf : ws.files) {
+                    std::string wb = path_basename(wf.rel_path);
+                    size_t fidx = clean.find(wb + ":");
+                    if (fidx != std::string::npos) {
+                        rep.first_error.file = wf.rel_path;
+                        rep.first_error.line = parse_positive_int(clean, fidx + wb.size() + 1);
                         break;
                     }
                 }
+                rep.first_error.message = run.timed_out
+                    ? "node execution timed out"
+                    : normalize_error_msg(clean.substr(0, 240), tmp.path());
+                rep.first_error.hash = fnv1a_error_hash(
+                    rep.first_error.kind, rep.first_error.message, rep.first_error.line);
             }
-            if (rep.first_error.message.empty()) {
-                rep.first_error.message = syn.timed_out
-                    ? "node syntax check timed out"
-                    : normalize_error_msg(syn.output.substr(0, 240), tmp.path());
-            }
-            rep.first_error.hash = fnv1a_error_hash(
-                rep.first_error.kind, rep.first_error.message, rep.first_error.line);
         } else {
-            rep.compiled_ok = true;
-            bool has_run = (block.code.find("assert") != std::string::npos ||
-                            block.code.find("console.assert") != std::string::npos ||
-                            block.code.find("test(") != std::string::npos);
-            if (has_run) {
-                ProcResult run = run_sandbox_process({tool, fname}, tmp.path(), 6000, {}, cancel);
-                rep.raw_output += "\n" + run.output;
-                rep.timed_out = run.timed_out;
-                if (!run.timed_out && run.exit_code == 0) {
-                    rep.tests_ok = true;
-                    rep.tests_passed = 1;
-                } else {
-                    rep.tests_failed = 1;
-                    rep.first_error.kind = run.timed_out ? "timeout" : "runtime";
-                    rep.first_error.file = fname;
-                    std::string clean = strip_temp_paths(run.output, tmp.path());
-                    size_t fidx = clean.find(fname + ":");
-                    if (fidx != std::string::npos) {
-                        rep.first_error.line = parse_positive_int(clean, fidx + fname.size() + 1);
-                    }
-                    rep.first_error.message = run.timed_out
-                        ? "node execution timed out"
-                        : normalize_error_msg(clean.substr(0, 240), tmp.path());
-                    rep.first_error.hash = fnv1a_error_hash(
-                        rep.first_error.kind, rep.first_error.message, rep.first_error.line);
-                }
-            } else {
-                rep.tests_ok = true;
-            }
+            rep.tests_ok = true;
         }
     }
 
@@ -2078,9 +3453,11 @@ inline CompileReport verify_ts_js(
 }
 
 inline CompileReport verify_swift(
-    const CodeBlock& block,
+    const std::vector<CodeBlock>& blocks,
+    size_t primary_idx,
     const std::atomic<bool>* cancel) {
     CompileReport rep;
+    if (primary_idx >= blocks.size()) return rep;
     std::string swiftc = find_tool("swiftc");
     if (swiftc.empty()) return rep;
 
@@ -2091,11 +3468,19 @@ inline CompileReport verify_swift(
     rep.ran = true;
     rep.engine = "swiftc";
 
-    std::string fname = sanitize_filename(block.file_path, "main.swift");
-    if (path_extension(fname) != "swift") fname = "main.swift";
-    tmp.write_file(fname, block.code);
+    SandboxWorkspace ws = resolve_workspace_files(blocks, primary_idx, "swift", "main.swift", "swift");
+    std::string fname = ws.primary_path;
+    if (path_extension(fname) != "swift") {
+        fname = "main.swift";
+        if (!ws.files.empty()) ws.files[0].rel_path = fname;
+    }
+    ws.write_all(tmp, blocks);
 
-    ProcResult r = run_sandbox_process({swiftc, "-typecheck", fname}, tmp.path(), 6000, {}, cancel);
+    std::vector<std::string> cmd = {swiftc, "-typecheck"};
+    for (const auto& wf : ws.files) {
+        if (path_extension(wf.rel_path) == "swift") cmd.push_back(wf.rel_path);
+    }
+    ProcResult r = run_sandbox_process(cmd, tmp.path(), 6000, {}, cancel);
     rep.raw_output = r.output;
     rep.timed_out = r.timed_out;
     if (!r.timed_out && r.exit_code == 0) {
@@ -2120,9 +3505,11 @@ inline CompileReport verify_swift(
 }
 
 inline CompileReport verify_go(
-    const CodeBlock& block,
+    const std::vector<CodeBlock>& blocks,
+    size_t primary_idx,
     const std::atomic<bool>* cancel) {
     CompileReport rep;
+    if (primary_idx >= blocks.size()) return rep;
     std::string go_bin = find_tool("go");
     if (go_bin.empty()) return rep;
 
@@ -2133,15 +3520,24 @@ inline CompileReport verify_go(
     rep.ran = true;
     rep.engine = "go";
 
-    bool has_tests = (block.code.find("func Test") != std::string::npos);
-    std::string default_name = has_tests ? "main_test.go" : "main.go";
-    std::string fname = sanitize_filename(block.file_path, default_name);
-    if (path_extension(fname) != "go") fname = default_name;
-    if (has_tests && fname.find("_test.go") == std::string::npos) {
-        fname = fname.substr(0, fname.size() - 3) + "_test.go";
+    bool has_tests = false;
+    for (const auto& b : blocks) {
+        if (normalize_language_family(b) == "go" && b.code.find("func Test") != std::string::npos) {
+            has_tests = true;
+        }
     }
+    std::string default_name = has_tests ? "main_test.go" : "main.go";
+    SandboxWorkspace ws = resolve_workspace_files(blocks, primary_idx, "go", default_name, "go");
+    for (auto& wf : ws.files) {
+        if (wf.family == "go" && blocks[wf.block_idx].code.find("func Test") != std::string::npos &&
+            wf.rel_path.find("_test.go") == std::string::npos && wf.rel_path.size() >= 3) {
+            wf.rel_path = wf.rel_path.substr(0, wf.rel_path.size() - 3) + "_test.go";
+            if (wf.is_primary) ws.primary_path = wf.rel_path;
+        }
+    }
+    std::string fname = ws.primary_path;
     tmp.write_file("go.mod", "module orochi_sandbox\n\ngo 1.21\n");
-    tmp.write_file(fname, block.code);
+    ws.write_all(tmp, blocks);
 
     std::vector<std::string> cmd = has_tests
         ? std::vector<std::string>{go_bin, "test", "-v", "./..."}
@@ -2174,11 +3570,21 @@ inline CompileReport verify_go(
             rep.first_error.kind = "timeout";
             rep.first_error.file = fname;
             rep.first_error.message = "go verification timed out (>6s)";
-        } else if (!parse_file_line_col_error(r.output, fname, tmp.path(), rep.first_error,
+        } else {
+            bool parsed = false;
+            for (const auto& wf : ws.files) {
+                if (parse_file_line_col_error(r.output, wf.rel_path, tmp.path(), rep.first_error,
                                               rep.compiled_ok ? "test" : "compile")) {
-            rep.first_error.kind = rep.compiled_ok ? "test" : "compile";
-            rep.first_error.file = fname;
-            rep.first_error.message = normalize_error_msg(r.output.substr(0, 240), tmp.path());
+                    rep.first_error.file = wf.rel_path;
+                    parsed = true;
+                    break;
+                }
+            }
+            if (!parsed) {
+                rep.first_error.kind = rep.compiled_ok ? "test" : "compile";
+                rep.first_error.file = fname;
+                rep.first_error.message = normalize_error_msg(r.output.substr(0, 240), tmp.path());
+            }
         }
         rep.first_error.hash = fnv1a_error_hash(
             rep.first_error.kind, rep.first_error.message, rep.first_error.line);
@@ -2188,22 +3594,181 @@ inline CompileReport verify_go(
     return rep;
 }
 
+inline std::string lookup_block_source_line(
+    const std::vector<CodeBlock>& blocks,
+    const std::string& file_hint,
+    int line_no) {
+    if (line_no <= 0 || file_hint.empty()) return "";
+    auto basename_of = [](const std::string& p) -> std::string {
+        size_t sl = p.find_last_of("/\\");
+        return (sl == std::string::npos) ? p : p.substr(sl + 1);
+    };
+    const std::string want_base = basename_of(file_hint);
+    for (const auto& b : blocks) {
+        if (b.file_path.empty() && blocks.size() != 1) continue;
+        if (b.file_path == file_hint || basename_of(b.file_path) == want_base ||
+            (b.file_path.empty() && blocks.size() == 1)) {
+            auto lines = split_output_lines(b.code);
+            if (line_no >= 1 && static_cast<size_t>(line_no) <= lines.size()) {
+                std::string snippet = trim_ascii(lines[static_cast<size_t>(line_no - 1)]);
+                if (snippet.size() > 96) snippet = snippet.substr(0, 93) + "...";
+                return snippet;
+            }
+        }
+    }
+    return "";
+}
+
+inline std::string enrich_issue_with_source_line(
+    const std::string& issue,
+    const std::vector<CodeBlock>* blocks) {
+    if (!blocks || blocks->empty() || issue.find(" [code:") != std::string::npos) return issue;
+    // Parse leading `<file>:<line>:` prefix emitted by all language runners (JS/TS/Python/C++/Rust/Go/Swift)
+    size_t c1 = issue.find(':');
+    if (c1 == std::string::npos || c1 == 0 || c1 > 96) return issue;
+    size_t c2 = issue.find(':', c1 + 1);
+    if (c2 == std::string::npos || c2 <= c1 + 1) return issue;
+    int line_no = 0;
+    for (size_t i = c1 + 1; i < c2; ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(issue[i]))) return issue;
+        line_no = line_no * 10 + (issue[i] - '0');
+        if (line_no > 1000000) return issue;
+    }
+    std::string fname = issue.substr(0, c1);
+    std::string snippet = lookup_block_source_line(*blocks, fname, line_no);
+    if (snippet.empty()) return issue;
+    return issue + " [code: " + snippet + "]";
+}
+
+inline void populate_diagnostics_summary(
+    CompileReport& rep,
+    const std::vector<CodeBlock>* blocks = nullptr) {
+    if (!rep.ran || (rep.compiled_ok && rep.tests_ok)) return;
+
+    std::vector<std::string> items;
+    auto push_unique = [&](const std::string& raw) {
+        if (items.size() >= 10) return;
+        std::string s = normalize_error_msg(raw);
+        if (s.empty()) return;
+        s = enrich_issue_with_source_line(s, blocks);
+        if (s.size() > 320) s = s.substr(0, 317) + "...";
+        for (const auto& ex : items) {
+            if (ex == s) return;
+            // Suppress bare duplicate error lines (e.g. `SyntaxError: ...`) when `<file>:<line>: SyntaxError: ...` is already listed
+            if (ex.find(": " + s) != std::string::npos) return;
+        }
+        items.push_back(std::move(s));
+    };
+
+    // 1. Seed with structured per-test / per-error summaries already collected by runners
+    for (const auto& s : rep.error_summaries) {
+        push_unique(s);
+    }
+
+    // 2. Ensure first_error is always represented
+    if (!rep.first_error.message.empty()) {
+        std::string fe;
+        if (!rep.first_error.file.empty()) {
+            fe = rep.first_error.file;
+            if (rep.first_error.line > 0) fe += ":" + std::to_string(rep.first_error.line);
+            fe += ": ";
+        }
+        fe += rep.first_error.message;
+        push_unique(fe);
+    }
+
+    // 3. For compiler / test outputs without structured tags (clang++/g++/rustc/tsc/go/swift/node),
+    //    scan raw_output for up to 10 distinct error/failure lines so patterns are visible!
+    if (items.size() < 10 && !rep.raw_output.empty()) {
+        auto lines = split_output_lines(rep.raw_output);
+        for (const auto& raw_l : lines) {
+            if (items.size() >= 10) break;
+            std::string l = trim_ascii(strip_temp_paths(raw_l, ""));
+            if (l.empty()) continue;
+            if (l.rfind("OROCHI_", 0) == 0) continue;
+            std::string low = to_lower_ascii(l);
+            if (low.find("aborting due to") != std::string::npos ||
+                low.find("could not compile") != std::string::npos ||
+                low.find("errors generated.") != std::string::npos ||
+                low.find("error generated.") != std::string::npos) {
+                continue;
+            }
+            bool is_diag = (low.find(": error:") != std::string::npos ||
+                            low.find(": fatal error:") != std::string::npos ||
+                            low.rfind("error:", 0) == 0 ||
+                            low.rfind("error[", 0) == 0 ||
+                            l.find("error TS") != std::string::npos ||
+                            l.find("--- FAIL:") != std::string::npos ||
+                            l.find("panicked at ") != std::string::npos ||
+                            l.find("SyntaxError:") != std::string::npos ||
+                            l.find("TypeError:") != std::string::npos ||
+                            l.find("ReferenceError:") != std::string::npos ||
+                            l.find("AssertionError") != std::string::npos ||
+                            l.find("Assertion `") != std::string::npos ||
+                            l.find("Assertion failed:") != std::string::npos);
+            if (is_diag) {
+                push_unique(l);
+            }
+        }
+    }
+
+    rep.error_summaries = items;
+
+    // 4. Format numbered diagnostics_summary capped cleanly to ~2400 chars
+    constexpr size_t kMaxDiagChars = 2400;
+    std::string out;
+    for (size_t i = 0; i < items.size(); ++i) {
+        std::string line = std::to_string(i + 1) + ". " + items[i];
+        if (!out.empty()) {
+            if (out.size() + 1 + line.size() > kMaxDiagChars) {
+                size_t rem = (kMaxDiagChars > out.size() + 4) ? (kMaxDiagChars - out.size() - 4) : 0;
+                if (rem > 20) {
+                    out += "\n" + line.substr(0, rem) + "...";
+                }
+                break;
+            }
+            out.push_back('\n');
+        }
+        if (out.empty() && line.size() > kMaxDiagChars) {
+            out = line.substr(0, kMaxDiagChars - 3) + "...";
+            break;
+        }
+        out += line;
+    }
+    rep.diagnostics_summary = std::move(out);
+}
+
 } // namespace detail
+
+inline CompileReport verify_code_blocks(
+    const std::vector<CodeBlock>& blocks,
+    int primary_idx,
+    const std::string& user_prompt = "",
+    const std::atomic<bool>* cancel = nullptr) {
+    if (primary_idx < 0 || static_cast<size_t>(primary_idx) >= blocks.size()) {
+        return CompileReport{};
+    }
+    size_t pidx = static_cast<size_t>(primary_idx);
+    std::string family = normalize_language_family(blocks[pidx]);
+    CompileReport rep;
+    if (family == "rust")        rep = detail::verify_rust(blocks, pidx, cancel);
+    else if (family == "python") rep = detail::verify_python(blocks, pidx, user_prompt, cancel);
+    else if (family == "cpp")    rep = detail::verify_cpp(blocks, pidx, false, cancel);
+    else if (family == "c")      rep = detail::verify_cpp(blocks, pidx, true, cancel);
+    else if (family == "ts")     rep = detail::verify_ts_js(blocks, pidx, true, cancel);
+    else if (family == "js")     rep = detail::verify_ts_js(blocks, pidx, false, cancel);
+    else if (family == "swift")  rep = detail::verify_swift(blocks, pidx, cancel);
+    else if (family == "go")     rep = detail::verify_go(blocks, pidx, cancel);
+    detail::populate_diagnostics_summary(rep, &blocks);
+    return rep;
+}
 
 inline CompileReport verify_code_block(
     const CodeBlock& block,
     const std::string& user_prompt = "",
     const std::atomic<bool>* cancel = nullptr) {
-    std::string family = normalize_language_family(block);
-    if (family == "rust")   return detail::verify_rust(block, cancel);
-    if (family == "python") return detail::verify_python(block, user_prompt, cancel);
-    if (family == "cpp")    return detail::verify_cpp(block, false, cancel);
-    if (family == "c")      return detail::verify_cpp(block, true, cancel);
-    if (family == "ts")     return detail::verify_ts_js(block, true, cancel);
-    if (family == "js")     return detail::verify_ts_js(block, false, cancel);
-    if (family == "swift")  return detail::verify_swift(block, cancel);
-    if (family == "go")     return detail::verify_go(block, cancel);
-    return CompileReport{};
+    std::vector<CodeBlock> single = {block};
+    return verify_code_blocks(single, 0, user_prompt, cancel);
 }
 
 inline CompileReport verify_response_code(
@@ -2213,7 +3778,7 @@ inline CompileReport verify_response_code(
     auto blocks = extract_code_blocks(response_md);
     int idx = select_verifiable_block(blocks);
     if (idx < 0) return CompileReport{};
-    return verify_code_block(blocks[static_cast<size_t>(idx)], user_prompt, cancel);
+    return verify_code_blocks(blocks, idx, user_prompt, cancel);
 }
 
 } // namespace orochi

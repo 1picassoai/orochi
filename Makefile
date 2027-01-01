@@ -9,6 +9,7 @@ METAL_CXXFLAGS := -O3 -std=c++17 -fno-rtti -DOROCHI_METAL -Isrc -pthread -Wall -
 METAL_OBJCXXFLAGS := $(METAL_CXXFLAGS) -ObjC++ -fobjc-arc
 METAL_LDFLAGS := -framework Metal -framework Foundation -lpthread
 METAL_HDRS := $(wildcard src/metal/*.hpp) $(wildcard src/metal/shaders/*.hpp) $(wildcard src/server/*.hpp) src/engine/slot_kv_pool.hpp src/engine/batch_scheduler.hpp src/cli_dispatch.hpp src/bpe_tokenizer.hpp src/model_config.hpp src/gguf_jit.hpp src/safetensors_jit.hpp
+CPU_HDRS := src/engine/cpu_moe_kernels.hpp src/engine/cpu_kv_kernels.hpp src/engine/cpu_runtime_config.hpp src/engine/cpu_trunk_tap.hpp src/engine/cpu_memory_preflight.hpp src/engine/cpu_auto_tuner.hpp src/engine/cpu_numa_weights.hpp src/engine/cpu_chat_template.hpp src/engine/cpu_spec_slot_state.hpp src/engine/cpu_spec_drafter.hpp src/engine/cpu_spec_head_drafter.hpp src/engine/cpu_ngram_drafter.hpp src/engine/cpu_external_drafter.hpp src/engine/cpu_spec_drafter_factory.hpp src/engine/cpu_moe_engine.hpp src/engine/cpu_moe_speculative.hpp src/engine/cpu_weight_packer.hpp src/engine/cpu_vocab_shortlist.hpp src/engine/cpu_kv_tier.hpp src/engine/cpu_session_actor.hpp src/engine/cpu_slot_pool.hpp src/engine/cpu_pool.hpp src/engine/iq_quant.hpp src/engine/iq_tables.hpp src/engine/os_io_compat.hpp src/server/compiler_sandbox.hpp src/server/patch_loop.hpp src/server/cpu_code_verifier.hpp src/server/cpu_moe_server.hpp src/server/orochi_cpu_ui.hpp src/server/http_common.hpp
 
 all: $(BUILD)/orochi
 
@@ -21,13 +22,49 @@ $(OBJ)/main.o: src/main.cpp src/cli_dispatch.hpp | $(OBJ)
 $(OBJ)/run_metal.o: src/run_metal.mm $(METAL_HDRS) | $(OBJ)
 	$(CXX) $(METAL_OBJCXXFLAGS) -c $< -o $@
 
-$(BUILD)/orochi: $(OBJ)/main.o $(OBJ)/run_metal.o | $(BUILD)
-	$(CXX) $(OBJ)/main.o $(OBJ)/run_metal.o -o $@ $(METAL_LDFLAGS)
+$(OBJ)/run_cpu_moe.o: src/run_cpu_moe.cpp $(CPU_HDRS) src/cli_dispatch.hpp | $(OBJ)
+	$(CXX) $(METAL_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/orochi: $(OBJ)/main.o $(OBJ)/run_metal.o $(OBJ)/run_cpu_moe.o | $(BUILD)
+	$(CXX) $(OBJ)/main.o $(OBJ)/run_metal.o $(OBJ)/run_cpu_moe.o -o $@ $(METAL_LDFLAGS)
+
+# Zero-Vulkan / Zero-Metal Pure-CPU Sparse-MoE binary (compiles in ~2s with clang++!)
+CPU_TEST_NAMES := test_cpu_auto_tuner test_cpu_numa_weights test_cpu_vocab_shortlist test_cpu_kv_tier test_cpu_speculative test_cpu_weight_packer test_cpu_session_actor test_cpu_spec_drafter test_cpu_code_verifier test_cpu_moe_kernels test_cpu_slots test_cpu_moe test_cpu_glm4moe
+CPU_TEST_CXXFLAGS := -O2 -std=c++17 -fno-rtti -Isrc -pthread -Wall -Wextra -Werror -Wno-unused-function
+CPU_ASAN_CXXFLAGS := -O1 -g -fno-omit-frame-pointer -std=c++17 -fno-rtti -Isrc -pthread -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined
+
+$(BUILD)/orochi-cpu: src/run_cpu_moe.cpp $(CPU_HDRS) src/cli_dispatch.hpp | $(BUILD)
+	$(CXX) -O3 -std=c++17 -fno-rtti -DOROCHI_CPU_STANDALONE -Isrc -pthread -Wall -Wextra -Werror -Wno-unused-function src/run_cpu_moe.cpp -o $@ -lpthread
+
+orochi-cpu: $(BUILD)/orochi-cpu
+
+check-arch:
+	@echo "=== [check-arch] Verifying OROCHI-CPU ARCHITECTURE.md rules ==="
+	@! grep -rn "std::getenv\|setenv(" src/engine/cpu_*.hpp src/server/cpu_moe_server.hpp src/server/cpu_code_verifier.hpp src/run_cpu_moe.cpp | grep -v "src/engine/cpu_runtime_config.hpp" | grep -v "^\([^:]*:[0-9]*:\s*//\)" || (echo "[ARCH FAIL] Forbidden getenv/setenv outside cpu_runtime_config.hpp!" && exit 1)
+	@! grep -rn "CpuArchKind::" src/engine/cpu_slot_pool.hpp src/engine/cpu_session_actor.hpp src/engine/cpu_moe_speculative.hpp src/engine/cpu_spec_head_drafter.hpp src/engine/cpu_external_drafter.hpp src/engine/cpu_ngram_drafter.hpp src/engine/cpu_spec_drafter_factory.hpp src/server/cpu_moe_server.hpp src/server/cpu_code_verifier.hpp src/run_cpu_moe.cpp || (echo "[ARCH FAIL] Forbidden CpuArchKind:: branch outside loader!" && exit 1)
+	@! grep -rn "is_mtp_loaded\|is_draft_loaded\|is_mtp_artifact_path" src/engine/cpu_*.hpp src/server/cpu_moe_server.hpp src/server/cpu_code_verifier.hpp src/run_cpu_moe.cpp || (echo "[ARCH FAIL] Forbidden legacy concrete drafter check found!" && exit 1)
+	@! grep -inE "mtp|eagle|forward_self_draft" src/engine/cpu_moe_engine.hpp || (echo "[ARCH FAIL] Forbidden speculative reference inside trunk cpu_moe_engine.hpp!" && exit 1)
+	@python3 -c 'import glob, os, re, sys; lv = {}; cur = None; exec("for l in open(\"ARCHITECTURE.md\"):\n m = re.match(r\"^Level\\s+(\\d+)\\b\", l)\n if m: cur = int(m.group(1)); continue\n m2 = re.match(r\"^\\s+(src/\\S+)\", l)\n if cur is not None and m2: lv[m2.group(1)] = cur\n"); errs = [f"Unlisted in ARCHITECTURE.md DAG: {p}" for p in sorted(glob.glob("src/engine/cpu_*.hpp")) if p not in lv]; [errs.append(f"DAG violation: {f} (L{lv[f]}) includes {res} (L{lv[res]})") for f in lv if os.path.exists(f) for inc in re.findall(r"^\s*#include\s+\"([^\"]+)\"", open(f).read(), re.M) for res in ([os.path.normpath(os.path.join(os.path.dirname(f), inc))] if os.path.exists(os.path.normpath(os.path.join(os.path.dirname(f), inc))) else [os.path.normpath(os.path.join("src", inc))]) if res in lv and lv[f] <= lv[res]]; (print("\n".join("[ARCH FAIL] " + e for e in errs)) or sys.exit(1)) if errs else print(f"[check-arch] DAG OK ({len(lv)} nodes verified, 0 violations)")'
+	@echo "[check-arch] PASS: All architectural invariants verified!"
+
+test-cpu: | $(BUILD)
+	@for t in $(CPU_TEST_NAMES); do \
+		echo "=== [test-cpu] $$t ==="; \
+		$(CXX) $(CPU_TEST_CXXFLAGS) tests/$$t.cpp -o $(BUILD)/$$t -lpthread || exit 1; \
+		$(BUILD)/$$t || exit 1; \
+	done
+
+test-cpu-asan: | $(BUILD)
+	@for t in $(CPU_TEST_NAMES); do \
+		echo "=== [test-cpu-asan] $$t ==="; \
+		$(CXX) $(CPU_ASAN_CXXFLAGS) tests/$$t.cpp -o $(BUILD)/$${t}_asan -lpthread || exit 1; \
+		$(BUILD)/$${t}_asan || exit 1; \
+	done
 
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean
+.PHONY: all orochi-cpu check-arch test-cpu test-cpu-asan clean
 
 else
 
@@ -48,7 +85,7 @@ SPVS  := $(BUILD)/gemv_s4_off.spv $(BUILD)/gemv_s4_swiglu.spv $(BUILD)/gemv_s2_o
          $(BUILD)/gemv_s3_q8_dp4a_fast.spv $(BUILD)/gemv_s3_swiglu_q8_dp4a_fast.spv $(BUILD)/fwht128_q8_fast.spv $(BUILD)/post_norm_add_norm_q8.spv $(BUILD)/add_rmsnorm_q8.spv $(BUILD)/attn_gqa_step_q8.spv \
          $(BUILD)/qwen4_gemv_bf16.spv $(BUILD)/qwen4_gemv_s4.spv $(BUILD)/qwen4_gemm_s4.spv $(BUILD)/qwen4_ops.spv $(BUILD)/qwen4_qsa_splitk.spv $(BUILD)/qwen4_qsa_s4_splitk.spv
 
-SRCS := src/main.cpp src/server/tiered_http.cpp src/run_dsv41.cpp src/run_glm5.cpp src/run_glm53.cpp src/run_muse816.cpp src/run_kimi1t.cpp src/run_qwen35.cpp src/run_qwen4_exp.cpp src/run_dense.cpp src/run_drift.cpp src/run_ouro_ling.cpp src/run_mgpu.cpp
+SRCS := src/main.cpp src/server/tiered_http.cpp src/run_dsv41.cpp src/run_glm5.cpp src/run_glm53.cpp src/run_muse816.cpp src/run_kimi1t.cpp src/run_qwen35.cpp src/run_qwen4_exp.cpp src/run_dense.cpp src/run_drift.cpp src/run_ouro_ling.cpp src/run_mgpu.cpp src/run_cpu_moe.cpp
 OBJS := $(patsubst src/%.cpp,$(OBJ)/%.o,$(SRCS)) $(OBJ)/embedded_spv.o
 DEPS := $(patsubst src/%.cpp,$(OBJ)/%.d,$(SRCS))
 
@@ -136,7 +173,7 @@ MINGW_CXX ?= x86_64-w64-mingw32-g++-posix
 MINGW_DLLTOOL ?= x86_64-w64-mingw32-dlltool
 MINGW_STRIP ?= x86_64-w64-mingw32-strip
 WIN_CXXFLAGS ?= -O3 -fno-rtti -std=c++17 -march=x86-64-v3 -mavx2 -mfma -mf16c -ffunction-sections -fdata-sections -pthread -Wall -Wextra -Wno-missing-field-initializers
-WIN_LDFLAGS ?= -Wl,--gc-sections -static -static-libgcc -static-libstdc++ -L$(BUILD) -lvulkan-1 -lws2_32 -lpthread
+WIN_LDFLAGS ?= -Wl,--gc-sections -static -static-libgcc -static-libstdc++ -L$(BUILD) -lvulkan-1 -lws2_32 -lpsapi -lpthread
 WIN_OBJ := $(BUILD)/obj_win
 WIN_OBJS := $(patsubst src/%.cpp,$(WIN_OBJ)/%.o,$(SRCS)) $(WIN_OBJ)/embedded_spv.o
 
@@ -161,12 +198,47 @@ $(BUILD)/orochi.exe: $(WIN_OBJS) $(BUILD)/libvulkan-1.a
 
 windows: $(BUILD)/orochi.exe
 
+# Zero-Vulkan Pure-CPU Sparse-MoE binary (compiles in ~3s with NO Vulkan SDK installed!)
+CPU_CXXFLAGS ?= -O3 -std=c++17 -fno-rtti -mavx2 -mfma -mf16c -DOROCHI_CPU_STANDALONE -ffunction-sections -fdata-sections -pthread -Wall -Wextra -Werror -Wno-unused-function
+CPU_HDRS := src/engine/cpu_moe_kernels.hpp src/engine/cpu_kv_kernels.hpp src/engine/cpu_runtime_config.hpp src/engine/cpu_trunk_tap.hpp src/engine/cpu_memory_preflight.hpp src/engine/cpu_auto_tuner.hpp src/engine/cpu_numa_weights.hpp src/engine/cpu_chat_template.hpp src/engine/cpu_spec_slot_state.hpp src/engine/cpu_spec_drafter.hpp src/engine/cpu_spec_head_drafter.hpp src/engine/cpu_ngram_drafter.hpp src/engine/cpu_external_drafter.hpp src/engine/cpu_spec_drafter_factory.hpp src/engine/cpu_moe_engine.hpp src/engine/cpu_moe_speculative.hpp src/engine/cpu_weight_packer.hpp src/engine/cpu_vocab_shortlist.hpp src/engine/cpu_kv_tier.hpp src/engine/cpu_session_actor.hpp src/engine/cpu_slot_pool.hpp src/engine/cpu_pool.hpp src/engine/iq_quant.hpp src/engine/iq_tables.hpp src/engine/os_io_compat.hpp src/server/compiler_sandbox.hpp src/server/patch_loop.hpp src/server/cpu_code_verifier.hpp src/server/cpu_moe_server.hpp src/server/orochi_cpu_ui.hpp src/server/http_common.hpp
+CPU_TEST_NAMES := test_cpu_auto_tuner test_cpu_numa_weights test_cpu_vocab_shortlist test_cpu_kv_tier test_cpu_speculative test_cpu_weight_packer test_cpu_session_actor test_cpu_spec_drafter test_cpu_code_verifier test_cpu_moe_kernels test_cpu_slots test_cpu_moe test_cpu_glm4moe
+CPU_TEST_CXXFLAGS ?= -O2 -std=c++17 -fno-rtti -mavx2 -mfma -mf16c -Isrc -pthread -Wall -Wextra -Werror -Wno-unused-function
+CPU_ASAN_CXXFLAGS ?= -O1 -g -fno-omit-frame-pointer -std=c++17 -fno-rtti -mavx2 -mfma -mf16c -Isrc -pthread -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined
+
+$(BUILD)/orochi-cpu: src/run_cpu_moe.cpp $(CPU_HDRS) src/cli_dispatch.hpp | $(BUILD)
+	$(CXX) $(CPU_CXXFLAGS) -Isrc src/run_cpu_moe.cpp -o $@ -Wl,--gc-sections -lpthread -lm
+
+orochi-cpu: $(BUILD)/orochi-cpu
+
+check-arch:
+	@echo "=== [check-arch] Verifying OROCHI-CPU ARCHITECTURE.md rules ==="
+	@! grep -rn "std::getenv\|setenv(" src/engine/cpu_*.hpp src/server/cpu_moe_server.hpp src/server/cpu_code_verifier.hpp src/run_cpu_moe.cpp | grep -v "src/engine/cpu_runtime_config.hpp" | grep -v "^\([^:]*:[0-9]*:\s*//\)" || (echo "[ARCH FAIL] Forbidden getenv/setenv outside cpu_runtime_config.hpp!" && exit 1)
+	@! grep -rn "CpuArchKind::" src/engine/cpu_slot_pool.hpp src/engine/cpu_session_actor.hpp src/engine/cpu_moe_speculative.hpp src/engine/cpu_spec_head_drafter.hpp src/engine/cpu_external_drafter.hpp src/engine/cpu_ngram_drafter.hpp src/engine/cpu_spec_drafter_factory.hpp src/server/cpu_moe_server.hpp src/server/cpu_code_verifier.hpp src/run_cpu_moe.cpp || (echo "[ARCH FAIL] Forbidden CpuArchKind:: branch outside loader!" && exit 1)
+	@! grep -rn "is_mtp_loaded\|is_draft_loaded\|is_mtp_artifact_path" src/engine/cpu_*.hpp src/server/cpu_moe_server.hpp src/server/cpu_code_verifier.hpp src/run_cpu_moe.cpp || (echo "[ARCH FAIL] Forbidden legacy concrete drafter check found!" && exit 1)
+	@! grep -inE "mtp|eagle|forward_self_draft" src/engine/cpu_moe_engine.hpp || (echo "[ARCH FAIL] Forbidden speculative reference inside trunk cpu_moe_engine.hpp!" && exit 1)
+	@python3 -c 'import glob, os, re, sys; lv = {}; cur = None; exec("for l in open(\"ARCHITECTURE.md\"):\n m = re.match(r\"^Level\\s+(\\d+)\\b\", l)\n if m: cur = int(m.group(1)); continue\n m2 = re.match(r\"^\\s+(src/\\S+)\", l)\n if cur is not None and m2: lv[m2.group(1)] = cur\n"); errs = [f"Unlisted in ARCHITECTURE.md DAG: {p}" for p in sorted(glob.glob("src/engine/cpu_*.hpp")) if p not in lv]; [errs.append(f"DAG violation: {f} (L{lv[f]}) includes {res} (L{lv[res]})") for f in lv if os.path.exists(f) for inc in re.findall(r"^\s*#include\s+\"([^\"]+)\"", open(f).read(), re.M) for res in ([os.path.normpath(os.path.join(os.path.dirname(f), inc))] if os.path.exists(os.path.normpath(os.path.join(os.path.dirname(f), inc))) else [os.path.normpath(os.path.join("src", inc))]) if res in lv and lv[f] <= lv[res]]; (print("\n".join("[ARCH FAIL] " + e for e in errs)) or sys.exit(1)) if errs else print(f"[check-arch] DAG OK ({len(lv)} nodes verified, 0 violations)")'
+	@echo "[check-arch] PASS: All architectural invariants verified!"
+
+test-cpu: | $(BUILD)
+	@for t in $(CPU_TEST_NAMES); do \
+		echo "=== [test-cpu] $$t ==="; \
+		$(CXX) $(CPU_TEST_CXXFLAGS) tests/$$t.cpp -o $(BUILD)/$$t -lpthread -lm || exit 1; \
+		$(BUILD)/$$t || exit 1; \
+	done
+
+test-cpu-asan: | $(BUILD)
+	@for t in $(CPU_TEST_NAMES); do \
+		echo "=== [test-cpu-asan] $$t ==="; \
+		$(CXX) $(CPU_ASAN_CXXFLAGS) tests/$$t.cpp -o $(BUILD)/$${t}_asan -lpthread -lm || exit 1; \
+		$(BUILD)/$${t}_asan || exit 1; \
+	done
+
 verify:
 	python3 -u scripts/regression_gate.py http://127.0.0.1:8080
 
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all windows verify clean
+.PHONY: all orochi-cpu check-arch test-cpu test-cpu-asan windows verify clean
 
 endif
