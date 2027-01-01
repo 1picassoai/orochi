@@ -73,6 +73,19 @@ Measured live on the 48-core Zen 5 EPYC slice (`256` tokens/user, `temp = 0.0`, 
 
 ---
 
+## Public CPU-Only Reference Points (Cited Sources)
+
+These are public community pure-CPU (`-ngl 0` / `0 GB VRAM`) logs on different CPUs and memory architectures, not same-box head-to-head runs:
+
+| Runtime & Quant (`GLM-4.5-Air 106B`) | CPU Hardware | Measured Decode Speed | Source / Notes |
+| :--- | :--- | :---: | :--- |
+| **Stock `llama.cpp`** (`-ngl 0`, `unsloth Q4_K_M`) | AMD Threadripper PRO 5975WX (32C, 8-ch DDR4) | **9.87 tok/s** | [llm-benchmark.de](https://llm-benchmark.de/benchmark/run-20260727-125308-0c484e?lang=en) |
+| **Stock `llama.cpp`** (`ngl=0`, `Q4_K_M`) | 4x Intel Xeon E5-4657L v2 (48C, DDR3) | **4.18 tok/s** | [llm-benchmark.de](https://llm-benchmark.de/benchmark/run-20260916-200828-84d67e?lang=en) |
+| **Kobold.cpp / `llama.cpp`** (`Q4_K_S`, 0 GB VRAM) | Intel Core Ultra 5 125H (96 GB DDR5) | **~4 tok/s** | [ik_llama.cpp Discussion #898](https://github.com/ikawrakow/ik_llama.cpp/discussions/898) |
+| **OROCHI-CPU `v0.4.2`** (`UD-Q4_K_XL`, 0 GB VRAM) | 48-core Zen 5 EPYC 9655 slice | **25-30 tok/s** solo | `144/164` HumanEval (verified above) |
+
+---
+
 ## Verified Quality & Honest Limits
 
 - **HumanEval (164/164, pass@1, greedy):** **144 / 164 (87.80%)** solo/4-slot ([JSON](./benchmarks/glm45_air_epyc9655_cpu_humaneval_164.json)). Simultaneous 2-user full HumanEval (`328` runs): **141/164** and **140/164**, flat `66.84 GB` RAM, zero crashes ([JSON](./benchmarks/glm45_air_2user_concurrent_humaneval_164x2.json)).
