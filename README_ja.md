@@ -58,6 +58,10 @@ export ANTHROPIC_API_KEY=orochi
 claude --model orochi
 ```
 
+### 4. インストールでお困りですか？
+
+ビルドやハードウェア設定、モデル実行でつまずいた場合は、気軽に [GitHub Issue を作成](https://github.com/1picassoai/orochi/issues/new) してください。チームがすぐに対応します（通常 24 時間以内に返信します）。
+
 ---
 
 ## 実測速度ベンチマーク
