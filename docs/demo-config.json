@@ -1,7 +1,0 @@
-{
-  "apiBase": "",
-  "model": "deepseek-v4.1",
-  "displayName": "DeepSeek-V4.1 (763B)",
-  "gpu": "1x NVIDIA A40 45 GB",
-  "maxUsers": 16
-}

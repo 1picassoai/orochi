@@ -1,8 +1,0 @@
-{
-  "name": "orochi-stats-api",
-  "version": "1.0.0",
-  "description": "OROCHI API helpers",
-  "dependencies": {
-    "@azure/data-tables": "^13.2.2"
-  }
-}
