@@ -17,7 +17,7 @@
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-215440.svg" alt="Apache 2.0" /></a>
     <a href="https://github.com/1picassoai/orochi/releases/tag/v0.4.2"><img src="https://img.shields.io/badge/Release-v0.4.2-FF6B00.svg" alt="Release v0.4.2" /></a>
-    <a href="https://github.com/1picassoai/orochi/wiki/Pure-CPU-Sparse-MoE-Architecture"><img src="https://img.shields.io/badge/Wiki-CPU%20Architecture-1B1916.svg" alt="CPU 架构 Wiki" /></a>
+    <a href="https://github.com/1picassoai/orochi/wiki/Run-GLM-4.5-on-Pure-CPU-with-0-GB-VRAM"><img src="https://img.shields.io/badge/Wiki-CPU%20Architecture-1B1916.svg" alt="CPU 架构 Wiki" /></a>
   </p>
 </div>
 
@@ -77,7 +77,7 @@ claude --model orochi
 
 ## 技术文档与深度解析
 
-- **[纯 CPU 架构与多用户实测 Wiki](https://github.com/1picassoai/orochi/wiki/Pure-CPU-Sparse-MoE-Architecture)**（`docs/CPU_WIKI.md`）：单用户、2/3/4 用户并发、Cruise Control、MTP 字节级一致性及可选 `--compile` 安全说明。
+- **[纯 CPU 架构与多用户实测 Wiki](https://github.com/1picassoai/orochi/wiki/Run-GLM-4.5-on-Pure-CPU-with-0-GB-VRAM)**（`docs/CPU_WIKI.md`）：单用户、2/3/4 用户并发、Cruise Control、MTP 字节级一致性及可选 `--compile` 安全说明。
 - **[Linux / Windows Vulkan 1.2 指南](./docs/VULKAN.md)**：16 GB 显存 180B 1M 上下文 `.orokv` 缓存与 8 GB 显存 30B 稠密模型。
 - **[macOS Apple Silicon 指南](./docs/APPLE_SILICON.md)**：原生 Metal 4 引擎与连续批处理。
 - **[引擎架构契约](./ARCHITECTURE.md)**：33 节点无环依赖图、通用推测解码接口与 `make check-arch` 检查规则。

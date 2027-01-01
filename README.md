@@ -17,7 +17,7 @@
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-215440.svg" alt="License" /></a>
     <a href="https://github.com/1picassoai/orochi/releases/tag/v0.4.2"><img src="https://img.shields.io/badge/Release-v0.4.2-FF6B00.svg" alt="Release v0.4.2" /></a>
-    <a href="https://github.com/1picassoai/orochi/wiki/Pure-CPU-Sparse-MoE-Architecture"><img src="https://img.shields.io/badge/Wiki-CPU%20Architecture-1B1916.svg" alt="CPU Wiki" /></a>
+    <a href="https://github.com/1picassoai/orochi/wiki/Run-GLM-4.5-on-Pure-CPU-with-0-GB-VRAM"><img src="https://img.shields.io/badge/Wiki-CPU%20Architecture-1B1916.svg" alt="CPU Wiki" /></a>
   </p>
 </div>
 
@@ -77,7 +77,7 @@ claude --model orochi
 
 ## Deep Dives & Documentation
 
-- **[Pure CPU Architecture & Multi-User Benchmarks (Wiki)](https://github.com/1picassoai/orochi/wiki/Pure-CPU-Sparse-MoE-Architecture)** (`docs/CPU_WIKI.md`): full solo, 2-user, 3-user, 4-user, Cruise Control, MTP parity, and opt-in `--compile` safety notes.
+- **[Pure CPU Architecture & Multi-User Benchmarks (Wiki)](https://github.com/1picassoai/orochi/wiki/Run-GLM-4.5-on-Pure-CPU-with-0-GB-VRAM)** (`docs/CPU_WIKI.md`): full solo, 2-user, 3-user, 4-user, Cruise Control, MTP parity, and opt-in `--compile` safety notes.
 - **[Linux & Windows Vulkan 1.2 Guide](./docs/VULKAN.md)**: 180B 1M-context `.orokv` vault, 30B dense on 8 GB VRAM, and prebuilt binaries.
 - **[macOS Apple Silicon Guide](./docs/APPLE_SILICON.md)**: Metal 4 native engine and continuous batching.
 - **[Engine Architecture Contract](./ARCHITECTURE.md)**: 33-node acyclic DAG, universal drafter interface, and `make check-arch` rules.

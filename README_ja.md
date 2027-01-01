@@ -17,7 +17,7 @@
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-215440.svg" alt="Apache 2.0" /></a>
     <a href="https://github.com/1picassoai/orochi/releases/tag/v0.4.2"><img src="https://img.shields.io/badge/Release-v0.4.2-FF6B00.svg" alt="Release v0.4.2" /></a>
-    <a href="https://github.com/1picassoai/orochi/wiki/Pure-CPU-Sparse-MoE-Architecture"><img src="https://img.shields.io/badge/Wiki-CPU%20Architecture-1B1916.svg" alt="CPU アーキテクチャ Wiki" /></a>
+    <a href="https://github.com/1picassoai/orochi/wiki/Run-GLM-4.5-on-Pure-CPU-with-0-GB-VRAM"><img src="https://img.shields.io/badge/Wiki-CPU%20Architecture-1B1916.svg" alt="CPU アーキテクチャ Wiki" /></a>
   </p>
 </div>
 
@@ -77,7 +77,7 @@ claude --model orochi
 
 ## ドキュメント＆技術解説
 
-- **[Pure CPU アーキテクチャ＆マルチユーザー実測 Wiki](https://github.com/1picassoai/orochi/wiki/Pure-CPU-Sparse-MoE-Architecture)**（`docs/CPU_WIKI.md`）：単一・2/3/4 ユーザー同時実行、Cruise Control、MTP 一致証明、任意の `--compile` 安全性解説。
+- **[Pure CPU アーキテクチャ＆マルチユーザー実測 Wiki](https://github.com/1picassoai/orochi/wiki/Run-GLM-4.5-on-Pure-CPU-with-0-GB-VRAM)**（`docs/CPU_WIKI.md`）：単一・2/3/4 ユーザー同時実行、Cruise Control、MTP 一致証明、任意の `--compile` 安全性解説。
 - **[Linux / Windows Vulkan 1.2 ガイド](./docs/VULKAN.md)**：16 GB VRAM での 180B 1M コンテキスト `.orokv` および 8 GB VRAM での 30B 密結合モデル。
 - **[macOS Apple Silicon ガイド](./docs/APPLE_SILICON.md)**：ネイティブ Metal 4 エンジン＆連続バッチ処理。
 - **[エンジンアーキテクチャ規約](./ARCHITECTURE.md)**：33 ノード非巡回依存グラフ、汎用ドラフターインターフェース、`make check-arch` 検証ルール。
