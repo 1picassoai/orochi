@@ -1,5 +1,22 @@
-# Keep GitHub Language bar clean and focused on the core engine
-docs/** linguist-vendored
-api/** linguist-vendored
-benchmarks/** linguist-vendored
-assets/** linguist-vendored
+# GitHub Linguist configuration: OROCHI core runtime is pure C++17
+*.hpp linguist-language=C++
+*.cpp linguist-language=C++
+*.inc linguist-language=C++
+*.mm linguist-language=C++
+
+# Exclude non-runtime helper scripts, UI prototypes, docs, and packaging from Languages bar
+ui/** linguist-vendored
+examples/** linguist-documentation
+benchmarks/** linguist-documentation
+tools/** linguist-vendored
+docs/** linguist-documentation
+docker/** linguist-vendored
+*.py linguist-detectable=false
+*.js linguist-detectable=false
+*.css linguist-detectable=false
+*.html linguist-detectable=false
+*.sh linguist-detectable=false
+*.ps1 linguist-detectable=false
+*.comp linguist-detectable=false
+Dockerfile linguist-detectable=false
+Makefile linguist-detectable=false
