@@ -897,6 +897,399 @@ public:
         finish_out(1.0f / (l_sum + 1e-12f));
     }
 
+    // Sparse Indexed Attention (e.g. Qwen4 Native QSA 1M-Context Sparse Block Indexer):
+    // Attends ONLY over `indices[0..n_indices-1]` (typically sorted ascending, each 0 <= idx < cur_len_),
+    // transparently reading each token from whichever tier owns its page (Hot FP16 / Warm Q8_0 / Cold Q4_0)
+    // with ZERO decompression of unused pages, ZERO locks, ZERO heap allocations, and ONE page lookup
+    // per contiguous same-page run!
+    void attend_indices(int kv_head,
+                        const float* __restrict__ q,
+                        float scale,
+                        const int32_t* __restrict__ indices,
+                        int n_indices,
+                        float* __restrict__ out) const {
+        if (!out) return;
+        if (cur_len_ <= 0 || kv_head < 0 || kv_head >= n_kv_ || !q || !indices || n_indices <= 0) {
+            std::fill(out, out + head_dim_, 0.0f);
+            return;
+        }
+
+        alignas(64) float loc_o[256];
+        const bool use_loc_o = (head_dim_ <= 256);
+        float* const acc_o = use_loc_o ? loc_o : out;
+        std::fill(acc_o, acc_o + head_dim_, 0.0f);
+        auto zero_out = [&]() {
+            if (use_loc_o) std::fill(out, out + head_dim_, 0.0f);
+        };
+        auto finish_out = [&](float inv_l) {
+            for (int d = 0; d < head_dim_; ++d) out[d] = acc_o[d] * inv_l;
+        };
+
+        float m_max = -1e30f;
+        float l_sum = 0.0f;
+
+        // SWA fallback (rare; QSA layers are full-attention, but handle cleanly if ever called)
+        if (is_sliding_) {
+            for (int i = 0; i < n_indices; ++i) {
+                const int s = indices[i];
+                if (s < 0 || s >= cur_len_) continue;
+                const int slot = s % ring_slots_;
+                if (use_q8_) {
+                    if (swa_k_q8_.empty()) break;
+                    const uint8_t* kv_k = nullptr;
+                    const uint8_t* kv_v = nullptr;
+                    if (swa_slot_pos_[slot] == s) {
+                        const size_t base = ((size_t)slot * (size_t)n_kv_ + (size_t)kv_head) * q8_vec_bytes_;
+                        kv_k = swa_k_q8_.data() + base;
+                        kv_v = swa_v_q8_.data() + base;
+                    } else {
+                        for (int ui = (int)swa_undo_.size() - 1; ui >= 0; --ui) {
+                            if (swa_undo_[ui].old_pos == s) {
+                                const size_t h_off = (size_t)kv_head * q8_vec_bytes_;
+                                kv_k = swa_undo_[ui].old_k_q8.data() + h_off;
+                                kv_v = swa_undo_[ui].old_v_q8.data() + h_off;
+                                break;
+                            }
+                        }
+                        if (!kv_k) continue;
+                    }
+                    const float score = kv_dot_q8_0_f32(kv_k, q, head_dim_) * scale;
+                    const float m_new = std::max(m_max, score);
+                    const float alpha = (m_max > -1e29f) ? std::exp(m_max - m_new) : 0.0f;
+                    const float p     = std::exp(score - m_new);
+                    kv_accum_q8_0_v(acc_o, kv_v, head_dim_, alpha, p);
+                    l_sum = l_sum * alpha + p;
+                    m_max = m_new;
+                } else {
+                    if (swa_k_fp16_.empty()) break;
+                    const uint16_t* kv_k = nullptr;
+                    const uint16_t* kv_v = nullptr;
+                    if (swa_slot_pos_[slot] == s) {
+                        const size_t base = ((size_t)slot * (size_t)n_kv_ + (size_t)kv_head) * (size_t)head_dim_;
+                        kv_k = swa_k_fp16_.data() + base;
+                        kv_v = swa_v_fp16_.data() + base;
+                    } else {
+                        for (int ui = (int)swa_undo_.size() - 1; ui >= 0; --ui) {
+                            if (swa_undo_[ui].old_pos == s) {
+                                const size_t h_off = (size_t)kv_head * (size_t)head_dim_;
+                                kv_k = swa_undo_[ui].old_k.data() + h_off;
+                                kv_v = swa_undo_[ui].old_v.data() + h_off;
+                                break;
+                            }
+                        }
+                        if (!kv_k) continue;
+                    }
+                    const float score = kv_dot_fp16_f32(kv_k, q, head_dim_) * scale;
+                    const float m_new = std::max(m_max, score);
+                    const float alpha = (m_max > -1e29f) ? std::exp(m_max - m_new) : 0.0f;
+                    const float p     = std::exp(score - m_new);
+                    kv_accum_fp16_v(acc_o, kv_v, head_dim_, alpha, p);
+                    l_sum = l_sum * alpha + p;
+                    m_max = m_new;
+                }
+            }
+            if (l_sum > 0.0f) finish_out(1.0f / (l_sum + 1e-12f));
+            else zero_out();
+            return;
+        }
+
+        const int n_pages = (int)pages_.size();
+        alignas(64) float scores[PAGE_TOKENS];
+        alignas(64) float probs[PAGE_TOKENS];
+        int offs[PAGE_TOKENS];
+
+        int i = 0;
+        while (i < n_indices) {
+            const int idx0 = indices[i];
+            if (idx0 < 0 || idx0 >= cur_len_) { ++i; continue; }
+            const int pidx = idx0 / PAGE_TOKENS;
+            if (pidx < 0 || pidx >= n_pages) { ++i; continue; }
+            const auto& pg = pages_[pidx];
+            const int page_start = pidx * PAGE_TOKENS;
+            const int vtok = pg.valid_tokens;
+            if (pg.state == PageState::Empty || vtok <= 0) {
+                // Skip all consecutive indices in this empty page
+                while (i < n_indices && indices[i] >= page_start && indices[i] < page_start + PAGE_TOKENS) ++i;
+                continue;
+            }
+
+            // Collect maximal run of indices belonging to page `pidx` (up to PAGE_TOKENS per flush)
+            int cnt = 0;
+            while (i < n_indices && cnt < PAGE_TOKENS) {
+                const int idx = indices[i];
+                if (idx < 0 || idx >= cur_len_) { ++i; continue; }
+                if ((idx / PAGE_TOKENS) != pidx) break;
+                const int off = idx - page_start;
+                if (off >= 0 && off < vtok) {
+                    offs[cnt++] = off;
+                }
+                ++i;
+            }
+            if (cnt == 0) continue;
+
+            if (pg.state == PageState::Hot) {
+                const size_t hk_off = (size_t)kv_head * (size_t)PAGE_TOKENS * (size_t)head_dim_;
+                const uint16_t* k_base = pg.hot_k.data() + hk_off;
+                const uint16_t* v_base = pg.hot_v.data() + hk_off;
+                float m_blk = -1e30f;
+                for (int k = 0; k < cnt; ++k) {
+                    const int off = offs[k];
+                    if (k + 2 < cnt) OROCHI_PREFETCH(k_base + (size_t)offs[k + 2] * (size_t)head_dim_);
+                    const float sc = kv_dot_fp16_f32(k_base + (size_t)off * (size_t)head_dim_, q, head_dim_) * scale;
+                    scores[k] = sc;
+                    if (sc > m_blk) m_blk = sc;
+                }
+                const float m_new = std::max(m_max, m_blk);
+                if (m_max > -1e29f) {
+                    const float alpha = (m_new > m_max) ? kv_fast_exp_neg_f32(m_max - m_new) : 1.0f;
+                    if (alpha != 1.0f) kv_scale_f32_vec(acc_o, head_dim_, alpha);
+                    l_sum *= alpha;
+                }
+                l_sum += kv_fast_exp_sub_vec(scores, m_new, probs, cnt);
+                m_max = m_new;
+                for (int k = 0; k < cnt; ++k) {
+                    const int off = offs[k];
+                    if (k + 2 < cnt) OROCHI_PREFETCH(v_base + (size_t)offs[k + 2] * (size_t)head_dim_);
+                    kv_fp16_fma_single(acc_o, v_base + (size_t)off * (size_t)head_dim_, head_dim_, probs[k]);
+                }
+            } else if (pg.state == PageState::WarmQ8) {
+                const size_t q8_off = (size_t)kv_head * (size_t)vtok * q8_vec_bytes_;
+                const uint8_t* k_base = pg.warm_k_q8.data() + q8_off;
+                const uint8_t* v_base = pg.warm_v_q8.data() + q8_off;
+                float m_blk = -1e30f;
+                for (int k = 0; k < cnt; ++k) {
+                    const int off = offs[k];
+                    if (k + 2 < cnt) OROCHI_PREFETCH(k_base + (size_t)offs[k + 2] * q8_vec_bytes_);
+                    const float sc = kv_dot_q8_0_f32(k_base + (size_t)off * q8_vec_bytes_, q, head_dim_) * scale;
+                    scores[k] = sc;
+                    if (sc > m_blk) m_blk = sc;
+                }
+                const float m_new = std::max(m_max, m_blk);
+                if (m_max > -1e29f) {
+                    const float alpha = (m_new > m_max) ? kv_fast_exp_neg_f32(m_max - m_new) : 1.0f;
+                    if (alpha != 1.0f) kv_scale_f32_vec(acc_o, head_dim_, alpha);
+                    l_sum *= alpha;
+                }
+                l_sum += kv_fast_exp_sub_vec(scores, m_new, probs, cnt);
+                m_max = m_new;
+                for (int k = 0; k < cnt; ++k) {
+                    const int off = offs[k];
+                    if (k + 2 < cnt) OROCHI_PREFETCH(v_base + (size_t)offs[k + 2] * q8_vec_bytes_);
+                    kv_q8_fma_single(acc_o, v_base + (size_t)off * q8_vec_bytes_, head_dim_, probs[k]);
+                }
+            } else if (pg.state == PageState::Cold) {
+                // Direct SIMD Q4_0 sparse attention: ZERO decompression, ZERO locks, ZERO malloc!
+                const size_t q4_off = (size_t)kv_head * (size_t)vtok * q4_vec_bytes_;
+                const uint8_t* k_base = pg.cold_k_q4.data() + q4_off;
+                const uint8_t* v_base = pg.cold_v_q4.data() + q4_off;
+                float m_blk = -1e30f;
+                for (int k = 0; k < cnt; ++k) {
+                    const int off = offs[k];
+                    if (k + 2 < cnt) OROCHI_PREFETCH(k_base + (size_t)offs[k + 2] * q4_vec_bytes_);
+                    const float sc = kv_dot_q4_0_f32(k_base + (size_t)off * q4_vec_bytes_, q, head_dim_) * scale;
+                    scores[k] = sc;
+                    if (sc > m_blk) m_blk = sc;
+                }
+                const float m_new = std::max(m_max, m_blk);
+                if (m_max > -1e29f) {
+                    const float alpha = (m_new > m_max) ? kv_fast_exp_neg_f32(m_max - m_new) : 1.0f;
+                    if (alpha != 1.0f) kv_scale_f32_vec(acc_o, head_dim_, alpha);
+                    l_sum *= alpha;
+                }
+                l_sum += kv_fast_exp_sub_vec(scores, m_new, probs, cnt);
+                m_max = m_new;
+                for (int k = 0; k < cnt; ++k) {
+                    const int off = offs[k];
+                    if (k + 2 < cnt) OROCHI_PREFETCH(v_base + (size_t)offs[k + 2] * q4_vec_bytes_);
+                    kv_accum_q4_0_v(acc_o, v_base + (size_t)off * q4_vec_bytes_, head_dim_, 1.0f, probs[k]);
+                }
+            }
+        }
+
+        if (l_sum > 0.0f) finish_out(1.0f / (l_sum + 1e-12f));
+        else zero_out();
+    }
+
+    // Multi-Query Sparse Indexed Attention (e.g. all 8 GQA query heads of one token sharing the same
+    // KV head `kv_head` and QSA `indices` list — loads each selected KV vector ONCE instead of 8x!).
+    void attend_indices_multi_q(int kv_head,
+                                const float* const* __restrict__ q_list,
+                                int n_queries,
+                                float scale,
+                                const int32_t* __restrict__ indices,
+                                int n_indices,
+                                float* const* __restrict__ out_list) const {
+        if (n_queries <= 0 || !q_list || !out_list) return;
+        if (n_queries == 1 || is_sliding_) {
+            for (int q = 0; q < n_queries; ++q) {
+                attend_indices(kv_head, q_list[q], scale, indices, n_indices, out_list[q]);
+            }
+            return;
+        }
+        if (cur_len_ <= 0 || kv_head < 0 || kv_head >= n_kv_ || !indices || n_indices <= 0) {
+            for (int q = 0; q < n_queries; ++q) {
+                if (out_list[q]) std::fill(out_list[q], out_list[q] + head_dim_, 0.0f);
+            }
+            return;
+        }
+
+        constexpr int Q_BLK = BATCH_Q_BLK;
+        alignas(64) float loc_o[Q_BLK][256];
+        const bool use_loc_o = (head_dim_ <= 256);
+        const int n_pages = (int)pages_.size();
+
+        for (int q_off = 0; q_off < n_queries; q_off += Q_BLK) {
+            const int nq = std::min(Q_BLK, n_queries - q_off);
+            const float* qv_blk[Q_BLK];
+            float*       out_blk[Q_BLK];
+            float*       acc_blk[Q_BLK];
+            float        m_max[Q_BLK];
+            float        l_sum[Q_BLK];
+            for (int qi = 0; qi < nq; ++qi) {
+                qv_blk[qi]  = q_list[q_off + qi];
+                out_blk[qi] = out_list[q_off + qi];
+                acc_blk[qi] = use_loc_o ? loc_o[qi] : out_blk[qi];
+                std::fill(acc_blk[qi], acc_blk[qi] + head_dim_, 0.0f);
+                m_max[qi] = -1e30f;
+                l_sum[qi] = 0.0f;
+            }
+
+            alignas(64) float scores[Q_BLK][PAGE_TOKENS];
+            alignas(64) float probs[Q_BLK][PAGE_TOKENS];
+            float dots[Q_BLK];
+            float m_blk[Q_BLK];
+            float ones[Q_BLK];
+            float p_tok[Q_BLK];
+            for (int qi = 0; qi < nq; ++qi) ones[qi] = 1.0f;
+            int offs[PAGE_TOKENS];
+
+            int i = 0;
+            while (i < n_indices) {
+                const int idx0 = indices[i];
+                if (idx0 < 0 || idx0 >= cur_len_) { ++i; continue; }
+                const int pidx = idx0 / PAGE_TOKENS;
+                if (pidx < 0 || pidx >= n_pages) { ++i; continue; }
+                const auto& pg = pages_[pidx];
+                const int page_start = pidx * PAGE_TOKENS;
+                const int vtok = pg.valid_tokens;
+                if (pg.state == PageState::Empty || vtok <= 0) {
+                    while (i < n_indices && indices[i] >= page_start && indices[i] < page_start + PAGE_TOKENS) ++i;
+                    continue;
+                }
+
+                int cnt = 0;
+                while (i < n_indices && cnt < PAGE_TOKENS) {
+                    const int idx = indices[i];
+                    if (idx < 0 || idx >= cur_len_) { ++i; continue; }
+                    if ((idx / PAGE_TOKENS) != pidx) break;
+                    const int off = idx - page_start;
+                    if (off >= 0 && off < vtok) offs[cnt++] = off;
+                    ++i;
+                }
+                if (cnt == 0) continue;
+
+                for (int qi = 0; qi < nq; ++qi) m_blk[qi] = -1e30f;
+
+                if (pg.state == PageState::Hot) {
+                    const size_t hk_off = (size_t)kv_head * (size_t)PAGE_TOKENS * (size_t)head_dim_;
+                    const uint16_t* k_base = pg.hot_k.data() + hk_off;
+                    const uint16_t* v_base = pg.hot_v.data() + hk_off;
+                    for (int k = 0; k < cnt; ++k) {
+                        if (k + 2 < cnt) OROCHI_PREFETCH(k_base + (size_t)offs[k + 2] * (size_t)head_dim_);
+                        kv_fp16_dot_multi(k_base + (size_t)offs[k] * (size_t)head_dim_, qv_blk, nq, head_dim_, dots);
+                        for (int qi = 0; qi < nq; ++qi) {
+                            const float sc = dots[qi] * scale;
+                            scores[qi][k] = sc;
+                            if (sc > m_blk[qi]) m_blk[qi] = sc;
+                        }
+                    }
+                    for (int qi = 0; qi < nq; ++qi) {
+                        const float m_new = std::max(m_max[qi], m_blk[qi]);
+                        if (m_max[qi] > -1e29f) {
+                            const float alpha = (m_new > m_max[qi]) ? kv_fast_exp_neg_f32(m_max[qi] - m_new) : 1.0f;
+                            if (alpha != 1.0f) kv_scale_f32_vec(acc_blk[qi], head_dim_, alpha);
+                            l_sum[qi] *= alpha;
+                        }
+                        l_sum[qi] += kv_fast_exp_sub_vec(scores[qi], m_new, probs[qi], cnt);
+                        m_max[qi] = m_new;
+                    }
+                    for (int k = 0; k < cnt; ++k) {
+                        if (k + 2 < cnt) OROCHI_PREFETCH(v_base + (size_t)offs[k + 2] * (size_t)head_dim_);
+                        for (int qi = 0; qi < nq; ++qi) p_tok[qi] = probs[qi][k];
+                        kv_fp16_fma_multi(acc_blk, v_base + (size_t)offs[k] * (size_t)head_dim_, nq, head_dim_, p_tok);
+                    }
+                } else if (pg.state == PageState::WarmQ8) {
+                    const size_t q8_off = (size_t)kv_head * (size_t)vtok * q8_vec_bytes_;
+                    const uint8_t* k_base = pg.warm_k_q8.data() + q8_off;
+                    const uint8_t* v_base = pg.warm_v_q8.data() + q8_off;
+                    for (int k = 0; k < cnt; ++k) {
+                        if (k + 2 < cnt) OROCHI_PREFETCH(k_base + (size_t)offs[k + 2] * q8_vec_bytes_);
+                        kv_q8_dot_multi(k_base + (size_t)offs[k] * q8_vec_bytes_, qv_blk, nq, head_dim_, dots);
+                        for (int qi = 0; qi < nq; ++qi) {
+                            const float sc = dots[qi] * scale;
+                            scores[qi][k] = sc;
+                            if (sc > m_blk[qi]) m_blk[qi] = sc;
+                        }
+                    }
+                    for (int qi = 0; qi < nq; ++qi) {
+                        const float m_new = std::max(m_max[qi], m_blk[qi]);
+                        if (m_max[qi] > -1e29f) {
+                            const float alpha = (m_new > m_max[qi]) ? kv_fast_exp_neg_f32(m_max[qi] - m_new) : 1.0f;
+                            if (alpha != 1.0f) kv_scale_f32_vec(acc_blk[qi], head_dim_, alpha);
+                            l_sum[qi] *= alpha;
+                        }
+                        l_sum[qi] += kv_fast_exp_sub_vec(scores[qi], m_new, probs[qi], cnt);
+                        m_max[qi] = m_new;
+                    }
+                    for (int k = 0; k < cnt; ++k) {
+                        if (k + 2 < cnt) OROCHI_PREFETCH(v_base + (size_t)offs[k + 2] * q8_vec_bytes_);
+                        for (int qi = 0; qi < nq; ++qi) p_tok[qi] = probs[qi][k];
+                        kv_q8_fma_multi(acc_blk, v_base + (size_t)offs[k] * q8_vec_bytes_, nq, head_dim_, p_tok);
+                    }
+                } else if (pg.state == PageState::Cold) {
+                    const size_t q4_off = (size_t)kv_head * (size_t)vtok * q4_vec_bytes_;
+                    const uint8_t* k_base = pg.cold_k_q4.data() + q4_off;
+                    const uint8_t* v_base = pg.cold_v_q4.data() + q4_off;
+                    for (int k = 0; k < cnt; ++k) {
+                        if (k + 2 < cnt) OROCHI_PREFETCH(k_base + (size_t)offs[k + 2] * q4_vec_bytes_);
+                        kv_q4_dot_multi(k_base + (size_t)offs[k] * q4_vec_bytes_, qv_blk, nq, head_dim_, dots);
+                        for (int qi = 0; qi < nq; ++qi) {
+                            const float sc = dots[qi] * scale;
+                            scores[qi][k] = sc;
+                            if (sc > m_blk[qi]) m_blk[qi] = sc;
+                        }
+                    }
+                    for (int qi = 0; qi < nq; ++qi) {
+                        const float m_new = std::max(m_max[qi], m_blk[qi]);
+                        if (m_max[qi] > -1e29f) {
+                            const float alpha = (m_new > m_max[qi]) ? kv_fast_exp_neg_f32(m_max[qi] - m_new) : 1.0f;
+                            if (alpha != 1.0f) kv_scale_f32_vec(acc_blk[qi], head_dim_, alpha);
+                            l_sum[qi] *= alpha;
+                        }
+                        l_sum[qi] += kv_fast_exp_sub_vec(scores[qi], m_new, probs[qi], cnt);
+                        m_max[qi] = m_new;
+                    }
+                    for (int k = 0; k < cnt; ++k) {
+                        if (k + 2 < cnt) OROCHI_PREFETCH(v_base + (size_t)offs[k + 2] * q4_vec_bytes_);
+                        for (int qi = 0; qi < nq; ++qi) p_tok[qi] = probs[qi][k];
+                        kv_q4_axpy_multi(acc_blk, v_base + (size_t)offs[k] * q4_vec_bytes_, nq, head_dim_, ones, p_tok);
+                    }
+                }
+            }
+
+            for (int qi = 0; qi < nq; ++qi) {
+                if (l_sum[qi] > 0.0f) {
+                    const float inv_l = 1.0f / (l_sum[qi] + 1e-12f);
+                    const float* a = acc_blk[qi];
+                    float*       o = out_blk[qi];
+                    for (int d = 0; d < head_dim_; ++d) o[d] = a[d] * inv_l;
+                } else if (use_loc_o) {
+                    std::fill(out_blk[qi], out_blk[qi] + head_dim_, 0.0f);
+                }
+            }
+        }
+    }
+
     // Batched multi-query attention sharing KV cache reads across `n_queries` queries
     // belonging to the SAME KV head `hk` (e.g., K speculative verify tokens and/or GQA heads).
     // Each query q in [0, n_queries) attends to s <= pos_list[q] (and SWA window if is_sliding_).

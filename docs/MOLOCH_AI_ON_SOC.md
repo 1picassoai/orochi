@@ -1,4 +1,6 @@
-# MOLOCH v0.1 — AI-on-SoC Architecture Preview
+**English** | [Deutsch](./MOLOCH_AI_ON_SOC_de.md) | [日本語](./MOLOCH_AI_ON_SOC_ja.md)
+
+# MOLOCH v0.1: AI-on-SoC Architecture Preview
 
 > **Powered by OROCHI Pure Vulkan 1.2** · Single `<= 3.0 MB` stripped C++17 binary · `0% CUDA` · `0% Python` · Consumer `16 GB VRAM` + `<= 52 GiB RAM`
 

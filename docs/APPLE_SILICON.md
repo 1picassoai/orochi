@@ -1,3 +1,5 @@
+**English** | [Deutsch](./APPLE_SILICON_de.md) | [日本語](./APPLE_SILICON_ja.md)
+
 # OROCHI for Apple Silicon (macOS · Metal 4.0)
 
 Native **Pure C++17 + Metal 4.0** inference engine for Apple Silicon Macs (M1–M5, with automatic Metal 3 fallback). Ships as a `1.0 MB` standalone binary plus native `.dmg` and `.pkg` installers.

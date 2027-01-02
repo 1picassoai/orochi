@@ -276,6 +276,23 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (opt.force_cpu) return run_cpu_moe(opt);
+    {
+        auto ds_shards = discover_gguf_shards(opt.spec);
+        if (!ds_shards.empty()) {
+            FILE* f = std::fopen(ds_shards[0].c_str(), "rb");
+            if (f) {
+                char buf[4096];
+                size_t n = std::fread(buf, 1, sizeof(buf), f);
+                std::fclose(f);
+                if (n > 24 && std::memcmp(buf, "GGUF", 4) == 0) {
+                    std::string hdr(buf, n);
+                    if (hdr.find("qwen4exp") != std::string::npos) {
+                        return run_cpu_moe(opt);
+                    }
+                }
+            }
+        }
+    }
     return run_metal(opt);
 #else
     if (opt.is_drift_cmd || (!opt.left_spec.empty() && !opt.right_spec.empty())) {
@@ -325,6 +342,7 @@ int main(int argc, char** argv) {
         bool is_kimi1t = false;
         bool is_qwen35_tiered = false;
         bool is_ling3 = false;
+        bool is_qwen4_exp_gguf = false;
         if (!ds_shards.empty()) {
             FILE* f = std::fopen(ds_shards[0].c_str(), "rb");
             if (f) {
@@ -333,7 +351,8 @@ int main(int argc, char** argv) {
                 std::fclose(f);
                 if (n > 24 && std::memcmp(buf, "GGUF", 4) == 0) {
                     std::string hdr(buf, n);
-                    if (hdr.find("deepseek41") != std::string::npos) is_dsv41 = true;
+                    if (hdr.find("qwen4exp") != std::string::npos) is_qwen4_exp_gguf = true;
+                    else if (hdr.find("deepseek41") != std::string::npos) is_dsv41 = true;
                     else if (hdr.find("muse-spark") != std::string::npos) is_muse816 = true;
                     else if (hdr.find("glm5-next") != std::string::npos) is_glm53 = true;
                     else if (hdr.find("glm-dsa") != std::string::npos) is_glm5 = true;
@@ -350,6 +369,7 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        if (is_qwen4_exp_gguf) return run_cpu_moe(opt);
         if (is_ling3) {
             opt.ling_path = opt.spec;
             return run_ouro_ling(opt);

@@ -14,31 +14,35 @@ Level 0 (Platform, Primitives, Leaf Contracts & Static Assets; zero repo include
   src/engine/os_io_compat.hpp
   src/engine/cpu_pool.hpp
   src/engine/iq_tables.hpp
+  src/engine/cpu_arch_profile.hpp      (CpuArchProfile + detect_cpu_arch_profile + detect_layer_caps)
   src/engine/cpu_trunk_tap.hpp
   src/engine/cpu_runtime_config.hpp
   src/engine/cpu_memory_preflight.hpp
-  src/engine/cpu_chat_template.hpp     (IChatTemplate + ChatMlTemplate + Gemma4ChatTemplate + Glm4ChatTemplate)
+  src/engine/cpu_chat_template.hpp     (IChatTemplate + ChatMlTemplate + Llama3ChatTemplate + MistralChatTemplate + Gemma4ChatTemplate + Glm4ChatTemplate)
   src/engine/cpu_vocab_shortlist.hpp   (ActiveVocabShortlist)
   src/engine/cpu_moe_speculative.hpp   (SpeculativeDecoder + NgramDrafter)
   src/server/http_common.hpp
   src/server/orochi_cpu_ui.hpp
   src/server/compiler_sandbox.hpp      (Standalone pure-C++17 multi-language compiler/test sandbox)
 
-Level 1 (Quantization Dequantizers, Hardware Auto-Tuner & Patch Loop Engine):
+Level 1 (Quantization Dequantizers, Hardware Probing, Auto-Tuner & Patch Loop Engine):
   src/engine/iq_quant.hpp
   src/engine/cpu_auto_tuner.hpp        (CpuAutoTuner: cgroup quota detector + memory-BW/barrier profiler)
+  src/engine/cpu_hardware_probe.hpp    (HardwareProfile + probe_hardware: L3-bypass DRAM BW, topology & SSD probe)
   src/engine/cpu_numa_weights.hpp      (NumaWeightArena: dual-socket 4KiB NUMA-local first-touch weight arena)
   src/server/patch_loop.hpp            (Bounded surgical auto-patch loop + repeat-error breaker)
 
-Level 2 (SIMD GEMV / GEMM / Elementwise Kernels):
+Level 2 (SIMD GEMV / GEMM / Elementwise Kernels & Hardware-Model Bridge):
   src/engine/cpu_moe_kernels.hpp
+  src/engine/cpu_model_bridge.hpp      (ModelProfile + BridgeReport + inspect_gguf_model_profile + evaluate_hardware_model_bridge)
 
 Level 3 (KV Kernels & Dense Weight Repacker):
   src/engine/cpu_kv_kernels.hpp
   src/engine/cpu_weight_packer.hpp     (CpuWeightPacker)
 
-Level 4 (Tiered KV Storage):
+Level 4 (Tiered KV Storage & Modular Layer Blocks):
   src/engine/cpu_kv_tier.hpp           (IKvTierStore + TieredKvLayerCache + KvTierStats)
+  src/engine/cpu_qwen4_layers.hpp      (Qwen4HcWeights + CpuQwen4PleLayer + CpuQsaIndexerLayer)
 
 Level 5 (Trunk Engine & Opaque Per-Slot Spec State):
   src/engine/cpu_spec_slot_state.hpp   (ISpecSlotState)
@@ -50,6 +54,7 @@ Level 6 (Speculative Strategy Interface & Actor Supervisor):
 
 Level 7 (Concrete Drafter Strategies & Continuous-Batching Scheduler):
   src/engine/cpu_spec_head_drafter.hpp (UniversalSpecHeadDrafter: 1-tap MTP + 3-tap EAGLE-3)
+  src/engine/cpu_dflash_drafter.hpp    (CpuDFlashDrafter: DFlash2 parallel block-diffusion drafter)
   src/engine/cpu_external_drafter.hpp  (ExternalModelDrafter)
   src/engine/cpu_ngram_drafter.hpp     (NgramSpecDrafter)
   src/engine/cpu_slot_pool.hpp         (CpuSlotPool + CpuContinuousBatchScheduler)

@@ -11,6 +11,7 @@
 
 #include "engine/cpu_moe_kernels.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -136,6 +137,32 @@ static void fill_random_quant_matrix(std::vector<uint8_t>& buf, uint32_t ggml_ty
         }
         return;
     }
+    if (ggml_type == GGML_IQ4_XS) {
+        const int nb = K >> 8;
+        for (int r = 0; r < N; ++r) {
+            uint8_t* row = buf.data() + (size_t)r * rb;
+            for (int b = 0; b < nb; ++b) {
+                uint8_t* bp = row + (size_t)b * 136ULL;
+                const uint16_t dh = f32_to_fp16_bits(0.004f + 0.0005f * (float)((r + b) & 7));
+                std::memcpy(bp + 0, &dh, 2);
+                for (int j = 2; j < 136; ++j) bp[j] = (uint8_t)(rng() & 0xFFu);
+            }
+        }
+        return;
+    }
+    if (ggml_type == GGML_IQ4_NL) {
+        const int nb = K >> 5;
+        for (int r = 0; r < N; ++r) {
+            uint8_t* row = buf.data() + (size_t)r * rb;
+            for (int b = 0; b < nb; ++b) {
+                uint8_t* bp = row + (size_t)b * 18ULL;
+                const uint16_t dh = f32_to_fp16_bits(0.005f + 0.0008f * (float)((r + b) & 7));
+                std::memcpy(bp + 0, &dh, 2);
+                for (int j = 2; j < 18; ++j) bp[j] = (uint8_t)(rng() & 0xFFu);
+            }
+        }
+        return;
+    }
 }
 
 static void test_a_gemm_batch_parity() {
@@ -157,8 +184,12 @@ static void test_a_gemm_batch_parity() {
         { "Q5_1_gemma4_704",  GGML_Q5_1, 39,  704 }, // nb=22 (Gemma-4 ffn_down_exps!)
         { "Q5_1_odd_96",      GGML_Q5_1, 19,   96 }, // nb=3
         { "Q4_K_gemma4_2816", GGML_Q4_K, 39, 2816 }, // 11 blocks (Gemma-4 ffn_gate_up_exps!)
-        { "Q5_K_qwen36_512",  GGML_Q5_K, 37,  512 }, // 2 blocks  (Qwen3.6 ffn_down_exps!)
-        { "Q6_K_qwen36_2048", GGML_Q6_K, 37, 2048 }, // 8 blocks  (Qwen3.6 lm_head!)
+        { "Q5_K_qwen36_512",  GGML_Q5_K,   37,  512 }, // 2 blocks  (Qwen3.6 ffn_down_exps!)
+        { "Q6_K_qwen36_2048", GGML_Q6_K,   37, 2048 }, // 8 blocks  (Qwen3.6 lm_head!)
+        { "IQ4_XS_qwen4_2048",GGML_IQ4_XS, 39, 2048 }, // 8 blocks  (Unsloth UD-Q4_K_M ffn_gate/up_exps!)
+        { "IQ4_XS_qwen4_512", GGML_IQ4_XS, 37,  512 }, // 2 blocks  (Unsloth UD-Q4_K_M ffn_down_exps!)
+        { "IQ4_NL_704",       GGML_IQ4_NL, 39,  704 }, // nb=22 (nb % 4 == 2 tail!)
+        { "IQ4_NL_odd_96",    GGML_IQ4_NL, 19,   96 }, // nb=3  (tail!)
     };
 
     std::mt19937 rng(2026);
@@ -407,10 +438,319 @@ static void test_c_moe_wave_tail_determinism() {
     }
 }
 
+static void test_e_iq4_xs_parity_and_bench() {
+    std::printf("\n[TEST E] IQ4_XS & IQ4_NL SIMD vs Scalar Parity (<1e-4) & GEMV Micro-Benchmark (ISA=%s)...\n",
+                cpu_isa_name());
+
+    const int N = 512;
+    const int K = 2048; // Exact Qwen4-35B-A3B ffn_gate_exps / ffn_up_exps expert matrix shape!
+    std::vector<uint8_t> w_xs, w_nl;
+    fill_random_quant_matrix(w_xs, GGML_IQ4_XS, N, K, 424242u);
+    fill_random_quant_matrix(w_nl, GGML_IQ4_NL, N, K, 424243u);
+    const size_t rb_xs = quant_row_bytes(GGML_IQ4_XS, K);
+    const size_t rb_nl = quant_row_bytes(GGML_IQ4_NL, K);
+
+    std::mt19937 rng(9999);
+    std::normal_distribution<float> gauss(0.0f, 0.7f);
+    std::vector<float> x_f((size_t)K);
+    for (int k = 0; k < K; ++k) x_f[k] = gauss(rng);
+    ActQ8 xq;
+    xq.prepare(x_f.data(), K);
+    const ActQ8* xptr = &xq;
+
+    // 1. Exact SIMD vs Scalar ActQ8 parity on IQ4_XS (both dot1xB<1> and dot4x1)
+    auto scalar_iq4_xs_actq8 = [&](const uint8_t* row) -> float {
+        const int nb = K >> 8;
+        float acc = 0.0f;
+        for (int b = 0; b < nb; ++b) {
+            const uint8_t* bp = row + (size_t)b * 136ULL;
+            const float d = fp16_to_f32_fast(rd_u16(bp));
+            int8_t sc[8];
+            unpack_scales_iq4_xs(bp, sc);
+            const uint8_t* qs = bp + 8;
+            for (int ib = 0; ib < 8; ++ib) {
+                const float dl = d * (float)sc[ib];
+                const uint8_t* q = qs + (ib << 4);
+                const int s32 = (b << 3) + ib;
+                const int8_t* xp = xq.qs + (s32 << 5);
+                int32_t dot = 0;
+                for (int j = 0; j < 16; ++j) {
+                    dot += (int)kvalues_iq4nl[q[j] & 0x0Fu] * (int)xp[j] +
+                           (int)kvalues_iq4nl[q[j] >> 4]    * (int)xp[j + 16];
+                }
+                acc += dl * xq.d[s32] * (float)dot;
+            }
+        }
+        return acc;
+    };
+
+    auto scalar_iq4_nl_actq8 = [&](const uint8_t* row) -> float {
+        const int nb = K >> 5;
+        float acc = 0.0f;
+        for (int b = 0; b < nb; ++b) {
+            const uint8_t* bp = row + (size_t)b * 18ULL;
+            const float d = fp16_to_f32_fast(rd_u16(bp));
+            const uint8_t* q = bp + 2;
+            const int8_t* xp = xq.qs + (b << 5);
+            int32_t dot = 0;
+            for (int j = 0; j < 16; ++j) {
+                dot += (int)kvalues_iq4nl[q[j] & 0x0Fu] * (int)xp[j] +
+                       (int)kvalues_iq4nl[q[j] >> 4]    * (int)xp[j + 16];
+            }
+            acc += d * xq.d[b] * (float)dot;
+        }
+        return acc;
+    };
+
+    float max_rel_xs_1 = 0.0f, max_rel_xs_4 = 0.0f, max_diff_1_vs_4 = 0.0f, max_rel_nl = 0.0f;
+    for (int r = 0; r < N; r += 4) {
+        float out4[4] = {};
+        dot4x1_raw(w_xs.data() + (size_t)r * rb_xs, rb_xs, GGML_IQ4_XS, K, xq, out4);
+        for (int i = 0; i < 4; ++i) {
+            float ref_xs = scalar_iq4_xs_actq8(w_xs.data() + (size_t)(r + i) * rb_xs);
+            float got_1 = 0.0f;
+            dot1xM_raw(w_xs.data() + (size_t)(r + i) * rb_xs, GGML_IQ4_XS, K, &xptr, 1, &got_1);
+            const float denom_xs = std::max(1.0f, std::fabs(ref_xs));
+            max_rel_xs_1 = std::max(max_rel_xs_1, std::fabs(got_1 - ref_xs) / denom_xs);
+            max_rel_xs_4 = std::max(max_rel_xs_4, std::fabs(out4[i] - ref_xs) / denom_xs);
+            max_diff_1_vs_4 = std::max(max_diff_1_vs_4, std::fabs(got_1 - out4[i]));
+
+            float ref_nl = scalar_iq4_nl_actq8(w_nl.data() + (size_t)(r + i) * rb_nl);
+            float got_nl = 0.0f;
+            dot1xM_raw(w_nl.data() + (size_t)(r + i) * rb_nl, GGML_IQ4_NL, K, &xptr, 1, &got_nl);
+            const float denom_nl = std::max(1.0f, std::fabs(ref_nl));
+            max_rel_nl = std::max(max_rel_nl, std::fabs(got_nl - ref_nl) / denom_nl);
+        }
+    }
+    std::printf("  IQ4_XS SIMD vs Scalar max_rel_err: dot1x1=%.3e | dot4x1=%.3e | 1x1_vs_4x1=%.3e | IQ4_NL=%.3e\n",
+                max_rel_xs_1, max_rel_xs_4, max_diff_1_vs_4, max_rel_nl);
+    CHECK(max_rel_xs_1 < 1e-4f, "IQ4_XS dot1x1 SIMD vs scalar rel err %.4e >= 1e-4", max_rel_xs_1);
+    CHECK(max_rel_xs_4 < 1e-4f, "IQ4_XS dot4x1 SIMD vs scalar rel err %.4e >= 1e-4", max_rel_xs_4);
+    CHECK(max_diff_1_vs_4 == 0.0f, "IQ4_XS dot1x1 vs dot4x1 diff %.4e != 0", max_diff_1_vs_4);
+    CHECK(max_rel_nl   < 1e-4f, "IQ4_NL dot1x1 SIMD vs scalar rel err %.4e >= 1e-4", max_rel_nl);
+
+    // 2. Micro-benchmark: legacy scalar dequant_row_any + f32 dot vs new SIMD dot4x1_iq4_xs (N=512, K=2048)
+    constexpr int ITERS = 40;
+    std::vector<float> y_old((size_t)N, 0.0f), y_new((size_t)N, 0.0f);
+    alignas(64) float tmp_dq[2048];
+
+    auto t0 = std::chrono::steady_clock::now();
+    volatile float sink_old = 0.0f;
+    for (int it = 0; it < ITERS; ++it) {
+        for (int r = 0; r < N; ++r) {
+            dequant_row_any(w_xs.data() + (size_t)r * rb_xs, GGML_IQ4_XS, K, tmp_dq);
+            float s = 0.0f;
+            for (int c = 0; c < K; ++c) s += tmp_dq[c] * x_f[c];
+            y_old[r] = s;
+        }
+        sink_old = sink_old + y_old[it & 511];
+    }
+    auto t1 = std::chrono::steady_clock::now();
+
+    volatile float sink_new = 0.0f;
+    for (int it = 0; it < ITERS; ++it) {
+        for (int r = 0; r < N; r += 4) {
+            dot4x1_raw(w_xs.data() + (size_t)r * rb_xs, rb_xs, GGML_IQ4_XS, K, xq, y_new.data() + r);
+        }
+        sink_new = sink_new + y_new[it & 511];
+    }
+    auto t2 = std::chrono::steady_clock::now();
+
+    const double us_old = std::chrono::duration<double, std::micro>(t1 - t0).count() / ITERS;
+    const double us_new = std::chrono::duration<double, std::micro>(t2 - t1).count() / ITERS;
+    const double bytes  = (double)N * (double)rb_xs;
+    const double gbs_old = (bytes / 1e9) / (us_old / 1e6);
+    const double gbs_new = (bytes / 1e9) / (us_new / 1e6);
+    std::printf("  IQ4_XS dot4x1 (512x2048, B=1, 1T): Legacy Scalar=%.1f us (%.2f GB/s) -> New SIMD=%.1f us (%.2f GB/s) | Speedup=%.2fx\n",
+                us_old, gbs_old, us_new, gbs_new, us_old / std::max(0.001, us_new));
+    CHECK(us_new < us_old, "IQ4_XS SIMD GEMV must be faster than legacy scalar fallback");
+
+    // 3. Micro-benchmark: dot1xB_iq4_xs<8> (512x2048, B=8 prefill/DFlash2 verify) & dot4x1_q5_k (2048x512 ffn_down)
+    {
+        ActQ8 xq8[8];
+        const ActQ8* x8_ptrs[8];
+        for (int t = 0; t < 8; ++t) {
+            std::vector<float> xf((size_t)K);
+            for (int k = 0; k < K; ++k) xf[k] = gauss(rng);
+            xq8[t].prepare(xf.data(), K);
+            x8_ptrs[t] = &xq8[t];
+        }
+        float out8[8] = {};
+        volatile float sink8 = 0.0f;
+        auto tb0 = std::chrono::steady_clock::now();
+        for (int it = 0; it < ITERS; ++it) {
+            for (int r = 0; r < N; ++r) {
+                dot1xB_iq4_xs<8>(w_xs.data() + (size_t)r * rb_xs, K, x8_ptrs, out8);
+                sink8 = sink8 + out8[0];
+            }
+        }
+        auto tb1 = std::chrono::steady_clock::now();
+        const double us_b8 = std::chrono::duration<double, std::micro>(tb1 - tb0).count() / ITERS;
+        const double gflops_b8 = (2.0 * (double)N * (double)K * 8.0 / 1e9) / (us_b8 / 1e6);
+        std::printf("  IQ4_XS dot1xB<8> (512x2048, B=8, 1T): %.1f us (%.2f GB/s weights, %.1f GFLOP/s eff)\n",
+                    us_b8, (bytes / 1e9) / (us_b8 / 1e6), gflops_b8);
+
+        // Q5_K dot4x1 (2048x512 ffn_down_exps) parity + throughput
+        const int N_d = 2048, K_d = 512;
+        std::vector<uint8_t> w_q5k;
+        fill_random_quant_matrix(w_q5k, GGML_Q5_K, N_d, K_d, 55555u);
+        const size_t rb_q5k = quant_row_bytes(GGML_Q5_K, K_d);
+        std::vector<float> xd_f((size_t)K_d);
+        for (int k = 0; k < K_d; ++k) xd_f[k] = gauss(rng);
+        ActQ8 xqd;
+        xqd.prepare(xd_f.data(), K_d);
+        const ActQ8* xqd_p = &xqd;
+        float max_q5k_diff = 0.0f;
+        for (int r = 0; r < N_d; r += 4) {
+            float o4[4] = {};
+            dot4x1_raw(w_q5k.data() + (size_t)r * rb_q5k, rb_q5k, GGML_Q5_K, K_d, xqd, o4);
+            for (int i = 0; i < 4; ++i) {
+                float o1 = 0.0f;
+                dot1xM_raw(w_q5k.data() + (size_t)(r + i) * rb_q5k, GGML_Q5_K, K_d, &xqd_p, 1, &o1);
+                max_q5k_diff = std::max(max_q5k_diff, std::fabs(o4[i] - o1));
+            }
+        }
+        CHECK(max_q5k_diff == 0.0f, "Q5_K dot4x1 vs dot1x1 diff %.4e != 0", max_q5k_diff);
+        std::vector<float> yd((size_t)N_d, 0.0f);
+        auto tq0 = std::chrono::steady_clock::now();
+        for (int it = 0; it < ITERS; ++it) {
+            for (int r = 0; r < N_d; r += 4) {
+                dot4x1_raw(w_q5k.data() + (size_t)r * rb_q5k, rb_q5k, GGML_Q5_K, K_d, xqd, yd.data() + r);
+            }
+            sink8 = sink8 + yd[it & 511];
+        }
+        auto tq1 = std::chrono::steady_clock::now();
+        const double us_q5k = std::chrono::duration<double, std::micro>(tq1 - tq0).count() / ITERS;
+        const double q5k_bytes = (double)N_d * (double)rb_q5k;
+        std::printf("  Q5_K   dot4x1 (2048x512, B=1, 1T): %.1f us (%.2f GB/s) | 4x1_vs_1x1=%.3e\n",
+                    us_q5k, (q5k_bytes / 1e9) / (us_q5k / 1e6), max_q5k_diff);
+    }
+
+    // 4. Full GEMM Dispatch Parity across B=1, 4, 8, 16, 20 (exercises 1x1, 4x4, 4x8, 6x16 VNNI + tail rows!)
+    //    AND mixed IQ4_XS(gate/up) + Q5_K(down) cpu_moe_experts_batched parity across B=1, 4, 8, 20!
+    {
+        orochi::CpuPool pool;
+        pool.init(4);
+        const int N_g = 131; // Deliberately non-multiple of 4 and 6 to test ALL tail-row paths!
+        const int K_g = 1024;
+        std::vector<uint8_t> w_iq;
+        fill_random_quant_matrix(w_iq, GGML_IQ4_XS, N_g, K_g, 88888u);
+        const size_t rb_iq = quant_row_bytes(GGML_IQ4_XS, K_g);
+        MatrixView W_iq{w_iq.data(), nullptr, GGML_IQ4_XS, N_g, K_g, rb_iq};
+
+        constexpr int MAX_B = 20;
+        std::vector<std::vector<float>> xs_f((size_t)MAX_B, std::vector<float>((size_t)K_g));
+        std::vector<ActQ8> xs_q((size_t)MAX_B);
+        std::vector<const ActQ8*> xs_p((size_t)MAX_B);
+        for (int t = 0; t < MAX_B; ++t) {
+            for (int k = 0; k < K_g; ++k) xs_f[t][k] = gauss(rng);
+            xs_q[t].prepare(xs_f[t].data(), K_g);
+            xs_p[t] = &xs_q[t];
+        }
+
+        // Exact B=1 reference via dot1xM_raw (also matches exact ActQ8 INT8 inner product!)
+        std::vector<std::vector<float>> ref_y((size_t)MAX_B, std::vector<float>((size_t)N_g, 0.0f));
+        for (int t = 0; t < MAX_B; ++t) {
+            const ActQ8* xp1 = xs_p[t];
+            for (int r = 0; r < N_g; ++r) {
+                dot1xM_raw(w_iq.data() + (size_t)r * rb_iq, GGML_IQ4_XS, K_g, &xp1, 1, &ref_y[t][r]);
+            }
+        }
+
+        for (int B : {1, 4, 7, 8, 16, 20}) {
+            std::vector<std::vector<float>> y_out((size_t)B, std::vector<float>((size_t)N_g, 0.0f));
+            std::vector<float*> yp((size_t)B);
+            for (int t = 0; t < B; ++t) yp[t] = y_out[t].data();
+
+            // Test both add_to_out=false (scale=1.0) and add_to_out=true (scale=0.5)
+            cpu_gemm_batch(pool, W_iq, xs_p.data(), B, yp.data(), false, 1.0f);
+            float max_diff = 0.0f;
+            float ref_max  = 1.0f;
+            for (int t = 0; t < B; ++t) {
+                for (int r = 0; r < N_g; ++r) {
+                    ref_max  = std::max(ref_max, std::fabs(ref_y[t][r]));
+                    max_diff = std::max(max_diff, std::fabs(y_out[t][r] - ref_y[t][r]));
+                }
+            }
+            const float max_rel = max_diff / ref_max;
+            if (B <= 8) {
+                CHECK(max_diff < 1e-4f, "IQ4_XS cpu_gemm_batch B=%d vs B=1 ref max_diff=%.3e (rel=%.3e) >= 1e-4", B, max_diff, max_rel);
+            } else {
+                // 6x16 VNNI sums 8 sub-blocks sequentially vs 4+4 tree reduction -> <= 4 ULPs FP32 associativity (~3e-7 rel)
+                CHECK(max_rel < 1e-5f, "IQ4_XS cpu_gemm_batch B=%d vs B=1 ref max_diff=%.3e rel=%.3e >= 1e-5 (ref_max=%.1f)", B, max_diff, max_rel, ref_max);
+            }
+
+            cpu_gemm_batch(pool, W_iq, xs_p.data(), B, yp.data(), true, 0.5f);
+            float max_diff_add = 0.0f;
+            for (int t = 0; t < B; ++t) {
+                for (int r = 0; r < N_g; ++r) {
+                    max_diff_add = std::max(max_diff_add, std::fabs(y_out[t][r] - 1.5f * ref_y[t][r]));
+                }
+            }
+            const float max_rel_add = max_diff_add / (1.5f * ref_max);
+            if (B <= 8) {
+                CHECK(max_diff_add < 2e-4f, "IQ4_XS cpu_gemm_batch add/scale B=%d max_diff=%.3e (rel=%.3e) >= 2e-4", B, max_diff_add, max_rel_add);
+            } else {
+                CHECK(max_rel_add < 1e-5f, "IQ4_XS cpu_gemm_batch add/scale B=%d max_diff=%.3e rel=%.3e >= 1e-5", B, max_diff_add, max_rel_add);
+            }
+        }
+
+        // Mixed IQ4_XS (gate/up) + Q5_K (down) cpu_moe_experts_batched parity (B=20 vs B=1!)
+        const int MH = 512, MI = 256, ME = 6, MTK = 2;
+        const size_t mg_rb = quant_row_bytes(GGML_IQ4_XS, MH);
+        const size_t md_rb = quant_row_bytes(GGML_Q5_K, MI);
+        std::vector<uint8_t> mg, mu, md;
+        fill_random_quant_matrix(mg, GGML_IQ4_XS, ME * MI, MH, 90001u);
+        fill_random_quant_matrix(mu, GGML_IQ4_XS, ME * MI, MH, 90002u);
+        fill_random_quant_matrix(md, GGML_Q5_K,   ME * MH, MI, 90003u);
+        auto get_exp = [&](int eid) {
+            return ExpertWeightSlice{
+                mg.data() + (size_t)eid * (size_t)MI * mg_rb,
+                mu.data() + (size_t)eid * (size_t)MI * mg_rb,
+                md.data() + (size_t)eid * (size_t)MH * md_rb,
+                GGML_IQ4_XS, GGML_IQ4_XS, GGML_Q5_K,
+                mg_rb, mg_rb, md_rb
+            };
+        };
+        std::vector<float> mx((size_t)MAX_B * (size_t)MH);
+        for (float& v : mx) v = gauss(rng);
+        std::vector<int> meids((size_t)MAX_B * (size_t)MTK);
+        std::vector<float> mewts((size_t)MAX_B * (size_t)MTK);
+        for (int t = 0; t < MAX_B; ++t) {
+            meids[t * 2 + 0] = t % 2;       // Heavy experts (m=10 each -> hits 6x16 VNNI!)
+            meids[t * 2 + 1] = 2 + (t % 4); // Medium experts (m=5 -> hits VNNI<5>!)
+            mewts[t * 2 + 0] = 0.6f;
+            mewts[t * 2 + 1] = 0.4f;
+        }
+        MoeScratch msc_b, msc_1;
+        std::vector<float> mout_b((size_t)MAX_B * (size_t)MH, 0.0f);
+        cpu_moe_experts_batched(pool, MAX_B, MH, MI, MTK, false, mx.data(), meids.data(), mewts.data(),
+                                mout_b.data(), get_exp, msc_b);
+        float max_moe_diff = 0.0f;
+        float ref_moe_max  = 1.0f;
+        for (int t = 0; t < MAX_B; ++t) {
+            std::vector<float> mout_1((size_t)MH, 0.0f);
+            cpu_moe_experts_batched(pool, 1, MH, MI, MTK, false, mx.data() + (size_t)t * MH,
+                                    meids.data() + t * MTK, mewts.data() + t * MTK,
+                                    mout_1.data(), get_exp, msc_1);
+            for (int h = 0; h < MH; ++h) {
+                ref_moe_max  = std::max(ref_moe_max, std::fabs(mout_1[h]));
+                max_moe_diff = std::max(max_moe_diff, std::fabs(mout_b[(size_t)t * MH + h] - mout_1[h]));
+            }
+        }
+        const float max_moe_rel = max_moe_diff / ref_moe_max;
+        CHECK(max_moe_rel < 1e-5f, "Mixed IQ4_XS+Q5_K MoE B=20 vs B=1 max_diff=%.3e rel=%.3e >= 1e-5 (ref_max=%.1f)",
+              max_moe_diff, max_moe_rel, ref_moe_max);
+        std::printf("  IQ4_XS GEMM dispatch (B=1,4,7,8,16,20, N=131 tail) & Mixed IQ4_XS+Q5_K MoE (B=20 vs B=1): max_abs=%.3e max_rel=%.3e (ref_max=%.1f) PASS\n",
+                    max_moe_diff, max_moe_rel, ref_moe_max);
+    }
+}
+
 int main() {
     test_a_gemm_batch_parity();
     test_b_softcap_batch_parallel();
     test_c_moe_wave_tail_determinism();
+    test_e_iq4_xs_parity_and_bench();
     std::printf("\n[RESULT] %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

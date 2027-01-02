@@ -1,3 +1,5 @@
+**English** | [Deutsch](./CPU_WIKI_de.md) | [日本語](./CPU_WIKI_ja.md)
+
 # OROCHI-CPU: Pure-CPU Sparse-MoE Architecture (`0 GB VRAM`)
 
 **AI FOR EVERYONE.** One standalone C++17 binary running 35B to 106B Sparse-MoE models directly on CPU RAM with zero GPUs and zero Python dependencies.
@@ -31,26 +33,32 @@ flowchart LR
     E --> B
 ```
 
-- **Zero GPU dependency:** Pure C++17 (`-fno-rtti`, `-Wall -Wextra -Werror`) enforced by a 33-node acyclic include DAG (`make check-arch`).
-- **Universal across model families:** Drives routing, quantization, chat templates, and speculative heads from GGUF metadata and tensor shapes (zero model-name branches).
+- **Zero GPU dependency:** Pure C++17 (`-fno-rtti`, `-Wall -Wextra -Werror`) enforced by a 38-node acyclic include DAG (`make check-arch`).
+- **Hardware-to-Model Bridge Probing (`orochi-cpu probe <model.gguf>`):** Measures true L3-bypassed DRAM bandwidth, NUMA topology, and SSD read latency, inspects GGUF active bytes/token in `<50 ms`, and prints an upfront `PASS` / `MARGINAL` / `UNDER-SPEC` verdict against a `>= 20 tok/s` floor.
+- **Universal across model families:** Drives routing, quantization, chat templates, and speculative heads (`MTP`, `DFlash2`, `EAGLE-3`, `N-gram`) from GGUF metadata and tensor shapes via `cpu_arch_profile.hpp` (zero model-name branches).
 - **One binary, three APIs:** Native Anthropic `/v1/messages` (Claude Code drop-in), OpenAI `/v1/chat/completions`, Ollama `/api/*`, plus built-in Web UI.
 
 ---
 
-## Two Verified CPU Setups (`0 GB VRAM`)
+## Verified Pure-CPU Setups (`0 GB VRAM`)
 
 | Setup | Model | Hardware | RAM Used | Decode Speed |
 | :--- | :--- | :--- | :---: | :---: |
+| **Consumer 32 GB Desktop (`Qwen4`)** | `Qwen4-35B-A3B` (`UD-Q4_K_M`) + auto `DFlash2` (`0 B RAM` Engram) | Retail 12-core AMD Ryzen 9 7900X (`63.1 GB/s` DDR5, AVX-512 VNNI) | **`20.8 - 22.1 GiB`** (fits 32 GB PC) | **35.1 - 39.6 tok/s** solo (sustained to `20.5K` ctx, `192 tok/s` prefill) |
+| **Qwen4-35B-A3B (`UD-Q4_K_M`)** | `Qwen4-35B-A3B` + auto `DFlash2` (`0 B RAM` Engram) | EPYC 7763 (`91.8 GB/s` RAM, AVX2, `$0.25/hr`) | **`20.84 GiB`** | **30.8 - 37.8 tok/s** solo<br />**39.6 tok/s** 4-user agg |
+| **Qwen4-35B-A3B (`Q8_0`)** | `Qwen4-35B-A3B` FULL `Q8_0` + auto `DFlash2` | EPYC 7763 (`91.8 GB/s` RAM, `0 B RAM` Engram) | **`33.35 GiB`** (vs `56.3 GiB` on disk) | **29.1 tok/s** solo (incl. 2.7K coding prompt)<br />**28.2 tok/s** 4-user agg |
 | **106B Pure CPU** | `GLM-4.5-Air` (`UD-Q4_K_XL` + embedded MTP) | 48-core Zen 5 EPYC (`$0.67/hr` slice) | `63.1 GiB` | **25 - 30 tok/s** solo<br />**22 tok/s x2** (`42.4` total) |
-| **32 GB Desktop** | `Qwen3.6-35B-A3B` (+ 1-tap MTP) | Retail Ryzen 9 9950X (12 cores, dual-ch DDR5) | `~21 GB` | **32 - 36 tok/s**<br />(`32 tok/s` @ 10K ctx) |
+| **32 GB Desktop (`Qwen3.6`)** | `Qwen3.6-35B-A3B` (+ 1-tap MTP) | Retail Ryzen 9 9950X (12 cores, dual-ch DDR5) | `~21 GB` | **32 - 36 tok/s**<br />(`32 tok/s` @ 10K ctx) |
 
 ---
 
 ## How We Made Pure CPU Fast
 
-- **4-row & Zero-HSum AVX-512 VNNI kernels:** Reads quantized weight blocks from RAM once and multiplies multiple active tokens simultaneously inside vector registers (0-ULP bit-exact parity).
+- **4-row & Zero-HSum AVX-512 VNNI + 3-ISA `IQ4_XS` / `IQ4_NL` SIMD kernels:** Reads quantized weight blocks from RAM once and multiplies multiple active tokens simultaneously inside vector registers (0-ULP bit-exact parity; `37.5x` single-core speedup on Unsloth `IQ4_XS` Dynamic Quants).
+- **Zero-RAM `blk.1` Engram (`pread_exact`) & 4-Stream Hyper-Connections:** Leaves multi-gigabyte Shard 2 Engram tables (`10.7 - 20.3 GiB`) unmapped on disk, reading only the active 2/3-gram rows per token so `Qwen4-35B-A3B` fits cleanly inside 32 GB consumer RAM (`20.84 GiB` peak RSS for `UD-Q4_K_M`, `33.35 GiB` for full `Q8_0`).
+- **Auto-Attached `CpuDFlashDrafter` + `ThroughputGovernor`:** Automatically discovers sibling `*dflash*.gguf` block-diffusion drafters (`K=7`, `73 - 80%` acceptance) and dynamically picks the optimal `K` per step on sparse MoE models (`+25%` to `+43%` faster than fixed `K=7` by avoiding cold-expert DDR misses).
 - **139 fewer multi-core barriers per token:** Fused L1-hot Stage-1 quantization, single-socket contiguous expert streams, and removed redundant tiny-vector thread wakeups.
-- **Batched multi-user native MTP:** Packs all active users through the built-in prediction head and MoE trunk in shared memory passes instead of shutting speculation off when a second user joins.
+- **Batched multi-user speculation (`MTP` & `DFlash2`):** Packs all active users through the prediction head and MoE trunk in shared memory passes instead of shutting speculation off when a second user joins.
 - **Cruise Control O(1) KV attention (`--cruise`, default ON > 8K):** Keeps attention sinks, the last 4,096 tokens exact, and scores older 4-bit cold pages using per-dimension `[min, max]` key bounds (top-24 pages) so speed stays flat at long context.
 - **Startup Auto-Tuner (`--auto-tune`):** Detects container CPU quotas and measures real RAM bandwidth at startup to pick the best worker thread count automatically.
 

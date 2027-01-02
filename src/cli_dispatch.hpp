@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-#define OROCHI_VERSION "0.4.2"
+#define OROCHI_VERSION "0.4.3"
 
 namespace orochi {
 

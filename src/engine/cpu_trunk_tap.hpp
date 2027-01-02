@@ -11,7 +11,8 @@
 namespace orochi::cpu_moe {
 
 struct TrunkTapSpec {
-    std::vector<int> aux_layer_ids;         // Sorted unique layer indices [0 .. n_layer-1] (e.g. {2, 15, 27} for EAGLE-3)
+    std::vector<int> aux_layer_ids;         // Sorted unique layer indices [0 .. n_layer-1] (e.g. {2, 15, 27} or {20, 24, 28, 32, 36})
+    bool             capture_attn_input   = false; // True to capture pre-attention input [B, H] (after hc_pre / attn_norm) instead of post-layer h
     bool             capture_final_normed = false; // True for post-output_norm MTP (Qwen3.5/3.6)
     bool             capture_final_raw    = false; // True for pre-output_norm MTP (DeepSeek-V3/GLM-5)
 

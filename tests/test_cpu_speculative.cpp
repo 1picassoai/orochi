@@ -816,8 +816,11 @@ static void test_orochi_cpu_ui_html() {
     // Branding & strict palette checks
     check_true("contains OROCHI-CPU", html.find("OROCHI-CPU") != std::string::npos);
     check_true("contains 0 GB VRAM", html.find("0 GB VRAM") != std::string::npos);
-    check_true("contains PURE CPU · 0 GB VRAM · SPARSE-MOE INFERENCE ENGINE",
-               html.find("PURE CPU · 0 GB VRAM · SPARSE-MOE INFERENCE ENGINE") != std::string::npos);
+    check_true("contains compact 4-stat bar (SPEED/TTFT/RAM/CONTEXT)",
+               html.find("statTps") != std::string::npos &&
+               html.find("statTtft") != std::string::npos &&
+               html.find("statRam") != std::string::npos &&
+               html.find("statContext") != std::string::npos);
     check_true("no corporate branding", html.find("1PICASSOAI") == std::string::npos);
     check_true("Compile: Off default", html.find("Compile: Off") != std::string::npos);
     check_true("contains obsidian #050507", html.find("#050507") != std::string::npos);

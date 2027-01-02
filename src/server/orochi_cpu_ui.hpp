@@ -76,12 +76,9 @@ button{cursor:pointer}
   display:flex;
   align-items:center;
   justify-content:space-between;
-  gap:8px;
-  min-width:0;
-}
-.brand-block{
-  display:flex;
-  flex-direction:column;
+  flex-wrap:wrap;
+  gap:6px 8px;
+  width:100%;
   min-width:0;
 }
 .brand-title-line{
@@ -89,6 +86,8 @@ button{cursor:pointer}
   align-items:center;
   gap:8px;
   min-width:0;
+  flex:1 1 200px;
+  max-width:100%;
 }
 .status-dot{
   width:8px;
@@ -102,40 +101,49 @@ button{cursor:pointer}
 }
 .brand-name{
   font-family:var(--font-mono);
-  font-size:15px;
+  font-size:14px;
   font-weight:800;
   letter-spacing:0.12em;
   color:var(--ink);
   white-space:nowrap;
+  flex-shrink:0;
 }
-.brand-sub{
+.model-pill{
   font-family:var(--font-mono);
-  font-size:9.5px;
-  letter-spacing:0.08em;
-  color:var(--ink-muted);
+  font-size:10.5px;
+  font-weight:600;
+  color:var(--ink-2);
+  background:var(--bg);
+  border:1px solid var(--border);
+  border-radius:5px;
+  padding:2px 7px;
   white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;
-  margin-top:2px;
+  min-width:0;
+  max-width:100%;
 }
 .header-actions{
   display:flex;
   align-items:center;
   justify-content:flex-end;
   flex-wrap:wrap;
-  gap:6px;
-  flex-shrink:0;
+  gap:5px;
+  flex:0 1 auto;
+  min-width:0;
+  max-width:100%;
 }
 .btn-metal{
   background:var(--surface-2);
   color:var(--ink-2);
   border:1px solid var(--border-hi);
   border-radius:6px;
-  padding:5px 10px;
+  padding:4px 8px;
   font-family:var(--font-mono);
   font-size:11px;
   font-weight:600;
   white-space:nowrap;
+  flex-shrink:0;
 }
 .btn-metal:hover{
   border-color:var(--border-focus);
@@ -153,7 +161,7 @@ button{cursor:pointer}
 .telemetry-strip{
   display:grid;
   grid-template-columns:repeat(3,minmax(0,1fr));
-  gap:6px;
+  gap:5px;
   width:100%;
 }
 .tele-cell{
@@ -161,28 +169,17 @@ button{cursor:pointer}
   border:1px solid var(--border);
   border-top-color:var(--border-hi);
   border-radius:6px;
-  padding:5px 8px;
+  padding:4px 7px;
   min-width:0;
   display:flex;
   flex-direction:column;
 }
-.tele-cell.wide{
-  grid-column:span 3;
-  flex-direction:row;
-  align-items:center;
-  justify-content:space-between;
-  gap:8px;
-}
-.tele-cell.kv-row{
-  grid-column:span 3;
-  flex-direction:row;
-  align-items:center;
-  justify-content:space-between;
-  gap:8px;
+.tele-cell-wide{
+  grid-column:span 2;
 }
 .tele-k{
   font-family:var(--font-mono);
-  font-size:9px;
+  font-size:8.5px;
   text-transform:uppercase;
   letter-spacing:0.07em;
   color:var(--ink-muted);
@@ -190,7 +187,7 @@ button{cursor:pointer}
 }
 .tele-v{
   font-family:var(--font-mono);
-  font-size:12px;
+  font-size:10.5px;
   font-weight:700;
   color:var(--ink);
   white-space:nowrap;
@@ -200,35 +197,15 @@ button{cursor:pointer}
 .tele-v.accent{
   color:var(--crimson);
 }
-.vram-pill{
-  font-family:var(--font-mono);
-  font-size:10px;
-  font-weight:700;
-  letter-spacing:0.05em;
-  color:var(--ink);
-  background:var(--surface-2);
-  border:1px solid var(--border-hi);
-  border-radius:4px;
-  padding:2px 6px;
-  white-space:nowrap;
-  flex-shrink:0;
-}
-.model-badge{
-  font-family:var(--font-mono);
-  font-size:11px;
-  font-weight:700;
-  color:var(--ink-2);
-  white-space:nowrap;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  min-width:0;
-}
 .model-bar{
   display:flex;
   align-items:center;
   gap:6px;
   width:100%;
   min-width:0;
+}
+.model-bar[hidden]{
+  display:none;
 }
 .model-label{
   font-family:var(--font-mono);
@@ -681,19 +658,20 @@ button{cursor:pointer}
   white-space:pre;
   max-width:100%;
 }
-@media (min-width:768px){
-  .app-header{padding:12px 20px}
+@media (min-width:640px){
   .telemetry-strip{
-    grid-template-columns:minmax(165px,1.4fr) repeat(7,minmax(0,1fr));
+    grid-template-columns:repeat(5,minmax(0,1fr));
+    gap:6px;
   }
-  .tele-cell.wide,
-  .tele-cell.kv-row{
-    grid-column:span 1;
-    flex-direction:column;
-    align-items:flex-start;
-    justify-content:center;
-    gap:2px;
+  .tele-cell-wide{
+    grid-column:auto;
   }
+}
+@media (min-width:768px){
+  .app-header{padding:10px 20px}
+  .tele-cell{padding:5px 10px}
+  .tele-k{font-size:9px}
+  .tele-v{font-size:12px}
   .chip-grid{
     grid-template-columns:repeat(4,minmax(0,1fr));
   }
@@ -706,30 +684,20 @@ button{cursor:pointer}
 <header class="app-header">
   <div class="header-inner">
     <div class="brand-row">
-      <div class="brand-block">
-        <div class="brand-title-line">
-          <span class="status-dot" id="onlineDot" title="Server status"></span>
-          <span class="brand-name">OROCHI-CPU</span>
-        </div>
-        <div class="brand-sub">PURE CPU · 0 GB VRAM · SPARSE-MOE INFERENCE ENGINE</div>
+      <div class="brand-title-line">
+        <span class="status-dot" id="onlineDot" title="Server status"></span>
+        <span class="brand-name">OROCHI-CPU</span>
+        <span class="model-pill" id="activeModelBadge">Loading... · 0 GB VRAM</span>
       </div>
       <div class="header-actions">
         <button class="btn-metal active" id="tempBtn" type="button" title="Toggle deterministic coding (0.0) vs creative chat (0.6)">Temp: 0.0 Code</button>
         <button class="btn-metal" id="thinkBtn" type="button" title="Toggle reasoning trace (&lt;think&gt;)">Think: Off</button>
-        <button class="btn-metal" id="verifyBtn" type="button" title="Optional local code compile and test check (off by default)">Compile: Off</button>
+        <button class="btn-metal" id="verifyBtn" type="button" hidden title="Optional local code compile and test check (enabled via --compile)">Compile: Off</button>
         <button class="btn-metal" id="clearBtn" type="button">Clear</button>
       </div>
     </div>
 
     <div class="telemetry-strip">
-      <div class="tele-cell wide">
-        <span class="vram-pill">0 GB VRAM · PURE CPU</span>
-        <span class="model-badge" id="activeModelBadge">Loading model...</span>
-      </div>
-      <div class="tele-cell">
-        <span class="tele-k">Cores</span>
-        <span class="tele-v" id="statCores">--</span>
-      </div>
       <div class="tele-cell">
         <span class="tele-k">Speed</span>
         <span class="tele-v accent" id="statTps">0.0 tok/s</span>
@@ -739,24 +707,20 @@ button{cursor:pointer}
         <span class="tele-v" id="statTtft">--</span>
       </div>
       <div class="tele-cell">
-        <span class="tele-k">Spec Avg</span>
-        <span class="tele-v" id="statSpec">1.0 tok/pass</span>
+        <span class="tele-k">Cores</span>
+        <span class="tele-v" id="statCores">--</span>
       </div>
       <div class="tele-cell">
-        <span class="tele-k">RAM GB</span>
+        <span class="tele-k">RAM</span>
         <span class="tele-v" id="statRam">--</span>
       </div>
-      <div class="tele-cell">
-        <span class="tele-k">State</span>
-        <span class="tele-v" id="statState">READY · 4 SLOTS</span>
-      </div>
-      <div class="tele-cell kv-row">
-        <span class="tele-k">KV Tier</span>
-        <span class="tele-v" id="statKvTier">256K MAX · LAZY</span>
+      <div class="tele-cell tele-cell-wide">
+        <span class="tele-k">Context</span>
+        <span class="tele-v" id="statContext">0 / 256K</span>
       </div>
     </div>
 
-    <div class="model-bar">
+    <div class="model-bar" id="modelBar" hidden>
       <span class="model-label">Model</span>
       <select class="model-select" id="modelSelect" aria-label="Active CPU Model"></select>
       <span class="model-note" id="modelNote"></span>
@@ -851,13 +815,12 @@ button{cursor:pointer}
 
   var onlineDot = document.getElementById('onlineDot');
   var activeModelBadge = document.getElementById('activeModelBadge');
-  var statCores = document.getElementById('statCores');
   var statTps = document.getElementById('statTps');
   var statTtft = document.getElementById('statTtft');
-  var statSpec = document.getElementById('statSpec');
+  var statCores = document.getElementById('statCores');
   var statRam = document.getElementById('statRam');
-  var statState = document.getElementById('statState');
-  var statKvTier = document.getElementById('statKvTier');
+  var statContext = document.getElementById('statContext');
+  var modelBar = document.getElementById('modelBar');
   var modelSelect = document.getElementById('modelSelect');
   var modelNote = document.getElementById('modelNote');
   var mainScroll = document.getElementById('mainScroll');
@@ -878,7 +841,7 @@ button{cursor:pointer}
   var copyConnectBtn = document.getElementById('copyConnectBtn');
 
   var historyMsgs = [];
-  var activeModel = DEFAULT_MODELS[0];
+  var activeModel = '';
   var connectMode = 'curl';
   var isGenerating = false;
   var abortCtrl = null;
@@ -886,6 +849,9 @@ button{cursor:pointer}
   var currentSessionId = 'sess-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
   var slotsMax = 4;
   var slotsActive = 0;
+  var currentCtxLimit = 262144;
+  var lastRamGb = null;
+  var lastCores = 0;
   var actorsHot = 0;
   var actorsWarm = 0;
   var evictionPolicy = 'fifo';
@@ -894,6 +860,25 @@ button{cursor:pointer}
   var verifyEnabled = false;
   var verifyAvailable = true;
   var verifyUserTouched = false;
+
+  function renderActiveModelPill(name){
+    if (!activeModelBadge) return;
+    var label = (typeof name === 'string' && name.length > 0) ? name : 'Loading...';
+    activeModelBadge.textContent = label + ' · 0 GB VRAM';
+    activeModelBadge.title = label + ' · 0 GB VRAM (Pure CPU)';
+  }
+
+  function renderRamLabel(){
+    var ramPart = (lastRamGb !== null && lastRamGb >= 0) ? (lastRamGb.toFixed(1) + ' GB') : '--';
+    if (statRam) {
+      statRam.textContent = ramPart;
+      statRam.title = 'Resident RAM: ' + ramPart;
+    }
+    if (statCores) {
+      statCores.textContent = lastCores > 0 ? String(lastCores) : '--';
+      statCores.title = lastCores > 0 ? ('Active CPU threads: ' + lastCores) : 'Active CPU threads';
+    }
+  }
 
   function renderModeButtons(){
     if (tempBtn) {
@@ -905,6 +890,7 @@ button{cursor:pointer}
       thinkBtn.classList.toggle('active', thinkEnabled);
     }
     if (verifyBtn) {
+      verifyBtn.hidden = !(verifyEnabled || (verifyAvailable && verifyUserTouched));
       verifyBtn.disabled = !verifyAvailable;
       verifyBtn.textContent = verifyEnabled ? 'Compile: On' : 'Compile: Off';
       verifyBtn.classList.toggle('active', verifyEnabled && verifyAvailable);
@@ -915,15 +901,14 @@ button{cursor:pointer}
   }
 
   function renderStateLabel(){
+    if (!onlineDot) return;
     if (isGenerating) {
-      var act = Math.max(1, slotsActive);
-      statState.textContent = 'LIVE · ' + act + '/' + slotsMax;
+      onlineDot.title = 'Live · ' + Math.max(1, slotsActive) + '/' + slotsMax + ' slots';
     } else if (slotsActive > 0) {
-      statState.textContent = 'SLOTS ' + slotsActive + '/' + slotsMax;
+      onlineDot.title = 'Active · ' + slotsActive + '/' + slotsMax + ' slots';
     } else {
-      statState.textContent = 'READY · ' + slotsMax + ' SLOTS';
+      onlineDot.title = 'Ready · ' + slotsMax + ' slots';
     }
-    statState.title = 'Active slots: ' + slotsActive + ' / ' + slotsMax;
   }
 
   function clearChildren(el){
@@ -1204,12 +1189,13 @@ button{cursor:pointer}
     if (typeof data.actors_hot === 'number') actorsHot = data.actors_hot;
     if (typeof data.actors_warm === 'number') actorsWarm = data.actors_warm;
     if (typeof data.eviction_policy === 'string' && data.eviction_policy) evictionPolicy = data.eviction_policy;
+
     if (typeof data.cores === 'number' && data.cores > 0) {
-      statCores.textContent = String(data.cores);
+      lastCores = Math.round(data.cores);
     } else if (typeof data.cpu_cores === 'number' && data.cpu_cores > 0) {
-      statCores.textContent = String(data.cpu_cores);
+      lastCores = Math.round(data.cpu_cores);
     } else if (typeof data.threads === 'number' && data.threads > 0) {
-      statCores.textContent = String(data.threads);
+      lastCores = Math.round(data.threads);
     }
 
     var ramVal = null;
@@ -1218,41 +1204,36 @@ button{cursor:pointer}
     else if (typeof data.rss_gb === 'number') ramVal = data.rss_gb;
     else if (typeof data.rss_gib === 'number') ramVal = data.rss_gib;
     if (ramVal !== null && ramVal >= 0) {
-      statRam.textContent = ramVal.toFixed(1) + ' GB';
+      lastRamGb = ramVal;
     }
-
-    var specAvg = null;
-    if (typeof data.spec_avg === 'number') specAvg = data.spec_avg;
-    else if (typeof data.avg_tokens_per_step === 'number') specAvg = data.avg_tokens_per_step;
-    else if (data.spec && typeof data.spec.avg_tokens_per_step === 'number') specAvg = data.spec.avg_tokens_per_step;
-    if (specAvg !== null && specAvg > 0) {
-      statSpec.textContent = specAvg.toFixed(2) + ' tok/pass';
-    }
+    renderRamLabel();
 
     var tpsVal = null;
     if (typeof data.tps === 'number' && data.tps > 0) tpsVal = data.tps;
     else if (typeof data.effective_tps === 'number' && data.effective_tps > 0) tpsVal = data.effective_tps;
     else if (data.spec && typeof data.spec.effective_tps === 'number' && data.spec.effective_tps > 0) tpsVal = data.spec.effective_tps;
-    if (tpsVal !== null) {
+    if (tpsVal !== null && statTps) {
       statTps.textContent = tpsVal.toFixed(1) + ' tok/s';
     }
 
-    if (statKvTier && (typeof data.ctx_limit === 'number' || typeof data.kv_hot_tokens === 'number' || typeof data.kv_cold_tokens === 'number')) {
-      var ctxLim = (typeof data.ctx_limit === 'number' && data.ctx_limit > 0) ? data.ctx_limit : 262144;
-      var ctxLabel = ctxLim >= 1048576 ? '1M' : (ctxLim >= 1024 ? (Math.round(ctxLim / 1024) + 'K') : String(ctxLim));
+    if (typeof data.ctx_limit === 'number' && data.ctx_limit > 0) {
+      currentCtxLimit = Math.round(data.ctx_limit);
+    }
+    if (statContext && (typeof data.ctx_limit === 'number' || typeof data.kv_hot_tokens === 'number' || typeof data.kv_cold_tokens === 'number')) {
+      var ctxLim = currentCtxLimit > 0 ? currentCtxLimit : 262144;
+      var ctxLabel = ctxLim >= 1000000
+        ? ((ctxLim === 1000000 || ctxLim === 1048576) ? '1M' : ((ctxLim / 1048576).toFixed(1).replace(/\.0$/, '') + 'M'))
+        : (ctxLim >= 1024 ? (Math.round(ctxLim / 1024) + 'K') : String(ctxLim));
       var kvHot = (typeof data.kv_hot_tokens === 'number' && data.kv_hot_tokens >= 0) ? Math.round(data.kv_hot_tokens) : 0;
       var kvCold = (typeof data.kv_cold_tokens === 'number' && data.kv_cold_tokens >= 0) ? Math.round(data.kv_cold_tokens) : 0;
+      var kvTotal = kvHot + kvCold;
       var kvComp = (typeof data.kv_compression_ratio === 'number' && data.kv_compression_ratio > 0) ? data.kv_compression_ratio : 1.0;
       var kvMb = (typeof data.kv_mb === 'number' && data.kv_mb >= 0) ? data.kv_mb : 0.0;
-      var cruiseTag = (data.cruise_active === true) ? ' · CRUISE' : '';
-      if (kvCold > 0) {
-        statKvTier.textContent = ctxLabel + ' · ' + kvComp.toFixed(1) + 'x COMP' + cruiseTag;
-      } else if (kvHot > 0) {
-        statKvTier.textContent = ctxLabel + ' · ' + kvHot + ' HOT' + cruiseTag;
-      } else {
-        statKvTier.textContent = ctxLabel + ' MAX · LAZY';
-      }
-      statKvTier.title = 'Hot: ' + kvHot + ' tok | Cold Q4: ' + kvCold + ' tok | KV: ' + kvMb.toFixed(1) + ' MB (' + kvComp.toFixed(2) + 'x)' + (data.cruise_active === true ? ' | Cruise Control: ON' : '');
+      var usedLabel = kvTotal >= 1000000
+        ? ((kvTotal / 1000000).toFixed(2) + 'M')
+        : (kvTotal >= 10000 ? ((kvTotal / 1000).toFixed(1) + 'K') : String(kvTotal));
+      statContext.textContent = usedLabel + ' / ' + ctxLabel;
+      statContext.title = 'Used: ' + kvTotal + ' / ' + ctxLim + ' tok (Hot: ' + kvHot + ', Cold Q4: ' + kvCold + ') | KV: ' + kvMb.toFixed(1) + ' MB (' + kvComp.toFixed(2) + 'x)' + (data.cruise_active === true ? ' | Cruise: ON' : '');
     }
 
     if (typeof data.slots_max === 'number' && data.slots_max > 0) {
@@ -1276,13 +1257,14 @@ button{cursor:pointer}
     var m = data.model || data.active || data.active_model;
     if (typeof m === 'string' && m.length > 0) {
       activeModel = m;
-      activeModelBadge.textContent = m;
+      renderActiveModelPill(m);
       syncModelSelection(m);
       updateConnectSnippet();
     }
   }
 
   function syncModelSelection(name){
+    if (!modelSelect) return;
     var found = false;
     for (var i = 0; i < modelSelect.options.length; i++) {
       if (modelSelect.options[i].value === name) {
@@ -1298,10 +1280,11 @@ button{cursor:pointer}
       modelSelect.appendChild(opt);
       modelSelect.value = name;
     }
+    if (modelBar) modelBar.hidden = (modelSelect.options.length <= 1);
   }
 
   function populateModels(list, activeName){
-    clearChildren(modelSelect);
+    if (modelSelect) clearChildren(modelSelect);
     var seen = {};
     var names = [];
     if (Array.isArray(list)) {
@@ -1319,17 +1302,20 @@ button{cursor:pointer}
       names.unshift(activeName);
     }
     if (names.length === 0) {
-      names = DEFAULT_MODELS.slice();
+      names = [DEFAULT_MODELS[0]];
     }
-    for (var j = 0; j < names.length; j++) {
-      var opt = document.createElement('option');
-      opt.value = names[j];
-      opt.textContent = names[j];
-      modelSelect.appendChild(opt);
+    if (modelSelect) {
+      for (var j = 0; j < names.length; j++) {
+        var opt = document.createElement('option');
+        opt.value = names[j];
+        opt.textContent = names[j];
+        modelSelect.appendChild(opt);
+      }
     }
     activeModel = activeName || names[0];
-    modelSelect.value = activeModel;
-    activeModelBadge.textContent = activeModel;
+    if (modelSelect) modelSelect.value = activeModel;
+    if (modelBar) modelBar.hidden = (names.length <= 1);
+    renderActiveModelPill(activeModel);
     updateConnectSnippet();
   }
 
@@ -1357,7 +1343,7 @@ button{cursor:pointer}
       .then(function(d){
         onlineDot.classList.add('online');
         applyTelemetry(d);
-        populateModels(d.models || [], d.active || activeModel);
+        populateModels(d.models || [], d.active || activeModel || '');
       })
       .catch(function(){
         fetch('/v1/models', { cache: 'no-store' })
@@ -1365,13 +1351,13 @@ button{cursor:pointer}
           .then(function(d){
             if (d && Array.isArray(d.data)) {
               onlineDot.classList.add('online');
-              populateModels(d.data, activeModel);
+              populateModels(d.data, activeModel || '');
             } else {
-              populateModels(DEFAULT_MODELS, activeModel);
+              populateModels(DEFAULT_MODELS, activeModel || DEFAULT_MODELS[0]);
             }
           })
           .catch(function(){
-            populateModels(DEFAULT_MODELS, activeModel);
+            populateModels(DEFAULT_MODELS, activeModel || DEFAULT_MODELS[0]);
           });
       });
   }
@@ -1394,10 +1380,10 @@ button{cursor:pointer}
       .then(function(res){
         if (res.ok && res.data && res.data.ok !== false) {
           activeModel = res.data.model || nextModel;
-          activeModelBadge.textContent = activeModel;
+          renderActiveModelPill(activeModel);
           applyTelemetry(res.data);
           updateConnectSnippet();
-          modelNote.textContent = 'Active';
+          if (modelNote) modelNote.textContent = 'Active';
         } else {
           modelSelect.value = activeModel;
           modelNote.textContent = (res.data && res.data.error) ? res.data.error : 'Single-model mode';
@@ -1446,6 +1432,8 @@ button{cursor:pointer}
     var firstTokAt = 0;
     var decodeFrozenAt = 0;
     var chunkTokens = 0;
+    var lastSteadyTps = 0;
+    var serverTtftMs = 0;
     var answerText = '';
     var reasonText = '';
 
@@ -1462,14 +1450,13 @@ button{cursor:pointer}
       if (wakeLock && wakeLock.release) { wakeLock.release().catch(function(){}); wakeLock = null; }
     }
 
-    // When Think: On, prepend a concise-reasoning system prompt so models plan briefly and jump straight into code
-    var sendMsgs = historyMsgs;
-    if (thinkEnabled) {
-      sendMsgs = [{
-        role: 'system',
-        content: 'Keep your reasoning trace concise (under 12 short bullet points). Never draft full code blocks inside your reasoning trace; put the complete, clean, compilable implementation in your final answer.'
-      }].concat(historyMsgs);
-    }
+    // Fixed, 100% immutable Token-0 system message (NEVER varies with Think/Temp toggles,
+    // so KV/DeltaNet multi-turn prefix caching stays 100% intact across 30K-1M context while
+    // preventing agentic-RL models from hallucinating fake tool calls in chat-only UI).
+    var sendMsgs = [{
+      role: 'system',
+      content: 'You are a helpful, direct assistant running in a chat interface with no shell, browser, or filesystem tools. Never emit tool calls or pretend to inspect directories; always write complete answers and code directly in your reply.'
+    }].concat(historyMsgs);
 
     // Use resumable short-poll job API so iOS Safari / Cloudflare 60s stream limits NEVER drop long replies!
     fetch('/api/chat/start', {
@@ -1485,7 +1472,7 @@ button{cursor:pointer}
         enable_thinking: thinkEnabled,
         max_think_tokens: thinkEnabled ? 1536 : 0,
         verify: verifyEnabled && verifyAvailable,
-        max_tokens: 16384,
+        max_tokens: Math.min(32768, Math.max(16384, currentCtxLimit)),
         request_id: currentRequestId,
         session_id: currentSessionId
       })
@@ -1525,8 +1512,19 @@ button{cursor:pointer}
               retries = 0;
               onlineDot.classList.add('online');
               var now = performance.now();
-              if (d.pf_total > 0 && !firstTokAt && (!d.c || d.c.length === 0) && (!d.r || d.r.length === 0)) {
-                ui.footStats.textContent = 'Prefilling ' + d.pf_done + '/' + d.pf_total + ' tokens...';
+              if ((d.pf_total > 0 || d.pf_cached > 0) && !firstTokAt && (!d.c || d.c.length === 0) && (!d.r || d.r.length === 0)) {
+                var fmtTok = function(n){
+                  if (n >= 1000000) return (n / 1000000).toFixed(2) + 'M';
+                  if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+                  return String(n);
+                };
+                if (typeof d.pf_cached === 'number' && d.pf_cached > 0) {
+                  ui.footStats.textContent = d.pf_total > 0
+                    ? ('Cached ' + fmtTok(d.pf_cached) + ' · Reading ' + fmtTok(d.pf_done || 0) + ' / ' + fmtTok(d.pf_total) + ' new tokens...')
+                    : ('Cached ' + fmtTok(d.pf_cached) + ' · Generating...');
+                } else if (d.pf_total > 0) {
+                  ui.footStats.textContent = 'Prefilling ' + fmtTok(d.pf_done || 0) + ' / ' + fmtTok(d.pf_total) + ' tokens...';
+                }
               }
               if (d.r && d.r.length > 0) {
                 if (!firstTokAt) {
@@ -1610,13 +1608,24 @@ button{cursor:pointer}
               if (typeof d.tokens === 'number' && d.tokens > 0) {
                 chunkTokens = d.tokens;
               }
-              if (firstTokAt && chunkTokens > 0) {
-                var endAt = decodeFrozenAt > firstTokAt ? decodeFrozenAt : now;
-                var elapsedSec = Math.max(0.001, (endAt - firstTokAt) / 1000.0);
-                var liveTps = chunkTokens / elapsedSec;
-                statTps.textContent = liveTps.toFixed(1) + ' tok/s';
-                ui.footStats.textContent =
-                  chunkTokens + ' tokens | ' + liveTps.toFixed(1) + ' tok/s | TTFT ' + formatMs(firstTokAt - tStart);
+              if (typeof d.ttft_ms === 'number' && d.ttft_ms > 0) {
+                serverTtftMs = d.ttft_ms;
+                statTtft.textContent = formatMs(serverTtftMs);
+              }
+              if (typeof d.tps === 'number' && d.tps > 0) {
+                lastSteadyTps = d.tps;
+              }
+              if ((firstTokAt || serverTtftMs > 0) && chunkTokens > 0) {
+                var ttftVal = serverTtftMs > 0 ? serverTtftMs : Math.max(0, firstTokAt - tStart);
+                if (lastSteadyTps > 0) {
+                  statTps.textContent = lastSteadyTps.toFixed(1) + ' tok/s';
+                  ui.footStats.textContent =
+                    chunkTokens + ' tokens | ' + lastSteadyTps.toFixed(1) + ' tok/s | TTFT ' + formatMs(ttftVal);
+                } else {
+                  statTps.textContent = 'Warming...';
+                  ui.footStats.textContent =
+                    chunkTokens + ' tokens | Warming... | TTFT ' + formatMs(ttftVal);
+                }
               }
               if (d.c && d.c.length > 0) scrollToBottom();
               if (d.orochi) {
@@ -1656,13 +1665,23 @@ button{cursor:pointer}
           statTps.textContent = finalOrochi.tps.toFixed(1) + ' tok/s';
           ui.footStats.textContent =
             (finalOrochi.completion_tokens || chunkTokens) + ' tokens | ' +
-            finalOrochi.tps.toFixed(1) + ' tok/s | TTFT ' + formatMs(finalOrochi.ttft_ms || (firstTokAt - tStart));
-        } else if (firstTokAt) {
-          var totalSec = Math.max(0.001, (performance.now() - firstTokAt) / 1000.0);
-          var finalTps = chunkTokens / totalSec;
-          statTps.textContent = finalTps.toFixed(1) + ' tok/s';
+            finalOrochi.tps.toFixed(1) + ' tok/s | TTFT ' + formatMs(finalOrochi.ttft_ms || serverTtftMs || (firstTokAt - tStart));
+        } else if (lastSteadyTps > 0) {
+          statTps.textContent = lastSteadyTps.toFixed(1) + ' tok/s';
           ui.footStats.textContent =
-            chunkTokens + ' tokens | ' + finalTps.toFixed(1) + ' tok/s | TTFT ' + formatMs(firstTokAt - tStart);
+            chunkTokens + ' tokens | ' + lastSteadyTps.toFixed(1) + ' tok/s | TTFT ' + formatMs(serverTtftMs || (firstTokAt - tStart));
+        } else if (firstTokAt) {
+          var totalSec = (performance.now() - firstTokAt) / 1000.0;
+          var ttftDone = serverTtftMs > 0 ? serverTtftMs : Math.max(0, firstTokAt - tStart);
+          if (totalSec >= 0.3 && chunkTokens > 0) {
+            var finalTps = chunkTokens / totalSec;
+            statTps.textContent = finalTps.toFixed(1) + ' tok/s';
+            ui.footStats.textContent =
+              chunkTokens + ' tokens | ' + finalTps.toFixed(1) + ' tok/s | TTFT ' + formatMs(ttftDone);
+          } else {
+            ui.footStats.textContent =
+              chunkTokens + ' tokens | TTFT ' + formatMs(ttftDone);
+          }
         } else {
           ui.footStats.textContent = stoppedByUser ? 'Generation stopped' : 'Completed';
         }
@@ -1771,7 +1790,6 @@ button{cursor:pointer}
 
   renderModeButtons();
   renderChips();
-  populateModels(DEFAULT_MODELS, DEFAULT_MODELS[0]);
   fetchModels();
   fetchStatus();
   setInterval(fetchStatus, 10000);

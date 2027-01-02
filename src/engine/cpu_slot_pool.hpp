@@ -103,6 +103,7 @@ struct CpuSlotState {
         if (!dn_conv_state.empty()) std::fill(dn_conv_state.begin(), dn_conv_state.end(), 0.0f);
         if (!auto_base_snap.ssm_state.empty())  std::fill(auto_base_snap.ssm_state.begin(), auto_base_snap.ssm_state.end(), 0.0f);
         if (!auto_base_snap.conv_state.empty()) std::fill(auto_base_snap.conv_state.begin(), auto_base_snap.conv_state.end(), 0.0f);
+        auto_base_snap.turn_ckpts.clear();
         auto_base_snap.pos = 0;
         dn_replay_len = 0;
         dn_save_pending = false;
@@ -122,6 +123,7 @@ struct CpuSlotState {
         std::vector<float>().swap(dn_conv_state);
         std::vector<float>().swap(auto_base_snap.ssm_state);
         std::vector<float>().swap(auto_base_snap.conv_state);
+        std::vector<TurnBoundaryCheckpoint>().swap(auto_base_snap.turn_ckpts);
         auto_base_snap.pos = -1;
         std::vector<CpuMoeEngine::DnReplayStep>().swap(dn_replay_log);
         dn_replay_len = 0;
@@ -594,6 +596,7 @@ struct CpuRequestEvent {
     Kind             kind = Kind::Token;
     int              pf_done = 0;
     int              pf_total = 0;
+    int              pf_cached = 0;
     int32_t          token_id = 0;
     std::string      piece;
     GenerationResult result;
@@ -608,13 +611,14 @@ struct CpuRequestChannel {
     std::string                       request_id;
     std::atomic<int>                  assigned_slot{-1};
 
-    void push_prefill(int d, int tot) {
+    void push_prefill(int d, int tot, int cached = 0) {
         {
             std::lock_guard<std::mutex> lk(mu);
             CpuRequestEvent ev;
             ev.kind = CpuRequestEvent::Kind::Prefill;
             ev.pf_done = d;
             ev.pf_total = tot;
+            ev.pf_cached = cached;
             events.push_back(std::move(ev));
         }
         cv.notify_one();
@@ -904,7 +908,8 @@ public:
         std::shared_ptr<CpuRequestChannel>* out_channel = nullptr,
         const std::string& session_id = "",
         bool exact_attention = false,
-        int max_think_tokens = 0)
+        int max_think_tokens = 0,
+        std::atomic<int>* live_pf_cached = nullptr)
     {
         auto chan = std::make_shared<CpuRequestChannel>();
         chan->request_id = request_id;
@@ -943,6 +948,9 @@ public:
             }
             for (auto& ev : local) {
                 if (ev.kind == CpuRequestEvent::Kind::Prefill) {
+                    if (live_pf_cached) {
+                        live_pf_cached->store(ev.pf_cached, std::memory_order_release);
+                    }
                     if (on_prefill_progress && !chan->cancel_flag.load(std::memory_order_acquire)) {
                         if (!on_prefill_progress(ev.pf_done, ev.pf_total)) {
                             chan->cancel_flag.store(true, std::memory_order_release);
@@ -1065,7 +1073,13 @@ private:
         if (ov == 0) return 0;
         int k = 0;
         if (ov > 0) {
-            k = (B <= 4) ? std::clamp(ov, 1, 4) : 0;
+            k = (B <= 4) ? std::clamp(ov, 1, 7) : 0;
+        } else if (drafter_ != nullptr && std::strcmp(drafter_->mode_name(), "dflash") == 0) {
+            const int dcap = std::clamp(drafter_->max_k_cap(), 1, 8);
+            if (B == 1)      return dcap;
+            else if (B == 2) return std::min(dcap, 5);
+            else if (B <= 4) return std::min(dcap, 3);
+            else             return 0;
         } else {
             // Universal multi-slot K schedule (backed by batched spec-head drafting):
             //   B == 1 (decoding while another slot prefills): K = 2 (N = 3)
@@ -1200,6 +1214,10 @@ private:
                 slot.discovered_tokens, slot.synced_tokens.data(), slot.synced_tokens.size());
         }
         finalize_sync_text(job, slot);
+        if (target_->has_recurrent_state() && slot.cur_pos > 0) {
+            ScopedSlotAttach guard(*target_, slot);
+            target_->save_turn_checkpoint();
+        }
         if (job.cruise_disabled_for_job) {
             for (auto& kvc : slot.kv_layers) kvc.set_cruise_enabled(rt_cfg_.cruise_enabled);
             job.cruise_disabled_for_job = false;
@@ -1281,9 +1299,12 @@ private:
         }
         if (lcp < slot.synced_tokens.size() || (lcp == 0 && slot.cur_pos > 0)) {
             ScopedSlotAttach guard(*target_, slot);
-            if (lcp > 0 && target_->can_rollback_to((int)lcp)) {
-                target_->rollback_to((int)lcp);
+            const int best_pos = (lcp > 0) ? target_->find_best_rollback_pos((int)lcp) : 0;
+            if (best_pos > 0) {
+                target_->rollback_to(best_pos);
+                lcp = (size_t)best_pos;
                 slot.synced_tokens.resize(lcp);
+                slot.synced_prefix_text.clear();
                 slot.last_logits.clear();
                 if (drafter_ && slot.spec_state) {
                     drafter_->rollback_slot(slot.spec_state.get(), (int)lcp);
@@ -1301,6 +1322,9 @@ private:
         job.prefill_pos  = (int)lcp;
         job.n_to_prefill = (int)(job.prompt_tokens.size() - lcp);
         job.phase        = ActivePhase::Prefill;
+        if (job.req.channel && job.n_to_prefill > 0) {
+            job.req.channel->push_prefill(0, job.n_to_prefill, job.res.cached_prompt_tokens);
+        }
         if (job.req.exact_attention) {
             for (auto& kvc : slot.kv_layers) kvc.set_cruise_enabled(false);
             job.cruise_disabled_for_job = true;
@@ -1356,21 +1380,31 @@ private:
         SpeculativeConfig scfg;
         scfg.mode = use_neural ? DraftMode::AutoHybrid : DraftMode::NgramOnly;
         scfg.dynamic_k = rt_cfg_.spec_tuning.dynamic_k;
-        scfg.base_draft_len = get_draft_k();
-        scfg.min_draft_len  = use_neural ? std::min(2, scfg.base_draft_len) : 1;
-        const auto& mcfg = target_->config();
-        const bool heavy_moe = CpuRuntimeConfig::is_heavy_sparse_moe(
-            mcfg.n_expert, mcfg.n_expert_used, mcfg.n_ff_exp);
-        const int dyn_cap = heavy_moe ? 4 : 8;
-        scfg.max_draft_len  = scfg.dynamic_k ? std::max(scfg.base_draft_len, dyn_cap) : scfg.base_draft_len;
-        if (rt_cfg_.spec_tuning.draft_k_max > 0) {
-            const int env_cap = rt_cfg_.draft_k_max_from_env ? 8 : dyn_cap;
-            scfg.max_draft_len = std::max(scfg.base_draft_len, std::min(env_cap, rt_cfg_.spec_tuning.draft_k_max));
+        const bool is_block_drafter = (drafter_ != nullptr && std::strcmp(drafter_->mode_name(), "dflash") == 0);
+        if (is_block_drafter) {
+            const int dcap = std::clamp(drafter_->max_k_cap(), 1, 8);
+            scfg.base_draft_len         = dcap;
+            scfg.min_draft_len          = std::min(4, dcap);
+            scfg.max_draft_len          = dcap;
+            scfg.neural_max_k           = dcap;
+            scfg.prefer_ngram_match_len = 0;
+        } else {
+            scfg.base_draft_len = get_draft_k();
+            scfg.min_draft_len  = use_neural ? std::min(2, scfg.base_draft_len) : 1;
+            const auto& mcfg = target_->config();
+            const bool heavy_moe = CpuRuntimeConfig::is_heavy_sparse_moe(
+                mcfg.n_expert, mcfg.n_expert_used, mcfg.n_ff_exp);
+            const int dyn_cap = heavy_moe ? 4 : 8;
+            scfg.max_draft_len  = scfg.dynamic_k ? std::max(scfg.base_draft_len, dyn_cap) : scfg.base_draft_len;
+            if (rt_cfg_.spec_tuning.draft_k_max > 0) {
+                const int env_cap = rt_cfg_.draft_k_max_from_env ? 8 : dyn_cap;
+                scfg.max_draft_len = std::max(scfg.base_draft_len, std::min(env_cap, rt_cfg_.spec_tuning.draft_k_max));
+            }
+            scfg.neural_max_k           = use_neural ? std::clamp(drafter_->max_k_cap(), 1, scfg.max_draft_len) : 0;
+            scfg.prefer_ngram_match_len = rt_cfg_.spec_tuning.prefer_ngram_match_len;
         }
-        scfg.neural_max_k           = use_neural ? std::clamp(drafter_->max_k_cap(), 1, scfg.max_draft_len) : 0;
         scfg.draft_conf_stop        = rt_cfg_.spec_tuning.conf_stop;
         scfg.draft_conf_extend      = rt_cfg_.spec_tuning.conf_extend;
-        scfg.prefer_ngram_match_len = rt_cfg_.spec_tuning.prefer_ngram_match_len;
         scfg.temperature = job.req.temp;
         scfg.top_p       = job.req.top_p;
         scfg.top_k       = job.req.top_k;
@@ -1379,6 +1413,11 @@ private:
         job.draft_rng.seed(0xD8AF7123ULL ^ (static_cast<uint64_t>(job.req.rng_seed) * 0xBF58476D1CE4E5B9ULL));
 
         job.spec_decoder = std::make_unique<SpeculativeDecoder>(scfg);
+        if (is_block_drafter) {
+            std::vector<int> arms;
+            for (int k = std::min(4, scfg.max_draft_len); k <= scfg.max_draft_len; ++k) arms.push_back(k);
+            job.spec_decoder->governor().set_candidates(std::move(arms));
+        }
         // Seed N-gram history with persistent discovered tokens (kept alive across turns/passivation!)
         // followed by current synced tokens + anchor `next_tok`.
         CpuSlotState& slot = pool_.slot(job.slot_id);
@@ -1460,17 +1499,25 @@ private:
 
         // Exact 100% prefix cache hit (zero tokens to prefill!)
         if (job.prefill_pos == total_ptoks && slot.last_logits.size() == (size_t)V) {
-            if (job.req.channel) job.req.channel->push_prefill(total_ptoks, total_ptoks);
+            if (job.req.channel) job.req.channel->push_prefill(0, 0, job.res.cached_prompt_tokens);
             return complete_prefill_and_emit_first(job, slot.last_logits.data());
         }
 
-        const int rem = total_ptoks - job.prefill_pos;
-        const int n = std::min(pf_chunk, rem);
-        const bool is_last = (job.prefill_pos + n == total_ptoks);
+        const int pos0 = job.prefill_pos;
+        const int rem = total_ptoks - pos0;
+        int n = std::min(pf_chunk, rem);
+        // On hybrid recurrent models, place an FP16 turn-boundary checkpoint strictly BEFORE the final
+        // 6 template/generation-header tokens (`<|im_start|>assistant\n<think>\n`) so stripping `<think>`
+        // or toggling `Think: Off <-> On` on the next turn NEVER wipes prior context back to 0!
+        const int pre_tail_pos = (target_->has_recurrent_state() && total_ptoks > 8) ? (total_ptoks - 6) : 0;
+        if (pre_tail_pos > pos0 && pos0 + n > pre_tail_pos) {
+            n = pre_tail_pos - pos0;
+        }
+        const bool save_pre_tail_ckpt = (pre_tail_pos > 0 && pos0 + n == pre_tail_pos);
+        const bool is_last = (pos0 + n == total_ptoks);
         std::vector<float> first_logits;
         if (is_last) first_logits.resize((size_t)V, 0.0f);
 
-        const int pos0 = job.prefill_pos;
         {
             ScopedSlotAttach guard(*target_, slot);
             target_->forward_batch_logits(
@@ -1478,6 +1525,9 @@ private:
                 pos0, n,
                 is_last ? first_logits.data() : nullptr,
                 true);
+            if (save_pre_tail_ckpt) {
+                target_->save_turn_checkpoint();
+            }
         }
 
         // Delegate prefill tap synchronization purely through ISpecDrafter!
@@ -1501,7 +1551,8 @@ private:
             slot.last_logits.clear();
         }
         if (job.req.channel) {
-            job.req.channel->push_prefill(job.prefill_pos, total_ptoks);
+            const int delta_done = std::max(0, job.prefill_pos - job.res.cached_prompt_tokens);
+            job.req.channel->push_prefill(delta_done, job.n_to_prefill, job.res.cached_prompt_tokens);
         }
         if (is_job_cancelled(job)) {
             job.res.cancelled = true;
@@ -1858,8 +1909,9 @@ private:
 
             // 4A. Interleaved Chunked Prefill (Shortest-Remaining-Prefill-First so "Hello" gets <0.5s TTFT!)
             if (best_pf_idx >= 0) {
-                // Keep chunks bounded (64 while other slots decode, 128 when prefill-only) for low TTFT & high BW!
-                int pf_chunk = (n_decode > 0) ? 64 : 128;
+                // Keep chunks bounded (64 while other slots decode, 512 when prefill-only so 256-expert MoE
+                // amortizes expert reads 4x and hits AVX-512 VNNI 6x16 across every active expert!).
+                int pf_chunk = (n_decode > 0) ? 64 : 512;
                 if (env_pf_chunk > 0) {
                     pf_chunk = (n_decode > 0) ? std::min(env_pf_chunk, 128) : env_pf_chunk;
                 }

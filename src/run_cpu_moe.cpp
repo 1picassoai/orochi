@@ -5,7 +5,9 @@
 
 #include "cli_dispatch.hpp"
 #include "engine/cpu_auto_tuner.hpp"
+#include "engine/cpu_hardware_probe.hpp"
 #include "engine/cpu_memory_preflight.hpp"
+#include "engine/cpu_model_bridge.hpp"
 #include "server/cpu_moe_server.hpp"
 
 #include <algorithm>
@@ -158,17 +160,25 @@ static int run_cpu_moe_impl(const CpuCliConfig& cfg) {
     CpuRuntimeConfig rt = CpuRuntimeConfig::from_env();
     int resolved_threads = cfg.n_threads;
     int resolved_draft_k = cfg.draft_k;
-    if (resolved_threads <= 0 && cfg.auto_tune) {
-        const AutoTuneResult tune = CpuAutoTuner::run();
-        resolved_threads = tune.selected_threads;
-        if (!cfg.draft_k_set) {
-            resolved_draft_k = tune.recommended_draft_k;
-        }
-        std::printf("%s\n", tune.format_summary().c_str());
+
+    // Pre-flight Hardware <-> Model Bridge assessment (L3-bypassed DRAM probe + GGUF header inspection)
+    const HardwareProfile hw = probe_hardware(primary_path, true);
+    const ModelProfile mp = inspect_gguf_model_profile(primary_path);
+    if (mp.valid) {
+        const BridgeReport rep = evaluate_hardware_model_bridge(hw, mp, 20.0);
+        std::fputs(rep.summary_banner().c_str(), stdout);
         std::fflush(stdout);
+        if (resolved_threads <= 0 && cfg.auto_tune) {
+            resolved_threads = rep.recommended_threads;
+        } else if (resolved_threads <= 0) {
+            resolved_threads = std::max(1, std::min(8, hw.effective_cores));
+        }
+    } else if (resolved_threads <= 0 && cfg.auto_tune) {
+        resolved_threads = (hw.best_bw_threads > 0)
+            ? hw.best_bw_threads
+            : CpuAutoTuner::run().selected_threads;
     } else if (resolved_threads <= 0) {
-        const HardwareTopology topo = CpuAutoTuner::detect_topology();
-        resolved_threads = std::max(1, std::min(8, topo.effective_cores));
+        resolved_threads = std::max(1, std::min(8, hw.effective_cores));
     }
     rt.n_threads    = std::max(1, resolved_threads);
     rt.max_ctx      = std::max(64, std::min(1048576, cfg.max_ctx > 0 ? cfg.max_ctx : 262144));
@@ -327,14 +337,49 @@ int run_cpu_moe(const CliOptions& opt) {
 static void print_usage(const char* prog) {
     std::printf("OROCHI-CPU v" OROCHI_VERSION " (Zero-Vulkan Pure-CPU Sparse-MoE Engine · %s)\n",
                 orochi::cpu_moe::cpu_isa_name());
-    std::printf("Supports: Qwen3.5/3.6 (MoE & Dense), Qwen3 (MoE & Dense), Gemma 4 (26B-A4B MoE & E2B/E4B Dense)\n\n");
+    std::printf("Supports: Qwen4-35B-A3B (qwen4exp), Qwen2/3/3.5/3.6 (MoE & Dense), Gemma 2/3/4, GLM-4/4.5, Llama, Mistral/Mixtral, & Generic GGUFs\n\n");
     std::printf("Usage:\n");
+    std::printf("  %s probe [<model.gguf>] [--target-tps 20]\n", prog);
     std::printf("  %s [run|bench] <model.gguf> [--prompt \"...\"] [--max-tokens 64] [--ctx 262144] [--threads auto|<N>] [--auto-tune|--no-auto-tune]\n", prog);
-    std::printf("      [--spec | --no-spec] [--draft <mtp.gguf|mtp.omtp|draft.gguf>] [--draft-k 4] [--pack none|smart|balanced|aggressive|high_prec]\n");
+    std::printf("      [--spec | --no-spec] [--draft|--dflash <dflash.gguf|mtp.gguf|mtp.omtp|draft.gguf>] [--draft-k 4] [--pack none|smart|balanced|aggressive|high_prec]\n");
     std::printf("      [--compile true|false | --no-compile | --verify true|false] [--verify-max-patches 0] [--cruise | --no-cruise] [--cruise-tokens 8192] [--temp 0.0] [--raw]\n");
     std::printf("  %s serve <model.gguf> --port 8080 [--host 0.0.0.0] [--slots 4] [--ctx 262144..1048576] [--threads auto|<N>] [--pack none|smart|balanced|aggressive|high_prec]\n", prog);
     std::printf("      [--compile true|false | --no-compile | --verify true|false] [--verify-max-patches 0] [--cruise | --no-cruise] [--cruise-tokens 8192] [--draft <mtp.gguf|mtp.omtp|draft.gguf>] [--models-dir <dir>]\n");
     std::printf("      [--alt-model \"Name=/path/model.gguf[::/path/mtp_or_draft.gguf]\"]\n");
+}
+
+static int run_probe_cmd(const std::string& model_path, double target_tps) {
+    using namespace orochi::cpu_moe;
+    const double floor_tps = (target_tps > 0.0) ? target_tps : 20.0;
+    if (model_path.empty()) {
+        const HardwareProfile hw = probe_hardware("", true);
+        std::printf("+----------------------------------------------------------------------+\n");
+        std::printf("|  OROCHI-CPU HARDWARE PROFILE                                         |\n");
+        std::printf("+----------------------------------------------------------------------+\n");
+        std::printf("  Hardware : %s (%s)\n", hw.cpu_brand.c_str(), hw.isa_name.c_str());
+        std::printf("  Topology : %d eff cores (%d phys / %d logical, %d NUMA, L3 %.0f MiB)\n",
+                    hw.effective_cores, hw.physical_cores, hw.logical_threads,
+                    hw.numa_nodes, hw.l3_cache_mib);
+        std::printf("  Memory   : %.1f GiB avail / %.1f GiB total | True DRAM BW: %.1f GB/s @ %dT\n",
+                    hw.avail_ram_gib, hw.total_ram_gib,
+                    hw.true_dram_bw_gbs, hw.best_bw_threads);
+        std::printf("  Compute  : ~%.0f GFLOP/s est | Probe time: %.0f ms\n",
+                    hw.peak_gflops_est, hw.probe_elapsed_ms);
+        std::printf("+----------------------------------------------------------------------+\n");
+        std::fflush(stdout);
+        return 0;
+    }
+
+    const HardwareProfile hw = probe_hardware(model_path, true);
+    const ModelProfile mp = inspect_gguf_model_profile(model_path);
+    if (!mp.valid) {
+        std::fprintf(stderr, "[OROCHI-CPU PROBE ERR] %s\n", mp.error.c_str());
+        return 1;
+    }
+    const BridgeReport rep = evaluate_hardware_model_bridge(hw, mp, floor_tps);
+    std::fputs(rep.summary_banner().c_str(), stdout);
+    std::fflush(stdout);
+    return 0;
 }
 
 int main(int argc, char** argv) {
@@ -344,11 +389,17 @@ int main(int argc, char** argv) {
     cfg.max_tokens = 64;
     cfg.n_threads  = 0;
     bool want_serve = false;
+    bool want_probe = false;
+    double target_tps = 20.0;
 
     int i = 1;
     if (i < argc) {
         std::string cmd = argv[i];
-        if (cmd == "run" || cmd == "bench") {
+        if (cmd == "probe") {
+            want_probe = true;
+            ++i;
+            if (i < argc && argv[i][0] != '-') cfg.model_path = argv[i++];
+        } else if (cmd == "run" || cmd == "bench") {
             ++i;
             if (i < argc && argv[i][0] != '-') cfg.model_path = argv[i++];
         } else if (cmd == "serve") {
@@ -363,9 +414,11 @@ int main(int argc, char** argv) {
     for (; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "-h" || a == "--help") { print_usage(argv[0]); return 0; }
+        else if (a == "--target-tps" && i + 1 < argc) target_tps = std::strtod(argv[++i], nullptr);
+        else if (a.rfind("--target-tps=", 0) == 0) target_tps = std::strtod(a.c_str() + 13, nullptr);
         else if ((a == "-m" || a == "--model") && i + 1 < argc) cfg.model_path = argv[++i];
-        else if (a == "--draft" && i + 1 < argc) cfg.draft_path = argv[++i];
-        else if (a == "--draft-k" && i + 1 < argc) { cfg.draft_k = std::atoi(argv[++i]); cfg.draft_k_set = true; }
+        else if ((a == "--draft" || a == "--dflash") && i + 1 < argc) cfg.draft_path = argv[++i];
+        else if ((a == "--draft-k" || a == "--spec-k") && i + 1 < argc) { cfg.draft_k = std::atoi(argv[++i]); cfg.draft_k_set = true; }
         else if (a == "--auto-tune") { cfg.auto_tune = true; cfg.n_threads = 0; }
         else if (a == "--no-auto-tune") { cfg.auto_tune = false; }
         else if (a == "--spec") cfg.spec_enabled = true;
@@ -419,6 +472,9 @@ int main(int argc, char** argv) {
         else if (a == "--raw") cfg.raw_prompt = true;
     }
 
+    if (want_probe) {
+        return run_probe_cmd(cfg.model_path, target_tps);
+    }
     if (want_serve && cfg.port <= 0) cfg.port = 8080;
     if (cfg.model_path.empty() && cfg.alt_models.empty()) { print_usage(argv[0]); return 1; }
     return orochi::run_cpu_moe_impl(cfg);

@@ -8,6 +8,7 @@
 //
 // Level 8 header: depends only on Level 0-7 headers, pure C++17, -fno-rtti compliant.
 
+#include "cpu_dflash_drafter.hpp"
 #include "cpu_external_drafter.hpp"
 #include "cpu_moe_engine.hpp"
 #include "cpu_ngram_drafter.hpp"
@@ -17,12 +18,15 @@
 #include "cpu_vocab_shortlist.hpp"
 #include "os_io_compat.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace orochi::cpu_moe {
 
@@ -31,6 +35,7 @@ enum class SpecArtifactKind : uint8_t {
     SpecHeadGguf      = 1, // 1-tap MTP or 3-tap EAGLE-3 spec head in GGUF v2/v3
     SpecHeadOmtp      = 2, // Native `.omtp` v1 binary spec head
     ExternalModelGguf = 3, // Full external transformer draft model in GGUF v2/v3
+    DFlashGguf        = 4, // DFlash2 parallel block-diffusion drafter GGUF (`general.architecture == "dflash"`)
 };
 
 class SpecDrafterFactory {
@@ -90,9 +95,37 @@ public:
         return false;
     }
 
+    // Scans the target model's directory for a companion DFlash2 GGUF (`*dflash*.gguf` checked first
+    // so multi-GB trunk shards are never opened unnecessarily, then verified via binary header probe).
+    static std::string discover_dflash_in_model_dir(const CpuMoeEngine& target) {
+        if (!target.is_loaded() || target.shard_paths().empty()) return {};
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const fs::path dir = fs::path(target.shard_paths()[0]).parent_path();
+        if (dir.empty() || !fs::is_directory(dir, ec)) return {};
+
+        std::vector<std::string> dflash_named;
+        for (const auto& entry : fs::directory_iterator(dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string fn = entry.path().filename().string();
+            if (fn.size() <= 5 || fn.substr(fn.size() - 5) != ".gguf") continue;
+            std::string low = fn;
+            for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (low.find("dflash") != std::string::npos) {
+                dflash_named.push_back(entry.path().string());
+            }
+        }
+        std::sort(dflash_named.begin(), dflash_named.end());
+        for (const auto& cand : dflash_named) {
+            if (CpuDFlashDrafter::is_dflash_gguf(cand)) return cand;
+        }
+        return {};
+    }
+
     // Instantiates the right ISpecDrafter concrete strategy and wires trunk tap spec automatically.
-    // Auto-attaches embedded trailing `blk.{n_layer}.nextn.*` spec head directly from the already-mmapped
-    // trunk GGUF (zero extra file/RAM!) when `draft_artifact_path` is empty or matches the trunk path.
+    // Auto-attaches companion DFlash2 GGUF on `qwen4exp`, or embedded trailing `blk.{n_layer}.nextn.*`
+    // spec head directly from the already-mmapped trunk GGUF (zero extra file/RAM!) when
+    // `draft_artifact_path` is empty or matches the trunk path.
     // Falls back gracefully to NgramSpecDrafter on load/compatibility failure.
     static std::unique_ptr<ISpecDrafter> create(
         CpuMoeEngine& target,
@@ -103,7 +136,44 @@ public:
         if (out_active_draft_path) out_active_draft_path->clear();
         target.set_aux_hidden_layers({});
 
+        auto attach_dflash = [&](const std::string& df_path, bool auto_discovered) -> std::unique_ptr<ISpecDrafter> {
+            auto d = std::make_unique<CpuDFlashDrafter>(&target);
+            std::string err;
+            if (d->load(df_path, &err)) {
+                target.set_aux_hidden_layers(d->required_trunk_taps());
+                if (out_active_draft_path) *out_active_draft_path = df_path;
+                const std::string fn = std::filesystem::path(df_path).filename().string();
+                std::printf("[OROCHI-CPU SPEC] %s DFlash2 drafter: %s (%dL H=%d block=%d K=%d, %.1f MiB mmap, shared embd+lm_head)\n",
+                            auto_discovered ? "Auto-attached" : "Attached",
+                            fn.empty() ? df_path.c_str() : fn.c_str(),
+                            d->config().n_layer,
+                            d->config().n_embd,
+                            d->config().block_size,
+                            d->max_k_cap(),
+                            static_cast<double>(d->file_bytes()) / (1024.0 * 1024.0));
+                return d;
+            }
+            std::fprintf(stderr, "[OROCHI-CPU SPEC WARN] Failed loading DFlash2 drafter %s (%s) — falling back to N-gram\n",
+                         df_path.c_str(), err.c_str());
+            return nullptr;
+        };
+
         const std::string& resolved = draft_artifact_path;
+
+        // 1. Explicit DFlash2 GGUF (`--dflash` / `--draft`)
+        if (!resolved.empty() && CpuDFlashDrafter::is_dflash_gguf(resolved)) {
+            if (auto df = attach_dflash(resolved, false)) return df;
+            return std::make_unique<NgramSpecDrafter>();
+        }
+
+        // 2. Auto-discover companion DFlash2 GGUF in the model's directory for `qwen4exp` (`--spec auto`)
+        if (resolved.empty() && target.is_loaded() && target.config().profile.is_qwen4_exp) {
+            const std::string auto_df = discover_dflash_in_model_dir(target);
+            if (!auto_df.empty()) {
+                if (auto df = attach_dflash(auto_df, true)) return df;
+            }
+        }
+
         if ((resolved.empty() || matches_trunk_path(target, resolved)) && has_embedded_spec_head(target)) {
             auto head = std::make_unique<UniversalSpecHeadDrafter>();
             const int n_threads = std::max(1, target.pool.n_threads > 0 ? target.pool.n_threads : cfg.n_threads);
@@ -283,6 +353,9 @@ private:
         }
         if (!ok) return SpecArtifactKind::None;
 
+        if (arch == "dflash") {
+            return SpecArtifactKind::DFlashGguf;
+        }
         if (arch == "spec_head" || ends_with(arch, "_mtp") || ends_with(arch, "_eagle3") ||
             has_spec_head_kv || has_mtp_layers_kv) {
             return SpecArtifactKind::SpecHeadGguf;

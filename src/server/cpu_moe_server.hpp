@@ -536,13 +536,21 @@ public:
         std::string reasoning;
         int pf_done = 0;
         int pf_total = 0;
+        std::atomic<int> pf_cached{0};
         int gen_tokens = 0;
+        int first_burst_tokens = 0; // Tokens emitted in the initial <=10ms TTFT burst (e.g. first DFlash2 block)
         int reset_seq = 0;
         int verify_state = 0; // 0=idle, 1=running, 2=passed, 3=failed/partial
         std::string verify_status;
         std::string verify_json;
         bool done = false;
         bool cancelled = false;
+        bool has_first_tok = false;
+        std::chrono::steady_clock::time_point start_steady{};
+        std::chrono::steady_clock::time_point first_tok_steady{};
+        std::chrono::steady_clock::time_point last_tok_steady{};
+        double ttft_ms = 0.0;
+        double final_tps = 0.0;
         uint64_t created_ms = 0;
         uint64_t finished_ms = 0;
         std::string stats_json;
@@ -1101,6 +1109,7 @@ private:
         job->req_id = req_id;
         job->model_id = model_id;
         job->created_ms = cpu_now_ms();
+        job->start_steady = std::chrono::steady_clock::now();
 
         {
             std::lock_guard<std::mutex> lk(jobs_mu_);
@@ -1138,10 +1147,20 @@ private:
                     if (piece == "<think>")    { in_think = true;  return true; }
                     if (piece.find("</think>") != std::string::npos) { in_think = false; return true; }
                     if (piece == "<channel|>") { in_think = false; return true; }
+                    const auto tok_now = std::chrono::steady_clock::now();
                     std::lock_guard<std::mutex> jlk(job->mu);
                     if (in_think) job->reasoning += piece;
                     else          job->content += piece;
                     job->gen_tokens++;
+                    if (!job->has_first_tok) {
+                        job->has_first_tok = true;
+                        job->first_tok_steady = tok_now;
+                        job->first_burst_tokens = job->gen_tokens;
+                        job->ttft_ms = std::chrono::duration<double, std::milli>(tok_now - job->start_steady).count();
+                    } else if (std::chrono::duration<double, std::milli>(tok_now - job->first_tok_steady).count() <= 10.0) {
+                        job->first_burst_tokens = job->gen_tokens;
+                    }
+                    job->last_tok_steady = tok_now;
                     return true;
                 },
                 nullptr,
@@ -1157,7 +1176,14 @@ private:
                 nullptr,
                 session_id,
                 /*exact_attention=*/false,
-                /*max_think_tokens=*/enable_thinking ? max_think_tokens : 0);
+                /*max_think_tokens=*/enable_thinking ? max_think_tokens : 0,
+                &job->pf_cached);
+
+            {
+                std::lock_guard<std::mutex> jlk(job->mu);
+                if (res.ttft_ms > 0.0) job->ttft_ms = res.ttft_ms;
+                if (res.decode_tps > 0.0) job->final_tps = res.decode_tps;
+            }
 
             std::string verify_json;
             if (!res.cancelled && !job->cancel_req.load(std::memory_order_acquire) &&
@@ -1233,9 +1259,11 @@ private:
 
         std::string c_delta, r_delta, stats_json, verify_status, verify_json;
         size_t next_c = 0, next_r = 0;
-        int pf_done = 0, pf_total = 0, gen_tokens = 0, reset_seq = 0, verify_state = 0;
+        int pf_done = 0, pf_total = 0, pf_cached = 0, gen_tokens = 0, reset_seq = 0, verify_state = 0;
+        double live_tps = 0.0, ttft_ms = 0.0;
         bool done = false, cancelled = false, need_reset = false;
         {
+            const auto poll_now = std::chrono::steady_clock::now();
             std::lock_guard<std::mutex> jlk(job->mu);
             reset_seq = job->reset_seq;
             need_reset = (rseq_i != job->reset_seq);
@@ -1246,11 +1274,27 @@ private:
             if (r_off < next_r) r_delta = job->reasoning.substr(r_off);
             pf_done = job->pf_done;
             pf_total = job->pf_total;
+            pf_cached = job->pf_cached.load(std::memory_order_acquire);
             gen_tokens = job->gen_tokens;
             verify_state = job->verify_state;
             verify_status = job->verify_status;
             done = job->done;
             cancelled = job->cancelled;
+            ttft_ms = job->ttft_ms;
+            if (job->final_tps > 0.0) {
+                live_tps = job->final_tps;
+            } else if (job->has_first_tok && job->gen_tokens > job->first_burst_tokens) {
+                const auto end_tp = (done || verify_state > 0)
+                                  ? job->last_tok_steady
+                                  : ((std::chrono::duration<double>(poll_now - job->last_tok_steady).count() > 0.5)
+                                     ? poll_now
+                                     : job->last_tok_steady);
+                const double dec_s = std::chrono::duration<double>(end_tp - job->first_tok_steady).count();
+                const int dec_toks = job->gen_tokens - job->first_burst_tokens;
+                if (dec_s >= 0.25 && dec_toks >= 2) {
+                    live_tps = static_cast<double>(dec_toks) / dec_s;
+                }
+            }
             if (done) {
                 stats_json = job->stats_json;
                 verify_json = job->verify_json;
@@ -1258,13 +1302,17 @@ private:
         }
 
         std::ostringstream oss;
-        oss << "{\"ok\":true,\"done\":" << (done ? "true" : "false")
+        oss << std::fixed << std::setprecision(2)
+            << "{\"ok\":true,\"done\":" << (done ? "true" : "false")
             << ",\"cancelled\":" << (cancelled ? "true" : "false")
             << ",\"reset\":" << (need_reset ? "true" : "false")
             << ",\"rseq\":" << reset_seq
             << ",\"pf_done\":" << pf_done
             << ",\"pf_total\":" << pf_total
+            << ",\"pf_cached\":" << pf_cached
             << ",\"tokens\":" << gen_tokens
+            << ",\"tps\":" << live_tps
+            << ",\"ttft_ms\":" << ttft_ms
             << ",\"c_off\":" << next_c
             << ",\"r_off\":" << next_r
             << ",\"verify_state\":" << verify_state

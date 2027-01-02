@@ -1,3 +1,5 @@
+**English** | [Deutsch](./VULKAN_de.md) | [日本語](./VULKAN_ja.md)
+
 # OROCHI for Linux & Windows (Pure Vulkan 1.2 · Stable)
 
 Pure **C++17 + Vulkan 1.2** inference engine for NVIDIA, AMD, and Intel GPUs (`~2.3 MB` Linux binary / `~3.3 MB` Windows `.exe`) with OpenAI and Ollama-compatible APIs plus a built-in Web Chat UI.

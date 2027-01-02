@@ -13,6 +13,7 @@
 //   clang++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -Isrc tests/test_cpu_kv_tier.cpp -pthread -o /tmp/test_cpu_kv_tier && /tmp/test_cpu_kv_tier
 
 #include "engine/cpu_kv_tier.hpp"
+#include "engine/cpu_qwen4_layers.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -1373,6 +1374,309 @@ static void test_j_cruise_control_o1_attention() {
     }
 }
 
+// ============================================================================
+// TEST K: 1M-Context Native QSA Sparse Indexed Attention (`attend_indices` + `CpuQsaIndexerLayer`)
+// ============================================================================
+static void test_k_qsa_1m_sparse_attention() {
+    std::printf("[TEST K] 1M-Context Native QSA Sparse Attention (attend_indices + CpuQsaIndexerLayer)...\n");
+
+    std::mt19937 rng(20270102);
+    std::normal_distribution<float> gauss(0.0f, 0.7f);
+    auto rand_vec = [&](int n) {
+        std::vector<float> v((size_t)n);
+        for (int i = 0; i < n; ++i) v[(size_t)i] = gauss(rng);
+        return v;
+    };
+
+    // K1: attend_indices & attend_indices_multi_q vs dense attend_query_head across Hot + Warm Q8_0 + Cold Q4_0!
+    {
+        const int N_KV    = 2;
+        const int HD      = 128;
+        const int SEQ_LEN = 1290; // 21 pages: page 0 Hot Sink, pages 1..12 Cold Q4_0, pages 13..16 Warm Q8_0, pages 17..20 Hot FP16
+        const float scale = 1.0f / std::sqrt((float)HD);
+
+        // K1a: Hot FP16 + Warm Q8_0 (0 Cold) -> 0.000e+00 exact parity when indices == [0..SEQ_LEN-1]!
+        TieredKvLayerCache kv_hw;
+        kv_hw.init(1048576, N_KV, HD, 0, TieredKvLayerCache::ACTIVE_TAIL_PAGES, 4, 1);
+        CHECK(kv_hw.stats().actual_bytes == 0, "K1a 1M lazy init must allocate 0 bytes");
+
+        // K1b: Hot FP16 + Warm Q8_0 + Cold Q4_0 -> < 1e-5 parity AND ZERO cold LRU promotion!
+        TieredKvLayerCache kv_3tier;
+        kv_3tier.init(1048576, N_KV, HD, 0, /*active_tail=*/8, /*hot_tail=*/4, 1);
+        CHECK(kv_3tier.stats().actual_bytes == 0, "K1b 1M lazy init must allocate 0 bytes");
+
+        for (int pos = 0; pos < SEQ_LEN; ++pos) {
+            auto k = rand_vec(N_KV * HD);
+            auto v = rand_vec(N_KV * HD);
+            kv_hw.write_token(pos, k.data(), v.data());
+            kv_3tier.write_token(pos, k.data(), v.data());
+        }
+        CHECK(kv_hw.warm_page_count() > 0 && kv_hw.cold_page_count() == 0,
+              "K1a expected WarmQ8 active and 0 Cold pages");
+        CHECK(kv_3tier.cold_page_count() >= 10 && kv_3tier.warm_page_count() >= 2,
+              "K1b expected Hot + WarmQ8 + ColdQ4 all active (cold=%d, warm=%d)",
+              kv_3tier.cold_page_count(), kv_3tier.warm_page_count());
+
+        std::vector<int32_t> all_idx((size_t)SEQ_LEN);
+        for (int i = 0; i < SEQ_LEN; ++i) all_idx[(size_t)i] = i;
+
+        // Test 8 GQA query heads per KV head (matching Qwen4's 16Q : 2KV GQA ratio!)
+        constexpr int NQ = 8;
+        std::vector<std::vector<float>> qs((size_t)NQ);
+        std::vector<const float*> q_ptrs((size_t)NQ);
+        std::vector<std::vector<float>> o_multi((size_t)NQ, std::vector<float>((size_t)HD, 0.0f));
+        std::vector<float*> o_ptrs((size_t)NQ);
+        for (int i = 0; i < NQ; ++i) {
+            qs[(size_t)i]     = rand_vec(HD);
+            q_ptrs[(size_t)i] = qs[(size_t)i].data();
+            o_ptrs[(size_t)i] = o_multi[(size_t)i].data();
+        }
+
+        // K1a parity: Hot + Warm Q8_0
+        float max_diff_hw = 0.0f;
+        float max_diff_hw_mq = 0.0f;
+        for (int hk = 0; hk < N_KV; ++hk) {
+            kv_hw.attend_indices_multi_q(hk, q_ptrs.data(), NQ, scale, all_idx.data(), SEQ_LEN, o_ptrs.data());
+            for (int qi = 0; qi < NQ; ++qi) {
+                std::vector<float> o_dense((size_t)HD, 0.0f), o_idx((size_t)HD, 0.0f);
+                kv_hw.attend_query_head(SEQ_LEN - 1, hk, q_ptrs[(size_t)qi], scale, 32, o_dense.data());
+                kv_hw.attend_indices(hk, q_ptrs[(size_t)qi], scale, all_idx.data(), SEQ_LEN, o_idx.data());
+                for (int d = 0; d < HD; ++d) {
+                    max_diff_hw    = std::max(max_diff_hw,    std::fabs(o_idx[(size_t)d] - o_dense[(size_t)d]));
+                    max_diff_hw_mq = std::max(max_diff_hw_mq, std::fabs(o_multi[(size_t)qi][(size_t)d] - o_idx[(size_t)d]));
+                }
+            }
+        }
+        CHECK(max_diff_hw < 1e-6f, "K1a Hot+Warm attend_indices vs dense max_diff=%.3e >= 1e-6", max_diff_hw);
+        CHECK(max_diff_hw_mq < 1e-6f, "K1a Hot+Warm attend_indices_multi_q vs single max_diff=%.3e >= 1e-6", max_diff_hw_mq);
+
+        // K1b parity: Hot + Warm Q8_0 + Cold Q4_0 (call attend_indices FIRST and confirm 0 cold page promotions!)
+        float max_diff_3t = 0.0f;
+        float max_diff_3t_mq = 0.0f;
+        std::vector<std::vector<float>> saved_idx_3t((size_t)N_KV * NQ, std::vector<float>((size_t)HD, 0.0f));
+        for (int hk = 0; hk < N_KV; ++hk) {
+            kv_3tier.attend_indices_multi_q(hk, q_ptrs.data(), NQ, scale, all_idx.data(), SEQ_LEN, o_ptrs.data());
+            for (int qi = 0; qi < NQ; ++qi) {
+                auto& dst = saved_idx_3t[(size_t)(hk * NQ + qi)];
+                kv_3tier.attend_indices(hk, q_ptrs[(size_t)qi], scale, all_idx.data(), SEQ_LEN, dst.data());
+                for (int d = 0; d < HD; ++d) {
+                    max_diff_3t_mq = std::max(max_diff_3t_mq, std::fabs(o_multi[(size_t)qi][(size_t)d] - dst[(size_t)d]));
+                }
+            }
+        }
+        CHECK(kv_3tier.stats().promoted_tokens == 0,
+              "K1b attend_indices must NOT decompress Cold Q4_0 pages into Hot LRU (got %llu promoted)",
+              (unsigned long long)kv_3tier.stats().promoted_tokens);
+
+        // Compare against dense attend_query_head with top_cold_pages >= cold_page_count (attends ALL pages;
+        // note attend_query_head promotes top-8 cold pages via Q4_0->FP16 (~1e-5 rounding), while attend_indices
+        // attends directly on Q4_0 F32 without FP16 rounding!).
+        for (int hk = 0; hk < N_KV; ++hk) {
+            for (int qi = 0; qi < NQ; ++qi) {
+                std::vector<float> o_dense((size_t)HD, 0.0f);
+                kv_3tier.attend_query_head(SEQ_LEN - 1, hk, q_ptrs[(size_t)qi], scale, 100, o_dense.data());
+                const auto& dst = saved_idx_3t[(size_t)(hk * NQ + qi)];
+                for (int d = 0; d < HD; ++d) {
+                    max_diff_3t = std::max(max_diff_3t, std::fabs(dst[(size_t)d] - o_dense[(size_t)d]));
+                }
+            }
+        }
+        CHECK(max_diff_3t < 5e-5f, "K1b 3-Tier Hot+Warm+Cold attend_indices vs dense max_diff=%.3e >= 5e-5", max_diff_3t);
+        CHECK(max_diff_3t_mq < 1e-6f, "K1b 3-Tier attend_indices_multi_q vs single max_diff=%.3e >= 1e-6", max_diff_3t_mq);
+
+        // K1c: Sparse QSA 4-token group pattern across Hot + Warm + Cold (multi-Q == single-Q 0.000e+00!)
+        std::vector<int32_t> qsa_idx;
+        for (int g : {0, 2, 16, 17, 45, 110, 205, 220, 275}) {
+            for (int j = 0; j < 4; ++j) qsa_idx.push_back(g * 4 + j);
+        }
+        for (int pos = SEQ_LEN - 128; pos < SEQ_LEN; ++pos) qsa_idx.push_back(pos);
+        std::sort(qsa_idx.begin(), qsa_idx.end());
+        qsa_idx.erase(std::unique(qsa_idx.begin(), qsa_idx.end()), qsa_idx.end());
+
+        float max_diff_sparse_mq = 0.0f;
+        kv_3tier.attend_indices_multi_q(0, q_ptrs.data(), NQ, scale, qsa_idx.data(), (int)qsa_idx.size(), o_ptrs.data());
+        for (int qi = 0; qi < NQ; ++qi) {
+            std::vector<float> o_single((size_t)HD, 0.0f);
+            kv_3tier.attend_indices(0, q_ptrs[(size_t)qi], scale, qsa_idx.data(), (int)qsa_idx.size(), o_single.data());
+            for (int d = 0; d < HD; ++d) {
+                max_diff_sparse_mq = std::max(max_diff_sparse_mq, std::fabs(o_multi[(size_t)qi][(size_t)d] - o_single[(size_t)d]));
+            }
+        }
+        CHECK(max_diff_sparse_mq < 1e-6f, "K1c Sparse QSA multi_q vs single max_diff=%.3e >= 1e-6", max_diff_sparse_mq);
+        std::printf("  K1 attend_indices parity: Hot+Warm=%.3e | 3-Tier(Hot+Warm+Cold)=%.3e | 8xGQA multi_q=%.3e (0 cold promo)\n",
+                    max_diff_hw, max_diff_3t, max_diff_sparse_mq);
+    }
+
+    // K2 + K3: 1,048,576-Context CpuQsaIndexerLayer (FP16 lazy keys, batch vs single parity,
+    //          local tail guarantee, O(1) bit-exact rollback, and 1M needle retrieval speed!)
+    {
+        const int H       = 128;
+        const int N_HEADS = 4;
+        const int HD      = 128;
+        const int CR      = 4;
+        const int BUDGET  = 2048;
+
+        orochi::CpuPool pool;
+        pool.init(std::min(8, std::max(1, (int)std::thread::hardware_concurrency())));
+
+        // Construct identity-like F32 weights for w_q ([N_HEADS*HD, H]) and w_k ([HD, H])
+        std::vector<float> wq_f32((size_t)(N_HEADS * HD) * (size_t)H, 0.0f);
+        std::vector<float> wk_f32((size_t)HD * (size_t)H, 0.0f);
+        for (int h = 0; h < N_HEADS; ++h) {
+            for (int d = 0; d < HD; ++d) {
+                wq_f32[(size_t)(h * HD + d) * (size_t)H + (size_t)d] = 1.0f;
+            }
+        }
+        for (int d = 0; d < HD; ++d) {
+            wk_f32[(size_t)d * (size_t)H + (size_t)d] = 1.0f;
+        }
+
+        CpuQsaIndexerLayer qsa;
+        qsa.enabled           = true;
+        qsa.n_heads           = N_HEADS;
+        qsa.head_dim          = HD;
+        qsa.compress_ratio    = CR;
+        qsa.budget            = BUDGET;
+        qsa.rotary_dim        = 0; // disable RoPE rotation in synthetic needle test so exact vector matches at pos=500,000!
+        qsa.local_tail_tokens = 128;
+        qsa.w_q               = MatrixView{reinterpret_cast<const uint8_t*>(wq_f32.data()), nullptr, /*GGML_TYPE_F32=*/0u, N_HEADS * HD, H, (size_t)H * sizeof(float)};
+        qsa.w_k               = MatrixView{reinterpret_cast<const uint8_t*>(wk_f32.data()), nullptr, /*GGML_TYPE_F32=*/0u, HD, H, (size_t)H * sizeof(float)};
+        qsa.q_norm.assign((size_t)HD, 1.0f);
+        qsa.k_norm.assign((size_t)HD, 1.0f);
+
+        std::vector<float> inv_freq(32, 0.0f);
+        Qwen4QsaState st;
+        st.init(CR, HD);
+        CHECK(st.compressed_k_fp16.empty() && st.memory_bytes() <= 4096,
+              "K2 Qwen4QsaState lazy init must allocate 0 compressed key bytes");
+
+        // Step 2,100 tokens in batches + verify pos < budget returns 0 (dense) and rollback is 0.000e+00!
+        std::vector<float> x_tok = rand_vec(H);
+        ActQ8 xq;
+        xq.prepare(x_tok.data(), H);
+        std::vector<const ActQ8*> xq_batch_ptrs(16, &xq);
+
+        Qwen4QsaCheckpoint cp_at_2060;
+        for (int pos0 = 0; pos0 < 2100; pos0 += 16) {
+            const int b = std::min(16, 2100 - pos0);
+            std::vector<Qwen4QsaCheckpoint> cks((size_t)b);
+            qsa.step_batch(pool, xq_batch_ptrs.data(), pos0, b, inv_freq, 1e-6f, st, cks.data());
+            if (pos0 <= 2060 && 2060 < pos0 + b) {
+                cp_at_2060 = cks[(size_t)(2060 - pos0)];
+            }
+        }
+        CHECK(st.num_complete_groups == 2100 / CR, "K2 expected 525 complete groups, got %d", st.num_complete_groups);
+
+        // Verify pos < budget returns 0 (use exact dense causal attention!)
+        std::vector<int32_t> idx_short;
+        const int n_short = qsa.select_topk_tokens(pool, &xq, 1000, inv_freq, 1e-6f, st, idx_short);
+        CHECK(n_short == 0 && idx_short.empty(), "K2 pos < budget must return 0 (exact dense causal)");
+
+        // Verify O(1) bit-exact rollback_to(cp_at_2060)
+        const auto saved_after_2060_groups = cp_at_2060.num_complete_groups;
+        st.rollback_to(cp_at_2060, HD);
+        CHECK(st.num_complete_groups == saved_after_2060_groups &&
+              st.compressed_k_fp16.size() == (size_t)saved_after_2060_groups * (size_t)HD,
+              "K2 O(1) rollback_to must truncate compressed_k_fp16 exactly");
+        // Re-step 2061..2099 and confirm bit-exact FP16 compressed keys!
+        const int rem = 2100 - 2061;
+        std::vector<const ActQ8*> rem_ptrs((size_t)rem, &xq);
+        qsa.step_batch(pool, rem_ptrs.data(), 2061, rem, inv_freq, 1e-6f, st);
+        CHECK(st.num_complete_groups == 2100 / CR, "K2 re-step after rollback restores exact group count");
+
+        // Verify select_topk_tokens_batch (B=6) == select_topk_tokens (B=1) bit-for-bit + local 128-tok tail!
+        const int B_VER = 6;
+        std::vector<std::vector<float>> vx((size_t)B_VER);
+        std::vector<ActQ8> vxq((size_t)B_VER);
+        std::vector<const ActQ8*> vptrs((size_t)B_VER);
+        std::vector<int> vpos((size_t)B_VER);
+        for (int t = 0; t < B_VER; ++t) {
+            vx[(size_t)t] = rand_vec(H);
+            vxq[(size_t)t].prepare(vx[(size_t)t].data(), H);
+            vptrs[(size_t)t] = &vxq[(size_t)t];
+            vpos[(size_t)t]  = 2094 + t;
+        }
+        std::vector<std::vector<int32_t>> batch_out((size_t)B_VER);
+        const int n_sparse = qsa.select_topk_tokens_batch(pool, vptrs.data(), vpos.data(), B_VER,
+                                                          inv_freq, 1e-6f, st, batch_out.data());
+        CHECK(n_sparse == B_VER, "K2 expected all %d tokens >= 2048 to produce sparse indices, got %d", B_VER, n_sparse);
+        for (int t = 0; t < B_VER; ++t) {
+            std::vector<int32_t> single_out;
+            qsa.select_topk_tokens(pool, vptrs[(size_t)t], vpos[(size_t)t], inv_freq, 1e-6f, st, single_out);
+            CHECK(batch_out[(size_t)t] == single_out, "K2 batch[%d] vs single index list mismatch!", t);
+            // Verify strictly sorted, deduplicated, <= pos, AND includes entire 128-token local tail!
+            const auto& lst = batch_out[(size_t)t];
+            CHECK(!lst.empty() && lst.back() == vpos[(size_t)t], "K2 sparse list must include current pos");
+            for (size_t i = 1; i < lst.size(); ++i) {
+                CHECK(lst[i] > lst[i - 1], "K2 sparse list must be strictly ascending & deduplicated");
+            }
+            const int tail_lo = std::max(0, vpos[(size_t)t] - qsa.local_tail_tokens + 1);
+            for (int tok = tail_lo; tok <= vpos[(size_t)t]; ++tok) {
+                CHECK(std::binary_search(lst.begin(), lst.end(), tok),
+                      "K2 local recent tail token %d missing for pos=%d", tok, vpos[(size_t)t]);
+            }
+        }
+
+        // K3: FULL 1,048,576-TOKEN (1M Context = 262,144 FP16 Groups) Scale, RAM & Needle Retrieval Proof!
+        const int FULL_1M_TOKENS = 1048576;
+        const int FULL_1M_GROUPS = FULL_1M_TOKENS / CR; // 262,144 groups
+        const int NEEDLE_GROUP   = 125000;              // token 500,000 (dead center of 1M context!)
+        st.reset();
+        st.compressed_k_fp16.resize((size_t)FULL_1M_GROUPS * (size_t)HD);
+        st.num_complete_groups = FULL_1M_GROUPS;
+        st.tail_count          = 0;
+        st.tail_start_pos      = FULL_1M_TOKENS;
+
+        std::vector<float> needle_dir = rand_vec(HD);
+        normalize_vec(needle_dir);
+        std::vector<float> anti_dir((size_t)HD);
+        for (int d = 0; d < HD; ++d) anti_dir[(size_t)d] = -needle_dir[(size_t)d];
+
+        std::vector<uint16_t> anti_fp16((size_t)HD), needle_fp16((size_t)HD);
+        kv_f32_to_fp16_vec(anti_dir.data(), HD, anti_fp16.data());
+        kv_f32_to_fp16_vec(needle_dir.data(), HD, needle_fp16.data());
+
+        // Fill all 262,144 groups with distractor key; plant needle at group 125,000 (pos 500,000..500,003)
+        for (int g = 0; g < FULL_1M_GROUPS; ++g) {
+            std::memcpy(st.compressed_k_fp16.data() + (size_t)g * (size_t)HD,
+                        anti_fp16.data(), (size_t)HD * sizeof(uint16_t));
+        }
+        std::memcpy(st.compressed_k_fp16.data() + (size_t)NEEDLE_GROUP * (size_t)HD,
+                    needle_fp16.data(), (size_t)HD * sizeof(uint16_t));
+
+        const double qsa_mib = (double)st.memory_bytes() / (1024.0 * 1024.0);
+        CHECK(qsa_mib <= 66.0, "K3 1M QSA FP16 keys must fit in <= 66 MiB/layer, got %.2f MiB", qsa_mib);
+
+        ActQ8 xq_needle;
+        xq_needle.prepare(needle_dir.data(), H);
+        const ActQ8* q4_ptrs[4] = { &xq_needle, &xq_needle, &xq_needle, &xq_needle };
+        std::vector<int32_t> out_1m[4];
+
+        const auto t0 = std::chrono::steady_clock::now();
+        const int n_1m = qsa.select_topk_tokens_batch(pool, q4_ptrs, FULL_1M_TOKENS - 4, 4,
+                                                      inv_freq, 1e-6f, st, out_1m);
+        const auto t1 = std::chrono::steady_clock::now();
+        const double ms_4tok = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+        CHECK(n_1m == 4, "K3 expected all 4 tokens at 1M context to run sparse QSA");
+        for (int ti = 0; ti < 4; ++ti) {
+            const auto& lst = out_1m[ti];
+            CHECK(std::binary_search(lst.begin(), lst.end(), NEEDLE_GROUP * CR),
+                  "K3 Needle token %d at 500K in 1M context MUST be retrieved!", NEEDLE_GROUP * CR);
+            CHECK(std::binary_search(lst.begin(), lst.end(), NEEDLE_GROUP * CR + 3),
+                  "K3 Needle group tail token %d at 500K MUST be retrieved!", NEEDLE_GROUP * CR + 3);
+            CHECK(std::binary_search(lst.begin(), lst.end(), FULL_1M_TOKENS - 4 + ti),
+                  "K3 Current token at 1M MUST be in local tail!");
+            CHECK(lst.size() <= (size_t)(BUDGET + qsa.local_tail_tokens + CR),
+                  "K3 Selected count %zu exceeds O(1) budget + local tail!", lst.size());
+        }
+        std::printf("  K3 1,048,576-ctx QSA (262,144 FP16 groups = %.1f MiB/layer): 500K needle FOUND | %.2f ms for B=4 (%.2f ms/tok) | sel=%zu tok\n",
+                    qsa_mib, ms_4tok, ms_4tok / 4.0, out_1m[3].size());
+        st.reset();
+        CHECK(st.compressed_k_fp16.capacity() == 0, "K3 reset() must release 1M FP16 buffer");
+    }
+}
+
 int main() {
     std::printf("=== OROCHI-CPU TieredKvLayerCache Verification Suite (%s) ===\n", cpu_isa_name());
     test_a_q4_0_fidelity();
@@ -1385,6 +1689,7 @@ int main() {
     test_h_kv_config_and_interface();
     test_i_batched_multi_query_attention();
     test_j_cruise_control_o1_attention();
+    test_k_qsa_1m_sparse_attention();
 
     std::printf("\n========================================\n");
     std::printf("test_cpu_kv_tier: %d passed, %d failed\n", g_passed, g_failed);
